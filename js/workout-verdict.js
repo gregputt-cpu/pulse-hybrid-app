@@ -505,6 +505,36 @@
     }
 
     // ==================== 48-HOUR MUSCLE-GROUP FATIGUE ROTATION ====================
+    function _isLowIntensityRecoveryActivity(act) {
+      if (!act || typeof act !== 'object') return false;
+      const typeKey = String(act.activity_type_key || act.type || '').toLowerCase();
+      const text = `${act.name || ''} ${act.subTitle || act.sub_title || ''} ${typeKey}`.toLowerCase();
+      const avgHr = Number(act.avgHr || act.avg_hr || 0);
+      const aerobicTe = Number(act.aerobicTe || act.aerobic_te || 0);
+      const anaerobicTe = Number(act.anaerobicTe || act.anaerobic_te || 0);
+
+      if (
+        /\b(strength|barbell|kettlebell|kb|hiit|combat|run|running|jog|sprint|skip|skipping|jump|plyo|circuit|emom|amrap|swim|cycle|cycling|row|rowing|ruck|hike|hiking|stair|crossfit|weight)\b/.test(text) ||
+        avgHr >= 115 ||
+        anaerobicTe >= 1.0 ||
+        aerobicTe >= 2.5
+      ) {
+        return false;
+      }
+
+      if (
+        /\b(walk|walking|stroll|casual_walking|speed_walking|yoga|mobility|stretch|stretching|pilates|breathwork|meditation|recovery|flush|prehab)\b/.test(text) ||
+        (act.source === 'garmin_via_mnd_bridge' && /steps|movement/i.test(String(act.name || '')))
+      ) {
+        return true;
+      }
+
+      return false;
+    }
+    if (typeof window !== 'undefined') {
+      window._isLowIntensityRecoveryActivity = _isLowIntensityRecoveryActivity;
+    }
+
     function getFatiguedPatterns48h() {
       const fatigued = {
         hinge: false,
@@ -572,15 +602,18 @@
         const text = `${act.name || ''} ${act.subTitle || act.sub_title || ''}`.toLowerCase();
         const duration = act.durationMin || act.duration_min || 0;
         const steps = act.steps || 0;
+        const isLowIntRec = _isLowIntensityRecoveryActivity(act);
 
-        // Garmin running, plyometrics, high-step (>12,000 steps), or cardio > 45 min
+        // Garmin running, plyometrics, high-step (>12,000 steps), or strenuous cardio >= 45 min
         if (
-          text.includes('run') ||
-          text.includes('plyo') ||
-          text.includes('skip') ||
-          text.includes('jump') ||
-          steps > 12000 ||
-          ((text.includes('cardio') || text.includes('walk') || text.includes('hiit')) && duration >= 45)
+          !isLowIntRec && (
+            text.includes('run') ||
+            text.includes('plyo') ||
+            text.includes('skip') ||
+            text.includes('jump') ||
+            steps > 12000 ||
+            ((text.includes('cardio') || text.includes('walk') || text.includes('hike') || text.includes('ruck') || text.includes('hiit')) && duration >= 45)
+          )
         ) {
           fatigued.knee_dom = true;
         }
@@ -1950,18 +1983,19 @@ function generateWorkoutFromGearAndGoal() {
 
         const diffDays = Math.round((todayDateObj.getTime() - actDate.getTime()) / oneDayMs);
         const cal = a.calories || a.workout_calories || 0;
+        const isRecoveryAct = _isLowIntensityRecoveryActivity(a);
 
         if (diffDays >= 0 && diffDays < 3) {
           burn72h += cal;
         }
-        if (diffDays >= 0 && diffDays < 4) {
+        if (diffDays >= 0 && diffDays < 4 && !isRecoveryAct) {
           workoutsLast4Days++;
         }
         if (diffDays === 0) {
           todayLogged = true;
         }
 
-        if (diffDays >= 0) {
+        if (diffDays >= 0 && !isRecoveryAct) {
           actDayMap[diffDays] = (actDayMap[diffDays] || 0) + 1;
         }
       });
@@ -2004,10 +2038,11 @@ function generateWorkoutFromGearAndGoal() {
       }
 
       // Priority order for mode
+      const streakNeedsDeload = consecutiveDays >= 3 && todayFeeling !== 'fresh' && (effectiveReadiness < 80 || effectiveBodyBattery < 75);
       let mode = 'full_body_strength';
       if (effectiveReadiness < 50 || effectiveBodyBattery < 35 || (sleepScore < 58 && consecutiveDays >= 3)) {
         mode = 'rest_day';
-      } else if ((effectiveBodyBattery < 55 || consecutiveDays >= 3) && sleepScore >= 72) {
+      } else if ((effectiveBodyBattery < 55 || streakNeedsDeload) && sleepScore >= 72) {
         mode = 'liss_cardio';
       } else if ((effectiveReadiness >= 50 && effectiveReadiness <= 62) || (sleepScore < 68 && consecutiveDays >= 2)) {
         mode = 'mobility_stretch';
@@ -2055,7 +2090,7 @@ function generateWorkoutFromGearAndGoal() {
         upperPush: fatigued.h_push ? 'Fatigued (48h volume)' : 'Fresh & Primed',
         upperPull: fatigued.h_pull ? 'Fatigued (48h volume)' : 'Fresh & Primed',
         lowerHinge: (fatigued.hinge || fatigued.knee_dom) ? 'Fatigued (48h volume)' : 'Fresh & Primed',
-        cns: (effectiveReadiness < 65 || effectiveBodyBattery < 50 || consecutiveDays >= 3) ? 'Autonomic Debt' : 'Fully Recovered'
+        cns: (effectiveReadiness < 65 || effectiveBodyBattery < 50 || streakNeedsDeload) ? 'Autonomic Debt' : 'Fully Recovered'
       };
 
       let archetypeKey = 'option_a';
@@ -2470,14 +2505,51 @@ function generateWorkoutFromGearAndGoal() {
       });
       const totalActiveBurn7d = acts7d.reduce((s, a) => s + Number(a.calories || 0), 0);
       const avgActiveBurn7d = Math.round(totalActiveBurn7d / 7);
-      let strengthSessions7d = acts7d.filter(a => /strength|barbell|kettlebell/i.test(`${a.name || ''} ${a.subTitle || a.sub_title || ''} ${a.activity_type_key || ''}`)).length;
+      const _toDayKey = (rawVal) => {
+        if (!rawVal) return '';
+        const dt = new Date(String(rawVal).replace(' ', 'T'));
+        if (!isNaN(dt.getTime())) {
+          return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+        }
+        return String(rawVal).slice(0, 10);
+      };
+      const strengthDates7d = new Set();
+      acts7d.forEach(a => {
+        const label = `${a.name || ''} ${a.subTitle || a.sub_title || ''} ${a.activity_type_key || ''}`;
+        if (/strength|barbell|kettlebell|\bkb\b/i.test(label)) {
+          const dk = _toDayKey(a.rawDate || a.date);
+          if (dk) strengthDates7d.add(dk);
+        }
+      });
       try {
         const localSess = JSON.parse(localStorage.getItem('pulse_session_history') || '[]');
-        if (Array.isArray(localSess)) {
-          const inAppStr7d = localSess.filter(s => s && s.preset === 'gym' && s.date && (now7 - new Date(s.date).getTime()) <= sevenDaysMs).length;
-          strengthSessions7d = Math.max(strengthSessions7d, inAppStr7d);
-        }
+        const bakedSess = (window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history))
+          ? window.BAKED_LIVE_STATE.session_history
+          : [];
+        const combinedSess = [];
+        if (Array.isArray(localSess)) combinedSess.push(...localSess);
+        bakedSess.forEach(bs => {
+          if (bs && !combinedSess.some(ls => ls && ls.date === bs.date && ls.title === bs.title)) {
+            combinedSess.push(bs);
+          }
+        });
+        combinedSess.forEach(s => {
+          if (!s || !s.date) return;
+          const sTime = new Date(String(s.date).replace(' ', 'T')).getTime();
+          if (isNaN(sTime) || (now7 - sTime) > sevenDaysMs || (now7 - sTime) < -86400000) return;
+          const hasLoggedWork = Number(s.setsLogged || 0) > 0 || (s.details && typeof s.details === 'object' && Object.keys(s.details).length > 0);
+          if (!hasLoggedWork) return;
+          const presetKey = String(s.preset || '').toLowerCase();
+          const detailKeys = (s.details && typeof s.details === 'object') ? Object.keys(s.details).join(' ') : '';
+          const isStrSession = ['gym', 'kb_heavy', 'option_a', 'option_kb'].includes(presetKey)
+            || /strength|barbell|kettlebell|option\s*(a|kb)|\bkb\b/i.test(`${s.title || ''} ${detailKeys}`);
+          if (isStrSession) {
+            const dk = _toDayKey(s.date);
+            if (dk) strengthDates7d.add(dk);
+          }
+        });
       } catch(e) {}
+      const strengthSessions7d = strengthDates7d.size;
       const targetDeficit = Number(window.BAKED_LIVE_STATE?.nutrition?.deficit || 350);
       const weeklyFatLossEstG = Math.round(((targetDeficit + Math.round(avgActiveBurn7d * 0.25)) * 7) / 7.7);
 

@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.12`), `index.html missing ./${s}?v=6.12`);
+        assert(indexHtml.includes(`./${s}?v=6.13`), `index.html missing ./${s}?v=6.13`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.12'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.12'), 'index.html boot splash must display v6.12');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.12'), 'index.html Settings modal must display v6.12');
+      assert(indexHtml.includes('./css/styles.css?v=6.13'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.13'), 'index.html boot splash must display v6.13');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.13'), 'index.html Settings modal must display v6.13');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.12-20261128');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.13-20261130');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.12-20261128');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.13-20261130');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -2804,6 +2804,92 @@ async function runAllTests() {
       app.eval('athleteInjuries = normalizeAthleteInjuries({});');
       app.localStorage.clear();
       console.log('PASS [28] Today <-> Workout Consistency, KB Sub-Mode Alignment & Joint-Safe Banners');
+    }
+
+    // [29] Recovery Walk Streak Reset, Strenuous Streak Gating & 7D Strength KB Counting
+    {
+      app.localStorage.clear();
+      const fn = app.ctx._isLowIntensityRecoveryActivity;
+      assert.strictEqual(fn({ name: 'Walking', sub_title: 'Rushmoor Walking', activity_type_key: 'walking', avg_hr: 81 }), true);
+      assert.strictEqual(fn({ name: 'Yoga', activity_type_key: 'yoga', avg_hr: 76 }), true);
+      assert.strictEqual(fn({ name: 'Strength_training', activity_type_key: 'strength_training', avg_hr: 106 }), false);
+      assert.strictEqual(fn({ name: 'Indoor_cardio', sub_title: 'Did this with skipping at the start and finish', avg_hr: 131 }), false);
+      assert.strictEqual(fn({ name: 'HIIT', activity_type_key: 'hiit', avg_hr: 144 }), false);
+      assert.strictEqual(fn({ name: 'Walking', sub_title: 'Hill Ruck', activity_type_key: 'walking', avg_hr: 122 }), false);
+
+      const mkDaysAgoIso = (daysAgo, hhmmss = '09:00:00') => {
+        const d = new Date(Date.now() - daysAgo * 86400000);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day} ${hhmmss}`;
+      };
+
+      // Case A: 4 days ago walk, 3 days ago strength, 2 days ago skipping+KB cardio, 1 day ago 81m recovery walk -> streak must reset to 0
+      app.eval(`
+        window.BAKED_LIVE_STATE = window.BAKED_LIVE_STATE || {};
+        window.BAKED_LIVE_STATE.garmin = { training_readiness: 95, body_battery: 97, sleep_score: 84, sleep_duration: '7h 33m', steps: 87 };
+        window.PULSE_ANALYTICS_SUMMARY = {};
+        athleteInjuries = normalizeAthleteInjuries({});
+        recentActivitiesData = ${JSON.stringify([
+          { date: mkDaysAgoIso(1, '11:23:22'), name: 'Walking', sub_title: 'Rushmoor Walking', activity_type_key: 'walking', calories: 454, duration_min: 81.5, avg_hr: 81 },
+          { date: mkDaysAgoIso(2, '07:11:33'), name: 'Indoor_cardio', sub_title: 'Did this with skipping at the start and finish', activity_type_key: 'indoor_cardio', calories: 503, duration_min: 37.7, avg_hr: 131 },
+          { date: mkDaysAgoIso(3, '06:17:28'), name: 'Strength_training', sub_title: 'Strength', activity_type_key: 'strength_training', calories: 315, duration_min: 38.3, avg_hr: 106 },
+          { date: mkDaysAgoIso(4, '17:03:00'), name: 'Walking', sub_title: 'Rushmoor Walking', activity_type_key: 'walking', calories: 195, duration_min: 28.9, avg_hr: 88 }
+        ])};
+      `);
+      app.ctx.setTodayContext('feeling', 'normal');
+      const recWalkVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(recWalkVerdict.consecutiveDays, 0, 'Yesterday recovery walk must not extend training streak');
+      assert.notStrictEqual(recWalkVerdict.mode, 'liss_cardio', 'Peak recovery after a walk must not trap Today in Zone 2 LISS');
+      assert(['full_body_strength', 'upper_push_pull'].includes(recWalkVerdict.mode), `Unexpected mode ${recWalkVerdict.mode}`);
+      assert.strictEqual(recWalkVerdict.muscleStatus.cns, 'Fully Recovered');
+
+      // Case B: True 3-day strenuous streak + fatigued biometrics -> LISS deload; Feeling Fresh or peak readiness breaks out
+      app.eval(`
+        window.BAKED_LIVE_STATE.garmin = { training_readiness: 70, body_battery: 62, sleep_score: 82, sleep_duration: '7h 45m', steps: 200 };
+        recentActivitiesData = ${JSON.stringify([
+          { date: mkDaysAgoIso(1), name: 'Strength_training', activity_type_key: 'strength_training', calories: 320, duration_min: 40, avg_hr: 112 },
+          { date: mkDaysAgoIso(2), name: 'HIIT', activity_type_key: 'hiit', calories: 410, duration_min: 30, avg_hr: 140 },
+          { date: mkDaysAgoIso(3), name: 'Strength_training', activity_type_key: 'strength_training', calories: 340, duration_min: 42, avg_hr: 110 }
+        ])};
+      `);
+      app.ctx.setTodayContext('feeling', 'normal');
+      const fatiguedStreakVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(fatiguedStreakVerdict.consecutiveDays, 3);
+      assert.strictEqual(fatiguedStreakVerdict.mode, 'liss_cardio', 'Strenuous 3-day streak with fatigued metrics must recommend LISS');
+
+      app.ctx.setTodayContext('feeling', 'fresh');
+      const freshOverrideVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.notStrictEqual(freshOverrideVerdict.mode, 'liss_cardio', 'Feeling Fresh must break out of streak-forced LISS');
+
+      app.ctx.setTodayContext('feeling', 'normal');
+      app.eval('window.BAKED_LIVE_STATE.garmin.training_readiness = 90; window.BAKED_LIVE_STATE.garmin.body_battery = 92;');
+      const peakMetricsVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.notStrictEqual(peakMetricsVerdict.mode, 'liss_cardio', 'Peak readiness/battery must not force LISS after 3 days');
+
+      // Case C: 7D Strength ledger counts in-app KB session (setsLogged >= 1) and ignores setsLogged: 0 duplicates
+      const day2Iso = mkDaysAgoIso(2, '07:40:55').replace(' ', 'T') + '.000Z';
+      const day2EmptyIso = mkDaysAgoIso(2, '07:23:17').replace(' ', 'T') + '.000Z';
+      const day3Iso = mkDaysAgoIso(3, '06:56:00').replace(' ', 'T') + '.000Z';
+      app.eval(`
+        recentActivitiesData = ${JSON.stringify([
+          { date: mkDaysAgoIso(1, '11:23:22'), name: 'Walking', sub_title: 'Rushmoor Walking', activity_type_key: 'walking', calories: 454, duration_min: 81.5, avg_hr: 81 },
+          { date: mkDaysAgoIso(2, '07:11:33'), name: 'Indoor_cardio', sub_title: 'Did this with skipping at the start and finish', activity_type_key: 'indoor_cardio', calories: 503, duration_min: 37.7, avg_hr: 131 },
+          { date: mkDaysAgoIso(3, '06:17:28'), name: 'Strength_training', sub_title: 'Strength', activity_type_key: 'strength_training', calories: 315, duration_min: 38.3, avg_hr: 106 }
+        ])};
+      `);
+      app.localStorage.setItem('pulse_session_history', JSON.stringify([
+        { date: day2Iso, preset: 'kb_heavy', title: 'OPTION KB', exercisesCompleted: 1, setsLogged: 1, details: { kb_flow_2h_gladiator_post_1: { logged: true } } },
+        { date: day2EmptyIso, preset: 'kb_heavy', title: 'OPTION KB', exercisesCompleted: 1, setsLogged: 0, details: {} },
+        { date: day3Iso, preset: 'custom', title: 'BARBELL OPTION A', exercisesCompleted: 5, setsLogged: 16, details: { barbell_squat_1: { logged: true } } }
+      ]));
+      app.ctx.renderTodayTrainingRecommendations();
+      const slotHtml = app.document.getElementById('todayTrainingDynamicSlot').innerHTML;
+      assert(slotHtml.includes('2 / 3 Sessions'), `Expected 2 / 3 Sessions in 7D ledger, got ${slotHtml.match(/7d Strength[\s\S]{0,160}/i)?.[0]}`);
+
+      app.localStorage.clear();
+      console.log('PASS [29] Recovery Walk Streak Reset, Strenuous Streak Gating & 7D Strength KB Counting');
     }
   } finally {
     app.cleanupTimers();
