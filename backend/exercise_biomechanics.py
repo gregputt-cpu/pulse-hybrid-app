@@ -129,7 +129,7 @@ JOINT_CONTRAINDICATIONS: Dict[str, Set[str]] = {
     },
     "elbows": {
         "weighted_dips", "bench_dips", "kb_clean_and_strict_press", "barbell_floor_press",
-        "narrow_pushups", "pushups_renegade", "slam_ball_slams",
+        "narrow_pushups", "pushups_renegade", "slam_ball_slams", "pull_ups",
     },
     "wrists": {
         "pushups_renegade", "narrow_pushups", "incline_pushups", "pike_pushups", "plank_shoulder_taps",
@@ -154,12 +154,12 @@ KB_FLOW_CONTRAINDICATIONS: Dict[str, Set[str]] = {
 }
 
 JOINT_SAFE_SWAPS: Dict[str, List[str]] = {
-    "lumbar": ["glute_bridge_hold", "hip_thrust_weighted", "inverted_row", "db_press", "kb_goblet_floor_press", "half_kneeling_kb_press", "band_pull_aparts", "zone2_flush", "deadbug_hold", "thoracic_openers"],
-    "shoulders": ["barbell_floor_press", "db_close_grip_press", "kb_heavy_rdl", "goblet_squat", "kb_swings", "kb_gorilla_row", "kb_suitcase_carry", "band_pull_aparts", "glute_bridge_hold", "deadbug_hold", "zone2_flush"],
-    "knees": ["kb_heavy_rdl", "kb_swings", "kb_goblet_floor_press", "kb_gorilla_row", "kb_suitcase_carry", "knee_tke", "glute_bridge_hold", "hip_thrust_weighted", "zone2_flush", "deadbug_hold"],
-    "elbows": ["kb_swings", "goblet_squat", "kb_heavy_rdl", "kb_front_rack_squat", "kb_gorilla_row", "kb_suitcase_carry", "single_leg_rdl", "db_close_grip_press", "hip_thrust_weighted", "band_pull_aparts", "glute_bridge_hold", "zone2_flush", "deadbug_hold", "thoracic_openers"],
-    "wrists": ["kb_heavy_rdl", "kb_swings", "kb_gorilla_row", "kb_suitcase_carry", "barbell_floor_press", "glute_bridge_hold", "hip_thrust_weighted", "deadbug_hold", "zone2_flush"],
-    "ankles": ["kb_goblet_floor_press", "kb_gorilla_row", "kb_heavy_rdl", "db_press", "zone2_flush", "glute_bridge_hold", "hip_thrust_weighted", "deadbug_hold", "thoracic_openers"],
+    "lumbar": ["glute_bridge_hold", "hip_thrust_weighted", "landmine_press", "pull_ups", "inverted_row", "db_press", "kb_goblet_floor_press", "half_kneeling_kb_press", "band_pull_aparts", "zone2_flush", "deadbug_hold", "thoracic_openers"],
+    "shoulders": ["landmine_press", "landmine_row", "barbell_floor_press", "db_close_grip_press", "kb_heavy_rdl", "goblet_squat", "kb_swings", "kb_gorilla_row", "kb_suitcase_carry", "band_pull_aparts", "glute_bridge_hold", "deadbug_hold", "zone2_flush"],
+    "knees": ["landmine_press", "landmine_row", "pull_ups", "kb_heavy_rdl", "kb_swings", "kb_goblet_floor_press", "kb_gorilla_row", "kb_suitcase_carry", "knee_tke", "glute_bridge_hold", "hip_thrust_weighted", "zone2_flush", "deadbug_hold"],
+    "elbows": ["landmine_press", "landmine_row", "hip_thrust_weighted", "barbell_pendlay_row", "db_close_grip_press", "band_pull_aparts", "kb_swings", "goblet_squat", "kb_heavy_rdl", "kb_front_rack_squat", "kb_gorilla_row", "kb_suitcase_carry", "single_leg_rdl", "glute_bridge_hold", "zone2_flush", "deadbug_hold", "thoracic_openers"],
+    "wrists": ["landmine_row", "kb_heavy_rdl", "kb_swings", "kb_gorilla_row", "kb_suitcase_carry", "barbell_floor_press", "glute_bridge_hold", "hip_thrust_weighted", "deadbug_hold", "zone2_flush"],
+    "ankles": ["landmine_press", "landmine_row", "pull_ups", "kb_goblet_floor_press", "kb_gorilla_row", "kb_heavy_rdl", "db_press", "zone2_flush", "glute_bridge_hold", "hip_thrust_weighted", "deadbug_hold", "thoracic_openers"],
 }
 
 JOINT_MOBILITY_FALLBACKS: Tuple[str, ...] = (
@@ -206,7 +206,7 @@ MOVEMENT_RESTRICTION_EXERCISES: Dict[str, Set[str]] = {
     },
     "heavy_grip_pull": {
         "barbell_rdl", "kb_heavy_rdl", "db_rdl", "barbell_pendlay_row",
-        "kb_gorilla_row", "db_single_arm_row", "inverted_row", "farmers_walk", "kb_suitcase_carry",
+        "kb_gorilla_row", "db_single_arm_row", "inverted_row", "farmers_walk", "kb_suitcase_carry", "pull_ups",
     },
     "explosive_calf_achilles": {
         "speed_rope_intervals", "tabata_rope_core", "box_step_ups", "split_squat",
@@ -241,7 +241,7 @@ def _ex(
     }
 
 
-# Complete 54-exercise parity registry matching js/workout-catalog.js:getAllExercises()
+# Complete 57-exercise parity registry matching js/workout-catalog.js:getAllExercises()
 EXERCISE_BIOMECHANICS: Dict[str, Dict[str, Any]] = {item["id"]: item for item in [
     _ex("barbell_rdl", "Barbell Romanian Deadlift (RDL)", "hip_hinge",
         ["hamstrings", "glutes"], ["spinal_erectors", "forearms"], ["lumbar"],
@@ -405,6 +405,15 @@ EXERCISE_BIOMECHANICS: Dict[str, Dict[str, Any]] = {item["id"]: item for item in
     _ex("farmers_walk", "Heavy Dual Farmer's Walk", "core_carry",
         ["forearms", "traps", "core"], ["glutes", "calves"], ["ankles", "lumbar"],
         "loaded_carry", ["axial_spinal_loading", "heavy_grip_pull"], "low", "moderate"),
+    _ex("landmine_press", "Half-Kneeling Bar Landmine Press", "horizontal_push",
+        ["pectorals", "anterior_deltoids"], ["triceps", "core"], [],
+        "anterior_upper", [], "low", "none"),
+    _ex("landmine_row", "Barbell Landmine Row (Meadows / T-Bar)", "pull",
+        ["lats", "rhomboids"], ["rear_deltoids", "forearms"], [],
+        "posterior_upper", ["heavy_grip_pull"], "low", "none"),
+    _ex("pull_ups", "Pull-Up Bar Pull-Ups / Chin-Ups", "pull",
+        ["lats", "biceps"], ["rhomboids", "forearms"], ["elbows", "shoulders"],
+        "posterior_upper", ["heavy_grip_pull"], "low", "none"),
 ]}
 
 _SET_SUFFIX_RE = re.compile(r"^(.+)_(\d+)$")

@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.13`), `index.html missing ./${s}?v=6.13`);
+        assert(indexHtml.includes(`./${s}?v=6.14`), `index.html missing ./${s}?v=6.14`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.13'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.13'), 'index.html boot splash must display v6.13');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.13'), 'index.html Settings modal must display v6.13');
+      assert(indexHtml.includes('./css/styles.css?v=6.14'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.14'), 'index.html boot splash must display v6.14');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.14'), 'index.html Settings modal must display v6.14');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.13-20261130');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.14-20261130');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.13-20261130');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.14-20261130');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -2890,6 +2890,72 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [29] Recovery Walk Streak Reset, Strenuous Streak Gating & 7D Strength KB Counting');
+    }
+
+    // [30] Home Gym Equipment Profile, Family-Aware Safe Swaps & Bidirectional Gear Sync
+    {
+      app.localStorage.clear();
+      const mkDaysAgoIso = (daysAgo) => {
+        const d = new Date(Date.now() - daysAgo * 86400000);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} 08:00:00`;
+      };
+      // Seed stale 20kg KB profile + active elbows restriction + recent skipping -> upper_push_pull mode
+      app.eval(`
+        window.BAKED_LIVE_STATE = window.BAKED_LIVE_STATE || {};
+        window.BAKED_LIVE_STATE.garmin = { training_readiness: 92, body_battery: 94, sleep_score: 85, sleep_duration: '7h 45m', steps: 400 };
+        window.PULSE_ANALYTICS_SUMMARY = {};
+        athleteInjuries = normalizeAthleteInjuries({ lumbar: false, shoulders: false, knees: false, elbows: true, wrists: false, ankles: false });
+        recentActivitiesData = ${JSON.stringify([
+          { date: mkDaysAgoIso(1), name: 'Indoor_cardio', sub_title: 'Skipping intervals', activity_type_key: 'indoor_cardio', calories: 380, duration_min: 30, avg_hr: 132 }
+        ])};
+        applyPreset('kb_heavy', { fromBoot: false });
+        gearConfig.kb.weight = '20kg';
+      `);
+      assert.strictEqual(app.eval('gearConfig.kb.active'), true);
+      assert.strictEqual(app.eval('gearConfig.barbell.active'), false);
+
+      // Switching Today gear to Home Gym must sync gearConfig, preserve 20kg KB weight, and pick upper-body swaps
+      app.ctx.setTodayContext('gear', 'gym');
+      app.ctx.openWorkoutTabFromVerdict();
+      assert.strictEqual(app.eval('gearConfig.barbell.active'), true, 'Gym pill must activate barbell');
+      assert.strictEqual(app.eval('gearConfig.pullupbar.active'), true, 'Home Gym must activate pullupbar');
+      assert.strictEqual(app.eval('gearConfig.landmine.active'), true, 'Home Gym must activate landmine');
+      assert.strictEqual(app.eval('gearConfig.dipbar.active'), false, 'Home Gym must not activate dipbar');
+      assert.strictEqual(app.eval('gearConfig.kb.active'), false, 'Home Gym must deactivate kb in Change Gear');
+      assert.strictEqual(app.eval('gearConfig.kb.weight'), '20kg', 'Switching to Home Gym must preserve saved 20kg KB weight');
+
+      const gearText = app.document.getElementById('trainGearStatus').innerText;
+      assert(!gearText.includes('Dip Station'), `Gear status must not claim Dip Station, got ${gearText}`);
+      assert(gearText.includes('Landmine') || gearText.includes('Pull-Up'), `Gear status must reflect Home Gym setup, got ${gearText}`);
+
+      const homePlan = app.eval('activeWorkoutPlan');
+      assert.strictEqual(homePlan.some((ex) => ex.id === 'kb_swings'), false, 'Home Gym Upper Push/Pull must never inject kb_swings');
+      assert(homePlan.some((ex) => ex.id === 'landmine_press'), 'Home Gym Upper Push/Pull must include landmine_press');
+      assert(homePlan.some((ex) => ex.id === 'landmine_row'), 'pull_ups blocked by elbows must swap to upper-body landmine_row');
+
+      // Direct family-aware check: weighted_dips (horizontal_push) blocked by elbows swaps to landmine_press, NOT kb_swings
+      app.eval("applyPreset('gym', { fromBoot: true });");
+      const dipSwapped = app.ctx.applyJointSafeSwaps(
+        [{ id: 'weighted_dips', name: 'Dip Bar Chest & Tricep Dips', family: 'horizontal_push', requiredGear: ['dipbar'] }],
+        5,
+        app.eval('athleteInjuries'),
+        app.eval('gearConfig'),
+        { preferredGear: 'barbell' }
+      );
+      assert.strictEqual(dipSwapped[0].id, 'landmine_press', `Expected upper push swap landmine_press, got ${dipSwapped[0].id}`);
+
+      // Switching back to KB syncs gearConfig.kb.active=true, preserves 20kg, and keeps swaps KB-only
+      app.ctx.setTodayContext('gear', 'kb');
+      assert.strictEqual(app.eval('gearConfig.kb.active'), true);
+      assert.strictEqual(app.eval('gearConfig.barbell.active'), false);
+      assert.strictEqual(app.eval('gearConfig.kb.weight'), '20kg');
+      app.ctx.openWorkoutTabFromVerdict();
+      const kbPlan = app.eval('activeWorkoutPlan');
+      assert(kbPlan.every((ex) => Array.isArray(ex.requiredGear) && ex.requiredGear.includes('kb')), `KB plan swaps must remain KB exercises, got ${JSON.stringify(kbPlan.map((e) => e.id))}`);
+
+      app.eval('athleteInjuries = normalizeAthleteInjuries({}); applyPreset("gym", { fromBoot: true });');
+      app.localStorage.clear();
+      console.log('PASS [30] Home Gym Equipment Profile, Family-Aware Safe Swaps & Bidirectional Gear Sync');
     }
   } finally {
     app.cleanupTimers();

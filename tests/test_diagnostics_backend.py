@@ -187,7 +187,7 @@ def test_1_exercise_biomechanics_parity():
         check=True,
     )
     js_catalog = json.loads(proc.stdout.strip())
-    assert len(js_catalog) == 54, f"Expected 54 exercises in JS catalog, got {len(js_catalog)}"
+    assert len(js_catalog) == 57, f"Expected 57 exercises in JS catalog, got {len(js_catalog)}"
     js_map = {item["id"]: item["family"] for item in js_catalog}
     py_map = {eid: meta["family"] for eid, meta in exercise_biomechanics.EXERCISE_BIOMECHANICS.items()}
     assert set(py_map.keys()) == set(js_map.keys()), "Python & JS exercise ID sets diverged"

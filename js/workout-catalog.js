@@ -25,9 +25,11 @@
     let gearConfig = {
       barbell: { active: true },
       bench: { active: true },
-      dipbar: { active: true },
-      db: { active: true, weight: "2×22.5kg" },
-      kb: { active: true, weight: "24kg" },
+      pullupbar: { active: true },
+      landmine: { active: true },
+      dipbar: { active: false },
+      db: { active: false, weight: "2×22.5kg" },
+      kb: { active: false, weight: "20kg" },
       slamball: { active: false, weight: "10kg" },
       sandbag: { active: false, weight: "15kg" },
       ropes: { active: false },
@@ -44,30 +46,30 @@
     const presetProfiles = {
       gym: {
         badge: "TIER 1 • MAXIMAL COMPOUND STRENGTH",
-        title: "Gym Barbell Strength & Upper Push Density",
-        summary: "Tailored for Readiness 80. Heavy axial barbell compounds paired with dip bar transfer to accelerate push-up capacity while holding 200g protein recomposition.",
-        gear: { barbell: true, bench: true, dipbar: true, db: true, kb: true, slamball: false, sandbag: false, ropes: false, speedrope: true, lowceiling: true },
-        weights: { db: "2×22.5kg", kb: "24kg", slamball: "10kg", sandbag: "15kg" }
+        title: "Home Gym Barbell, Pull-Up & Landmine Strength",
+        summary: "Tailored for your home gym (20kg barbell, squat rack, plates, pull-up bar, and bar landmine). Heavy compound mechanical tension to anchor lean muscle while holding 200g protein recomposition.",
+        gear: { barbell: true, bench: true, pullupbar: true, landmine: true, dipbar: false, db: false, kb: false, slamball: false, sandbag: false, ropes: false, speedrope: true, lowceiling: true },
+        weights: { db: "2×22.5kg", kb: "20kg", slamball: "10kg", sandbag: "15kg" }
       },
       kb_heavy: {
         badge: "⭐ TIER 1 • HEAVY KETTLEBELL STRENGTH",
         title: "Heavy Kettlebell Strength & Muscle Anchor",
-        summary: `Autoregulated for heavy single kettlebell (24–32kg). Maximal mechanical tension and core anti-rotation to anchor ${(window.athleteProfile && Number.isFinite(Number(window.athleteProfile.leanMassKg)) && Number(window.athleteProfile.leanMassKg) > 0) ? (Number(window.athleteProfile.leanMassKg).toFixed(1) + ' kg ') : ''}lean muscle without barbell axial compression.`,
-        gear: { barbell: false, bench: false, dipbar: false, db: false, kb: true, slamball: false, sandbag: false, ropes: false, speedrope: false, lowceiling: true },
-        weights: { kb: "24kg" }
+        summary: `Autoregulated for heavy single kettlebell (20–32kg). Maximal mechanical tension and core anti-rotation to anchor ${(window.athleteProfile && Number.isFinite(Number(window.athleteProfile.leanMassKg)) && Number(window.athleteProfile.leanMassKg) > 0) ? (Number(window.athleteProfile.leanMassKg).toFixed(1) + ' kg ') : ''}lean muscle without barbell axial compression.`,
+        gear: { barbell: false, bench: false, pullupbar: false, landmine: false, dipbar: false, db: false, kb: true, slamball: false, sandbag: false, ropes: false, speedrope: false, lowceiling: true },
+        weights: { kb: "20kg" }
       },
       mobile: {
         badge: "TIER 1 • OUTDOOR POWER & UNCONVENTIONAL DENSITY",
         title: "Mobile Van Gym • High-Torque Power Circuit",
         summary: "Tailored for Readiness 80. Explosive battle rope waves, sandbag cleans, and kettlebell power tailored for outdoor park training with high anaerobic density.",
-        gear: { barbell: false, bench: false, dipbar: false, db: true, kb: true, slamball: true, sandbag: true, ropes: true, speedrope: true, lowceiling: false },
+        gear: { barbell: false, bench: false, pullupbar: false, landmine: false, dipbar: false, db: true, kb: true, slamball: true, sandbag: true, ropes: true, speedrope: true, lowceiling: false },
         weights: { db: "2×16kg", kb: "24kg", slamball: "10kg", sandbag: "15kg" }
       },
       cardio: {
         badge: "TIER 1 • METABOLIC AGILITY & SPEED ENGINE",
         title: "Speed Rope Double-Under & Athletic Conditioning",
         summary: "Tailored for Readiness 80. High-frequency speed skipping intervals paired with rapid slam ball thrusters and tempo push-ups for maximal aerobic-anaerobic power.",
-        gear: { barbell: false, bench: false, dipbar: false, db: true, kb: false, slamball: true, sandbag: false, ropes: false, speedrope: true, lowceiling: false },
+        gear: { barbell: false, bench: false, pullupbar: false, landmine: false, dipbar: false, db: true, kb: false, slamball: true, sandbag: false, ropes: false, speedrope: true, lowceiling: false },
         weights: { db: "2×5kg", kb: "8kg", slamball: "5kg", sandbag: "10kg" }
       },
       custom: {
@@ -108,15 +110,15 @@
             rationale: "Dead-stop removes elastic stretch reflex to build raw concentric push power; transfers directly to push-up strength."
           },
           {
-            id: "weighted_dips",
-            name: "Dip Bar Chest & Tricep Dips",
+            id: "landmine_press",
+            name: "Half-Kneeling Bar Landmine Press",
             family: "horizontal_push",
-            targetWeight: "Body",
-            targetReps: 12,
-            setsCount: 3,
+            targetWeight: 30,
+            targetReps: 10,
+            setsCount: 4,
             rest: "75s",
-            cue: "Slight forward torso lean, full tricep lockout at top.",
-            rationale: "High-threshold motor unit recruitment for triceps and pec minor; prime kinetic driver to reach 30 unbroken push-ups."
+            cue: "Half-kneeling with rear glute squeezed, press bar end up along natural arc without lumbar arch.",
+            rationale: "Joint-friendly angled upper-chest, deltoid, and tricep press using the 20kg bar landmine; spares shoulders, elbows, and low ceilings."
           },
           {
             id: "barbell_pendlay_row",
@@ -1525,6 +1527,45 @@
         cue: "Stand tall, ribcage pinned down, take small brisk heel-to-toe strides with immovable core brace.",
         rationale: "Full-body structural integrity, trapezius overload, and crushing grip work capacity.",
         goals: ["work_capacity", "recomp"]
+      },
+      {
+        id: "landmine_press",
+        name: "Half-Kneeling Bar Landmine Press",
+        family: "horizontal_push",
+        requiredGear: ["barbell", "landmine"],
+        getBaseWeight: () => 30,
+        getBaseReps: () => 10,
+        setsCount: 4,
+        rest: "75s",
+        cue: "Half-kneeling with rear glute squeezed, press bar end up along natural arc without lumbar arch.",
+        rationale: "Joint-friendly angled upper-chest, deltoid, and tricep press using the 20kg bar landmine; spares shoulders, elbows, and low ceilings.",
+        goals: ["recomp", "pushups"]
+      },
+      {
+        id: "landmine_row",
+        name: "Barbell Landmine Row (Meadows / T-Bar)",
+        family: "pull",
+        requiredGear: ["barbell", "landmine"],
+        getBaseWeight: () => 40,
+        getBaseReps: () => 10,
+        setsCount: 4,
+        rest: "75s",
+        cue: "Staggered stance braced over loaded sleeve, drive elbow toward hip pocket with strict 1s lat squeeze.",
+        rationale: "High-tension upper-back and lat builder using the bar landmine with lower lumbar shear and neutral wrist/elbow mechanics.",
+        goals: ["recomp", "rdl"]
+      },
+      {
+        id: "pull_ups",
+        name: "Pull-Up Bar Pull-Ups / Chin-Ups",
+        family: "pull",
+        requiredGear: ["pullupbar"],
+        getBaseWeight: () => "Body",
+        getBaseReps: () => 8,
+        setsCount: 4,
+        rest: "90s",
+        cue: "Full dead-hang stretch, depress scapulae, drive elbows down to ribs until chin clears bar.",
+        rationale: "Gold-standard vertical pull for lat width, upper-back thickness, and relative bodyweight strength.",
+        goals: ["recomp", "pullups"]
       }
     ];
 

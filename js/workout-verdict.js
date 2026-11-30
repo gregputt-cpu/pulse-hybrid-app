@@ -15,7 +15,7 @@
       ]),
       elbows: new Set([
         'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'barbell_floor_press',
-        'narrow_pushups', 'pushups_renegade', 'slam_ball_slams'
+        'narrow_pushups', 'pushups_renegade', 'slam_ball_slams', 'pull_ups'
       ]),
       wrists: new Set([
         'pushups_renegade', 'narrow_pushups', 'incline_pushups', 'pike_pushups', 'plank_shoulder_taps',
@@ -55,12 +55,12 @@
     }
 
     const JOINT_SAFE_SWAPS = {
-      lumbar: ['glute_bridge_hold', 'hip_thrust_weighted', 'inverted_row', 'db_press', 'kb_goblet_floor_press', 'half_kneeling_kb_press', 'band_pull_aparts', 'zone2_flush', 'deadbug_hold', 'thoracic_openers'],
-      shoulders: ['barbell_floor_press', 'db_close_grip_press', 'kb_heavy_rdl', 'goblet_squat', 'kb_swings', 'kb_gorilla_row', 'kb_suitcase_carry', 'band_pull_aparts', 'glute_bridge_hold', 'deadbug_hold', 'zone2_flush'],
-      knees: ['kb_heavy_rdl', 'kb_swings', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_suitcase_carry', 'knee_tke', 'glute_bridge_hold', 'hip_thrust_weighted', 'zone2_flush', 'deadbug_hold'],
-      elbows: ['kb_swings', 'goblet_squat', 'kb_heavy_rdl', 'kb_front_rack_squat', 'kb_gorilla_row', 'kb_suitcase_carry', 'single_leg_rdl', 'db_close_grip_press', 'hip_thrust_weighted', 'band_pull_aparts', 'glute_bridge_hold', 'zone2_flush', 'deadbug_hold', 'thoracic_openers'],
-      wrists: ['kb_heavy_rdl', 'kb_swings', 'kb_gorilla_row', 'kb_suitcase_carry', 'barbell_floor_press', 'glute_bridge_hold', 'hip_thrust_weighted', 'deadbug_hold', 'zone2_flush'],
-      ankles: ['kb_goblet_floor_press', 'kb_gorilla_row', 'kb_heavy_rdl', 'db_press', 'zone2_flush', 'glute_bridge_hold', 'hip_thrust_weighted', 'deadbug_hold', 'thoracic_openers']
+      lumbar: ['glute_bridge_hold', 'hip_thrust_weighted', 'landmine_press', 'pull_ups', 'inverted_row', 'db_press', 'kb_goblet_floor_press', 'half_kneeling_kb_press', 'band_pull_aparts', 'zone2_flush', 'deadbug_hold', 'thoracic_openers'],
+      shoulders: ['landmine_press', 'landmine_row', 'barbell_floor_press', 'db_close_grip_press', 'kb_heavy_rdl', 'goblet_squat', 'kb_swings', 'kb_gorilla_row', 'kb_suitcase_carry', 'band_pull_aparts', 'glute_bridge_hold', 'deadbug_hold', 'zone2_flush'],
+      knees: ['landmine_press', 'landmine_row', 'pull_ups', 'kb_heavy_rdl', 'kb_swings', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_suitcase_carry', 'knee_tke', 'glute_bridge_hold', 'hip_thrust_weighted', 'zone2_flush', 'deadbug_hold'],
+      elbows: ['landmine_press', 'landmine_row', 'hip_thrust_weighted', 'barbell_pendlay_row', 'db_close_grip_press', 'band_pull_aparts', 'kb_swings', 'goblet_squat', 'kb_heavy_rdl', 'kb_front_rack_squat', 'kb_gorilla_row', 'kb_suitcase_carry', 'single_leg_rdl', 'glute_bridge_hold', 'zone2_flush', 'deadbug_hold', 'thoracic_openers'],
+      wrists: ['landmine_row', 'kb_heavy_rdl', 'kb_swings', 'kb_gorilla_row', 'kb_suitcase_carry', 'barbell_floor_press', 'glute_bridge_hold', 'hip_thrust_weighted', 'deadbug_hold', 'zone2_flush'],
+      ankles: ['landmine_press', 'landmine_row', 'pull_ups', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_heavy_rdl', 'db_press', 'zone2_flush', 'glute_bridge_hold', 'hip_thrust_weighted', 'deadbug_hold', 'thoracic_openers']
     };
 
     const JOINT_MOBILITY_FALLBACKS = ['deadbug_hold', 'glute_bridge_hold', 'zone2_flush', 'thoracic_openers'];
@@ -74,7 +74,7 @@
       ballistic_impact: new Set(['speed_rope_intervals', 'tabata_rope_core', 'kb_swings', 'slam_ball_slams', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper']),
       terminal_elbow_lockout: new Set(['weighted_dips', 'bench_dips', 'barbell_bench_press', 'barbell_floor_press', 'kb_clean_and_strict_press', 'half_kneeling_kb_press', 'narrow_pushups', 'pushups_renegade', 'pike_pushups']),
       wrist_extension_load: new Set(['pushups_renegade', 'narrow_pushups', 'incline_pushups', 'pike_pushups', 'plank_shoulder_taps', 'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_front_rack_squat', 'barbell_zercher_squat']),
-      heavy_grip_pull: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'barbell_pendlay_row', 'kb_gorilla_row', 'db_single_arm_row', 'inverted_row', 'farmers_walk', 'kb_suitcase_carry']),
+      heavy_grip_pull: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'barbell_pendlay_row', 'kb_gorilla_row', 'db_single_arm_row', 'inverted_row', 'farmers_walk', 'kb_suitcase_carry', 'landmine_row', 'pull_ups']),
       explosive_calf_achilles: new Set(['speed_rope_intervals', 'tabata_rope_core', 'box_step_ups', 'split_squat', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'])
     };
 
@@ -135,6 +135,7 @@
         : (typeof masterExercises !== 'undefined' ? masterExercises : []);
       const isIdMode = candidateList.length > 0 && typeof candidateList[0] === 'string';
       const usedIds = new Set();
+      const reservedSafeIds = new Set();
       const result = [];
 
       const findExObj = (item) => {
@@ -143,26 +144,45 @@
         return item;
       };
 
-      const pickSafeReplacement = (triggeringDomains) => {
+      for (const item of candidateList) {
+        const ex = findExObj(item);
+        if (ex && ex.id && !isExerciseContraindicated(ex, inj)) {
+          reservedSafeIds.add(ex.id);
+        }
+      }
+
+      const _getFamilyRegion = (fam) => {
+        if (fam === 'horizontal_push' || fam === 'vertical_push' || fam === 'pull') return 'upper';
+        if (fam === 'squat' || fam === 'hip_hinge') return 'lower';
+        return fam || '';
+      };
+
+      const pickSafeReplacement = (triggeringDomains, origEx = null) => {
         const preferredOrder = [];
         triggeringDomains.forEach((d) => {
           (JOINT_SAFE_SWAPS[d] || []).forEach((sid) => {
             if (!preferredOrder.includes(sid)) preferredOrder.push(sid);
           });
         });
-        const tryPool = (requireGear, preferMatchGear) => {
+        const origFam = origEx && origEx.family ? origEx.family : '';
+        const origReg = _getFamilyRegion(origFam);
+        const tryPool = (requireGear, preferMatchGear, matchFamily) => {
           for (const sid of preferredOrder) {
-            if (usedIds.has(sid)) continue;
+            if (usedIds.has(sid) || reservedSafeIds.has(sid)) continue;
             const cand = allEx.find(e => e.id === sid);
             if (!cand) continue;
             if (preferMatchGear && (!Array.isArray(cand.requiredGear) || !cand.requiredGear.includes(prefGear))) continue;
+            if (matchFamily && origFam) {
+              const candReg = _getFamilyRegion(cand.family);
+              if (cand.family !== origFam && (!origReg || candReg !== origReg)) continue;
+            }
             if (isExerciseContraindicated(cand, inj)) continue;
             if (requireGear && !_hasRequiredGearForExercise(cand, gCfg)) continue;
             return cand;
           }
-          if (preferMatchGear) return null;
+          if (preferMatchGear || matchFamily) return null;
           for (const fid of JOINT_MOBILITY_FALLBACKS) {
-            if (usedIds.has(fid)) continue;
+            if (usedIds.has(fid) || reservedSafeIds.has(fid)) continue;
             const cand = allEx.find(e => e.id === fid) || { id: fid, name: fid, family: 'mobility', setsCount: 3, rest: '60s', requiredGear: [] };
             if (isExerciseContraindicated(cand, inj)) continue;
             if (requireGear && !_hasRequiredGearForExercise(cand, gCfg)) continue;
@@ -171,9 +191,19 @@
           return null;
         };
         if (prefGear) {
-          return tryPool(true, true) || tryPool(true, false) || tryPool(false, true) || tryPool(false, false);
+          return tryPool(true, true, true)
+            || tryPool(true, true, false)
+            || tryPool(true, false, true)
+            || tryPool(true, false, false)
+            || tryPool(false, true, true)
+            || tryPool(false, true, false)
+            || tryPool(false, false, true)
+            || tryPool(false, false, false);
         }
-        return tryPool(true, false) || tryPool(false, false);
+        return tryPool(true, false, true)
+          || tryPool(true, false, false)
+          || tryPool(false, false, true)
+          || tryPool(false, false, false);
       };
 
       const formatItem = (exObj, originalItem, swapReason, jointSwapMeta) => {
@@ -202,7 +232,7 @@
         }
         if (bad) {
           const domains = getContraindicatingDomains(ex, inj);
-          const replacement = pickSafeReplacement(domains);
+          const replacement = pickSafeReplacement(domains, ex);
           if (replacement && !usedIds.has(replacement.id)) {
             usedIds.add(replacement.id);
             const tag = `[🛡️ ${domains.map(d => d.charAt(0).toUpperCase() + d.slice(1)).join('/')}-Safe Swap]`;
@@ -239,6 +269,72 @@
       window.applyJointSafeSwaps = applyJointSafeSwaps;
     }
 
+    function _syncGearConfigToMode(gearMode, opts = {}) {
+      if (typeof gearConfig === 'undefined' || !gearConfig) return;
+      const mode = String(gearMode || 'gym').toLowerCase();
+      const gymDefaults = (typeof presetProfiles !== 'undefined' && presetProfiles.gym && presetProfiles.gym.gear)
+        ? presetProfiles.gym.gear
+        : { barbell: true, bench: true, pullupbar: true, landmine: true, dipbar: false, db: false, kb: false, slamball: false, sandbag: false, ropes: false, speedrope: true, lowceiling: true };
+      const kbDefaults = (typeof presetProfiles !== 'undefined' && presetProfiles.kb_heavy && presetProfiles.kb_heavy.gear)
+        ? presetProfiles.kb_heavy.gear
+        : { barbell: false, bench: false, pullupbar: false, landmine: false, dipbar: false, db: false, kb: true, slamball: false, sandbag: false, ropes: false, speedrope: false, lowceiling: true };
+      const bwDefaults = { barbell: false, bench: false, pullupbar: false, landmine: false, dipbar: false, db: false, kb: false, slamball: false, sandbag: false, ropes: false, speedrope: true, lowceiling: true };
+
+      const targetMap = mode === 'kb' ? kbDefaults : (mode === 'bodyweight' ? bwDefaults : gymDefaults);
+      Object.keys(targetMap).forEach((k) => {
+        if (!gearConfig[k]) gearConfig[k] = { active: Boolean(targetMap[k]) };
+        else gearConfig[k].active = Boolean(targetMap[k]);
+        const el = document.getElementById(`gear_${k}`);
+        if (el) el.classList.toggle('checked', gearConfig[k].active);
+      });
+      Object.keys(gearConfig).forEach((k) => {
+        if (gearConfig[k] && gearConfig[k].weight !== undefined) {
+          const sel = document.getElementById(`select_${k}`);
+          if (sel) sel.value = gearConfig[k].weight;
+        }
+      });
+
+      const nextPreset = mode === 'kb' ? 'kb_heavy' : (mode === 'bodyweight' ? 'cardio' : 'gym');
+      if (typeof currentPreset !== 'undefined') currentPreset = nextPreset;
+      if (typeof document !== 'undefined' && document.querySelectorAll) {
+        document.querySelectorAll('.btn-preset').forEach(b => b.classList.remove('active'));
+        const formattedKey = nextPreset === 'kb_heavy' ? 'Kb_heavy' : (nextPreset.charAt(0).toUpperCase() + nextPreset.slice(1));
+        const presetBtn = document.getElementById(`preset${formattedKey}`);
+        if (presetBtn) presetBtn.classList.add('active');
+      }
+      if (typeof updateEquipmentTriggerSummary === 'function') updateEquipmentTriggerSummary();
+      if (typeof _saveEquipmentProfile === 'function') _saveEquipmentProfile({ fromBoot: Boolean(opts && opts.fromBoot) });
+    }
+    if (typeof window !== 'undefined') {
+      window._syncGearConfigToMode = _syncGearConfigToMode;
+    }
+
+    function _formatActiveGearStatus(archKey, kbSubMode) {
+      if (archKey === 'option_kb') {
+        if (typeof window !== 'undefined' && window._activePlanIsFallbackSequence) {
+          return 'Joint-Safe KB Adaptation (Flows Restricted)';
+        }
+        return kbSubMode === 'flow_2h'
+          ? '2H KB Flow (30m AMRAP)'
+          : (kbSubMode === 'flow_1h' ? '1H KB Flow (30m AMRAP)' : `Heavy KB (${(typeof gearConfig !== 'undefined' && gearConfig.kb && gearConfig.kb.weight) || '20kg'})`);
+      }
+      if (archKey === 'option_a') {
+        const g = (typeof gearConfig !== 'undefined' && gearConfig) ? gearConfig : {};
+        const parts = [];
+        if (g.barbell && g.barbell.active) parts.push('20kg Bar & Rack');
+        if (g.pullupbar && g.pullupbar.active) parts.push('Pull-Up Bar');
+        if (g.landmine && g.landmine.active) parts.push('Landmine');
+        if (g.dipbar && g.dipbar.active) parts.push('Dip Station');
+        if (g.db && g.db.active) parts.push('Dumbbells');
+        return parts.length ? `Home Gym: ${parts.slice(0, 3).join(', ')}` : '20kg Bar, Squat Rack & Plates';
+      }
+      if (archKey === 'option_b') return 'Pick 1 Session (Zone 2, Rope, EMOM, AMRAP)';
+      return 'Bodyweight & Incline Cadence';
+    }
+    if (typeof window !== 'undefined') {
+      window._formatActiveGearStatus = _formatActiveGearStatus;
+    }
+
     function loadDailyArchetype(key) {
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
       currentArchetypeKey = key || 'option_a';
@@ -251,6 +347,12 @@
         window._activePlanRestrictionBanner = null;
       }
 
+      if (currentArchetypeKey === 'option_a' && typeof gearConfig !== 'undefined' && gearConfig && gearConfig.barbell && !gearConfig.barbell.active) {
+        _syncGearConfigToMode('gym', { fromBoot: false });
+      } else if (currentArchetypeKey === 'option_kb' && typeof gearConfig !== 'undefined' && gearConfig && gearConfig.kb && !gearConfig.kb.active) {
+        _syncGearConfigToMode('kb', { fromBoot: false });
+      }
+
       const exerciseMatrix = {
         liss_cardio: {
           option_a: ['barbell_bench_press', 'barbell_pendlay_row', 'deadbug_hold'],
@@ -259,13 +361,13 @@
           option_c: ['zone2_flush', 'knee_tke', 'glute_bridge_hold', 'thoracic_openers', 'deadbug_hold']
         },
         lower_hinge: {
-          option_a: ['barbell_squat', 'barbell_rdl', 'barbell_zercher_squat', 'kb_suitcase_carry', 'deadbug_hold'],
+          option_a: ['barbell_squat', 'barbell_rdl', 'barbell_zercher_squat', 'hip_thrust_weighted', 'deadbug_hold'],
           option_kb: ['kb_front_rack_squat', 'kb_heavy_rdl', 'kb_swings', 'kb_suitcase_carry', 'deadbug_hold'],
           option_b: ['emom_hybrid_10', 'speed_rope_intervals', 'amrap_hybrid_10', 'for_time_kb_chipper', 'deadbug_hold'],
           option_c: ['zone2_flush', 'knee_tke', 'glute_bridge_hold', 'deadbug_hold', 'couch_stretch_flow']
         },
         upper_push_pull: {
-          option_a: ['barbell_bench_press', 'barbell_pendlay_row', 'weighted_dips', 'barbell_z_press', 'deadbug_hold'],
+          option_a: ['barbell_bench_press', 'pull_ups', 'landmine_press', 'barbell_pendlay_row', 'barbell_z_press'],
           option_kb: ['kb_clean_and_strict_press', 'kb_goblet_floor_press', 'kb_gorilla_row', 'pushups_renegade', 'kb_suitcase_carry'],
           option_b: ['pushups_renegade', 'narrow_pushups', 'tabata_rope_core', 'amrap_hybrid_10', 'deadbug_hold'],
           option_c: ['zone2_flush', 'thoracic_openers', 'deadbug_hold', 'knee_tke']
@@ -283,7 +385,7 @@
           option_b: ['pushups_renegade', 'speed_rope_intervals', 'deadbug_hold']
         },
         full_body_strength: {
-          option_a: ['barbell_squat', 'barbell_bench_press', 'barbell_rdl', 'barbell_pendlay_row', 'barbell_z_press'],
+          option_a: ['barbell_squat', 'barbell_bench_press', 'barbell_rdl', 'barbell_pendlay_row', 'landmine_press'],
           option_kb: ['kb_front_rack_squat', 'kb_clean_and_strict_press', 'kb_heavy_rdl', 'kb_gorilla_row', 'kb_suitcase_carry'],
           option_b: ['kb_swings', 'db_press', 'slam_ball_slams', 'pushups_renegade', 'speed_rope_intervals'],
           option_c: ['zone2_flush', 'knee_tke', 'glute_bridge_hold', 'deadbug_hold']
@@ -435,15 +537,7 @@
 
       const gearStatusEl = document.getElementById('trainGearStatus');
       if (gearStatusEl) {
-        if (currentArchetypeKey === 'option_kb') {
-          const kbModeDesc = (typeof window !== 'undefined' && window._activePlanIsFallbackSequence)
-            ? 'Joint-Safe KB Adaptation (Flows Restricted)'
-            : (kbSubMode === 'flow_2h' ? '2H KB Flow (30m AMRAP)' : (kbSubMode === 'flow_1h' ? '1H KB Flow (30m AMRAP)' : `Heavy KB (${(typeof gearConfig !== 'undefined' && gearConfig.kb && gearConfig.kb.weight) || '24–32kg'})`));
-          gearStatusEl.innerText = kbModeDesc;
-        }
-        else if (currentArchetypeKey === 'option_a') gearStatusEl.innerText = "Barbell & Dip Station";
-        else if (currentArchetypeKey === 'option_b') gearStatusEl.innerText = "Pick 1 Session (Zone 2, Rope, EMOM, AMRAP)";
-        else gearStatusEl.innerText = "Bodyweight & Incline Cadence";
+        gearStatusEl.innerText = _formatActiveGearStatus(currentArchetypeKey, kbSubMode);
       }
 
       renderCurrentExercise();
@@ -757,6 +851,8 @@
 
     function applyPreset(presetKey, opts = {}) {
       currentPreset = presetKey;
+      const isFromBoot = Boolean(opts && opts.fromBoot);
+      const prevKbWeight = (typeof gearConfig !== 'undefined' && gearConfig.kb && gearConfig.kb.weight) ? gearConfig.kb.weight : null;
       document.querySelectorAll('.btn-preset').forEach(b => b.classList.remove('active'));
       const formattedKey = presetKey === 'kb_heavy' ? 'Kb_heavy' : (presetKey.charAt(0).toUpperCase() + presetKey.slice(1));
       const presetBtn = document.getElementById(`preset${formattedKey}`);
@@ -765,7 +861,8 @@
       const profile = presetProfiles[presetKey];
       if (profile && profile.gear) {
         Object.keys(profile.gear).forEach(k => {
-          gearConfig[k].active = profile.gear[k];
+          if (!gearConfig[k]) gearConfig[k] = { active: Boolean(profile.gear[k]) };
+          else gearConfig[k].active = Boolean(profile.gear[k]);
           const el = document.getElementById(`gear_${k}`);
           if (el) {
             if (gearConfig[k].active) el.classList.add('checked');
@@ -782,18 +879,36 @@
         }
       }
 
+      if (!isFromBoot && prevKbWeight && presetKey !== 'cardio' && gearConfig.kb) {
+        gearConfig.kb.weight = prevKbWeight;
+        const selKb = document.getElementById('select_kb');
+        if (selKb) selKb.value = prevKbWeight;
+      }
+
+      if (!isFromBoot) {
+        const mappedTodayGear = presetKey === 'kb_heavy' ? 'kb' : (presetKey === 'cardio' ? 'bodyweight' : (presetKey === 'gym' ? 'gym' : null));
+        if (mappedTodayGear) {
+          try { localStorage.setItem('pulse_today_gear', mappedTodayGear); } catch(e) {}
+        }
+      }
+
       if (presetKey === 'kb_heavy') {
         try {
           localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
           localStorage.setItem('pulse_kb_submode', 'grinds');
         } catch(e) {}
-        if (!(opts && opts.fromBoot)) loadDailyArchetype('option_kb');
+        if (!isFromBoot) loadDailyArchetype('option_kb');
+      } else if (presetKey === 'gym' && !isFromBoot) {
+        loadDailyArchetype('option_a');
       }
 
-      if (!(opts && opts.fromBoot)) beep(780, 0.08);
+      if (!isFromBoot) beep(780, 0.08);
       generateWorkoutFromGearAndGoal();
       _saveEquipmentProfile(opts);
-      if (!(opts && opts.fromBoot) && window.userInteracted) showToast(`Loaded ${presetKey === 'kb_heavy' ? 'HEAVY KETTLEBELL' : presetKey.toUpperCase()} equipment profile`);
+      if (!isFromBoot && typeof renderTodayTrainingRecommendations === 'function') {
+        renderTodayTrainingRecommendations();
+      }
+      if (!isFromBoot && window.userInteracted) showToast(`Loaded ${presetKey === 'kb_heavy' ? 'HEAVY KETTLEBELL' : (presetKey === 'gym' ? 'HOME GYM' : presetKey.toUpperCase())} equipment profile`);
     }
 
     
@@ -812,6 +927,16 @@
     }
 
     function openEquipmentModal(caller) {
+      if (typeof gearConfig !== 'undefined' && gearConfig) {
+        Object.keys(gearConfig).forEach((k) => {
+          const el = document.getElementById(`gear_${k}`);
+          if (el) el.classList.toggle('checked', Boolean(gearConfig[k] && gearConfig[k].active));
+          if (gearConfig[k] && gearConfig[k].weight !== undefined) {
+            const sel = document.getElementById(`select_${k}`);
+            if (sel) sel.value = gearConfig[k].weight;
+          }
+        });
+      }
       const modal = document.getElementById('equipmentModal');
       if (modal) {
         modal.dataset.caller = caller || 'today';
@@ -859,6 +984,8 @@
 
       const hasBarbell = gearConfig.barbell && gearConfig.barbell.active;
       const hasKb = gearConfig.kb && gearConfig.kb.active;
+      const mappedTodayGear = hasBarbell ? 'gym' : (hasKb ? 'kb' : 'bodyweight');
+      try { localStorage.setItem('pulse_today_gear', mappedTodayGear); } catch(e) {}
 
       if (!hasBarbell && hasKb && focus === 'strength') {
         currentPreset = 'kb_heavy';
@@ -867,7 +994,7 @@
           localStorage.setItem('pulse_kb_submode', 'grinds');
         } catch(e) {}
         loadDailyArchetype('option_kb');
-        showToast(`✓ Generated Heavy Kettlebell Strength workout (${(gearConfig.kb && gearConfig.kb.weight) || '24–32kg'})!`);
+        showToast(`✓ Generated Heavy Kettlebell Strength workout (${(gearConfig.kb && gearConfig.kb.weight) || '20kg'})!`);
       } else {
         if (!hasBarbell && hasKb) {
           try { localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy'); } catch(e) {}
@@ -897,7 +1024,9 @@
       const gearStatusEl = document.getElementById('trainGearStatus');
       if (gearStatusEl) {
         const names = [];
-        if (hasBarbell) names.push('Barbell');
+        if (hasBarbell) names.push('20kg Bar & Rack');
+        if (gearConfig.pullupbar && gearConfig.pullupbar.active) names.push('Pull-Up Bar');
+        if (gearConfig.landmine && gearConfig.landmine.active) names.push('Landmine');
         if (hasKb) names.push(`KB ${(gearConfig.kb && gearConfig.kb.weight) || ''}`.trim());
         if (gearConfig.db && gearConfig.db.active) names.push(`DB ${gearConfig.db.weight}`);
         if (gearConfig.slamball && gearConfig.slamball.active) names.push('Slam Ball');
@@ -927,9 +1056,9 @@
 
       const activeNames = [];
       const labelMap = {
-        barbell: 'Barbell', bench: 'Bench', dipbar: 'Dip Bar',
+        barbell: '20kg Bar & Rack', pullupbar: 'Pull-Up Bar', landmine: 'Bar Landmine', bench: 'Bench', dipbar: 'Dip Bar',
         db: `DB (${(gearConfig.db && gearConfig.db.weight) || '22.5kg'})`,
-        kb: `KB (${(gearConfig.kb && gearConfig.kb.weight) || '24kg'})`,
+        kb: `KB (${(gearConfig.kb && gearConfig.kb.weight) || '20kg'})`,
         slamball: `Slam Ball (${(gearConfig.slamball && gearConfig.slamball.weight) || '10kg'})`,
         sandbag: `Sandbag (${(gearConfig.sandbag && gearConfig.sandbag.weight) || '15kg'})`,
         ropes: 'Battle Ropes', speedrope: 'Speed Rope', lowceiling: 'Studio Ceiling Safe'
@@ -1864,9 +1993,12 @@ function generateWorkoutFromGearAndGoal() {
         if (key === 'time' || key === 'pulse_today_time') localStorage.setItem('pulse_today_time', val);
       } catch(e) {}
       const isGearSwitch = (key === 'gear' || key === 'pulse_today_gear');
-      if (isGearSwitch && typeof window !== 'undefined') {
-        window._userManualArchetype = false;
-        window._userManualKbSubMode = false;
+      if (isGearSwitch) {
+        if (typeof window !== 'undefined') {
+          window._userManualArchetype = false;
+          window._userManualKbSubMode = false;
+        }
+        _syncGearConfigToMode(val, { fromBoot: false });
       }
       if (typeof renderTodayTrainingRecommendations === 'function') {
         renderTodayTrainingRecommendations();
@@ -2103,7 +2235,7 @@ function generateWorkoutFromGearAndGoal() {
       let optionId = 'bb_upper_hinge';
 
       const gearTitleMap = {
-        gym: 'Barbell & Heavy Station',
+        gym: 'Home Gym Barbell & Landmine',
         kb: 'Heavy Kettlebell Grinds',
         bodyweight: 'Work Capacity & Bodyweight'
       };
@@ -2959,6 +3091,7 @@ function generateWorkoutFromGearAndGoal() {
     function openWorkoutTabFromVerdict() {
       const verdict = computeTodayWorkoutVerdict();
       window._userManualKbSubMode = false;
+      _syncGearConfigToMode(verdict.todayGearMode || getTodayGearMode(), { fromBoot: false });
       if (verdict.archetypeKey === 'option_kb' && verdict.recommendedKbSubMode) {
         try { localStorage.setItem('pulse_kb_submode', verdict.recommendedKbSubMode); } catch(e) {}
       }
