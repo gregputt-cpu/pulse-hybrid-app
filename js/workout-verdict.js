@@ -354,6 +354,12 @@
       }
 
       const exerciseMatrix = {
+        active_conditioning: {
+          option_b: ['speed_rope_intervals', 'zone2_flush', 'tabata_rope_core', 'emom_hybrid_10', 'amrap_hybrid_10'],
+          option_c: ['zone2_flush', 'glute_bridge_hold', 'thoracic_openers', 'couch_stretch_flow', 'deadbug_hold'],
+          option_a: ['barbell_bench_press', 'landmine_row', 'deadbug_hold'],
+          option_kb: ['kb_swings', 'kb_suitcase_carry', 'zone2_flush']
+        },
         liss_cardio: {
           option_a: ['barbell_bench_press', 'barbell_pendlay_row', 'deadbug_hold'],
           option_kb: ['kb_swings', 'kb_suitcase_carry', 'zone2_flush', 'deadbug_hold'],
@@ -406,8 +412,8 @@
           isKbFlowRequest = true;
         }
       } else if (currentArchetypeKey === 'option_b') {
-        if (focusMode === 'liss_cardio' || focusMode === 'mobility_stretch' || focusMode === 'rest_day') {
-          rawExIds = ['zone2_flush', 'speed_rope_intervals', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'];
+        if (focusMode === 'active_conditioning' || focusMode === 'liss_cardio' || focusMode === 'mobility_stretch' || focusMode === 'rest_day' || (typeof getTodayFeeling === 'function' && getTodayFeeling() === 'beat_up')) {
+          rawExIds = ['speed_rope_intervals', 'zone2_flush', 'tabata_rope_core', 'emom_hybrid_10', 'amrap_hybrid_10'];
         } else {
           rawExIds = ['emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper', 'speed_rope_intervals', 'zone2_flush'];
         }
@@ -540,7 +546,32 @@
         gearStatusEl.innerText = _formatActiveGearStatus(currentArchetypeKey, kbSubMode);
       }
 
+      const pivotBarEl = document.getElementById('planBPivotBar');
+      if (pivotBarEl) {
+        pivotBarEl.style.display = (currentArchetypeKey === 'option_a' || currentArchetypeKey === 'option_kb') ? 'flex' : 'none';
+      }
+
       renderCurrentExercise();
+    }
+
+    function pivotToPlanB(choice = 'skipping') {
+      if (typeof stopInlineTimer === 'function') stopInlineTimer();
+      try { localStorage.removeItem('pulse_active_session'); } catch(e) {}
+      if (typeof sessionLoggedSets !== 'undefined') sessionLoggedSets = {};
+      try { localStorage.setItem('pulse_today_feeling', 'beat_up'); } catch(e) {}
+      if (typeof window !== 'undefined') window._userManualArchetype = true;
+      const targetArch = choice === 'walk' ? 'option_c' : 'option_b';
+      loadDailyArchetype(targetArch);
+      if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
+      if (typeof switchTab === 'function') switchTab('train');
+      if (typeof switchTrainView === 'function') switchTrainView('prescribed');
+      if (typeof beep === 'function') beep(680, 0.08);
+      if (typeof showToast === 'function') {
+        showToast('🛡️ Smart Plan B active — skipping / light flush counts as a win!');
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.pivotToPlanB = pivotToPlanB;
     }
 
     function loadPreset(key) {
@@ -641,39 +672,46 @@
       const now = Date.now();
       const cutoff48h = now - (48 * 60 * 60 * 1000);
 
-      // 1. Inspect in-app pulse_session_history
+      // 1. Inspect in-app pulse_session_history + synced BAKED_LIVE_STATE.session_history
       try {
-        const histRaw = localStorage.getItem('pulse_session_history');
-        if (histRaw) {
-          const sessions = JSON.parse(histRaw);
-          if (Array.isArray(sessions)) {
-            sessions.forEach(s => {
-              if (!s || !s.date) return;
-              const sTime = new Date(s.date).getTime();
-              if (isNaN(sTime) || sTime < cutoff48h) return;
+        const localHist = JSON.parse(localStorage.getItem('pulse_session_history') || '[]');
+        const bakedHist = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history))
+          ? window.BAKED_LIVE_STATE.session_history
+          : [];
+        const sessions = [];
+        if (Array.isArray(localHist)) sessions.push(...localHist);
+        bakedHist.forEach(bs => {
+          if (bs && !sessions.some(ls => ls && ls.date === bs.date && ls.title === bs.title)) {
+            sessions.push(bs);
+          }
+        });
+        sessions.forEach(s => {
+          if (!s || !s.date) return;
+          const sTime = new Date(s.date).getTime();
+          if (isNaN(sTime) || sTime < cutoff48h) return;
+          const hasLoggedWork = Number(s.setsLogged || 0) > 0 || (s.details && typeof s.details === 'object' && Object.keys(s.details).length > 0);
+          if (!hasLoggedWork) return;
 
-              // Inspect details (sessionLoggedSets)
-              if (s.details && typeof s.details === 'object') {
-                Object.values(s.details).forEach(set => {
-                  const exId = String((set && set.exercise_id) || '');
-                  const me = getAllExercises().find(e => e.id === exId);
-                  const fam = me ? me.family : '';
-                  if (exId.includes('rdl') || exId.includes('swing') || fam === 'hip_hinge') fatigued.hinge = true;
-                  if (exId.includes('press') || exId.includes('dip') || fam === 'horizontal_push') fatigued.h_push = true;
-                  if (exId.includes('row') || fam === 'pull') fatigued.h_pull = true;
-                  if (exId.includes('z_press') || fam === 'vertical_push') fatigued.v_push = true;
-                  if (exId.includes('squat') || exId.includes('lunge') || fam === 'squat') fatigued.knee_dom = true;
-                });
-              }
-
-              // Check preset/exercisesCompleted fallback
-              if (s.preset === 'gym') {
-                fatigued.hinge = true;
-                fatigued.h_push = true;
-              }
+          // Inspect details (sessionLoggedSets)
+          if (s.details && typeof s.details === 'object') {
+            Object.entries(s.details).forEach(([k, set]) => {
+              const exId = String((set && set.exercise_id) || k.replace(/_(?:wu)?\d+$/, ''));
+              const me = getAllExercises().find(e => e.id === exId);
+              const fam = me ? me.family : '';
+              if (exId.includes('rdl') || exId.includes('swing') || fam === 'hip_hinge') fatigued.hinge = true;
+              if (exId.includes('press') || exId.includes('dip') || fam === 'horizontal_push') fatigued.h_push = true;
+              if (exId.includes('row') || exId.includes('pull_up') || fam === 'pull') fatigued.h_pull = true;
+              if (exId.includes('z_press') || fam === 'vertical_push') fatigued.v_push = true;
+              if (exId.includes('squat') || exId.includes('lunge') || fam === 'squat') fatigued.knee_dom = true;
             });
           }
-        }
+
+          // Check preset fallback (only when actual work was logged)
+          if (s.preset === 'gym') {
+            fatigued.hinge = true;
+            fatigued.h_push = true;
+          }
+        });
       } catch(e) {}
 
       // 2. Inspect Garmin recentActivitiesData (last 48 hours)
@@ -2171,16 +2209,23 @@ function generateWorkoutFromGearAndGoal() {
 
       // Priority order for mode
       const streakNeedsDeload = consecutiveDays >= 3 && todayFeeling !== 'fresh' && (effectiveReadiness < 80 || effectiveBodyBattery < 75);
+      const upperFatigued = Boolean(fatigued.h_push || fatigued.h_pull);
+      const lowerFatigued = Boolean(fatigued.hinge || fatigued.knee_dom);
+      const fullBodyFatigued48h = upperFatigued && lowerFatigued;
       let mode = 'full_body_strength';
       if (effectiveReadiness < 50 || effectiveBodyBattery < 35 || (sleepScore < 58 && consecutiveDays >= 3)) {
         mode = 'rest_day';
+      } else if (todayFeeling === 'beat_up') {
+        mode = (effectiveReadiness >= 60 && effectiveBodyBattery >= 55) ? 'liss_cardio' : 'mobility_stretch';
       } else if ((effectiveBodyBattery < 55 || streakNeedsDeload) && sleepScore >= 72) {
         mode = 'liss_cardio';
       } else if ((effectiveReadiness >= 50 && effectiveReadiness <= 62) || (sleepScore < 68 && consecutiveDays >= 2)) {
         mode = 'mobility_stretch';
-      } else if ((fatigued.h_push || fatigued.h_pull) && (!fatigued.hinge && !fatigued.knee_dom)) {
+      } else if (fullBodyFatigued48h && todayFeeling !== 'fresh') {
+        mode = (effectiveReadiness >= 65 && effectiveBodyBattery >= 65) ? 'active_conditioning' : 'liss_cardio';
+      } else if (upperFatigued && !lowerFatigued) {
         mode = 'lower_hinge';
-      } else if ((fatigued.hinge || fatigued.knee_dom) && (!fatigued.h_push && !fatigued.h_pull)) {
+      } else if (lowerFatigued && !upperFatigued) {
         mode = 'upper_push_pull';
       } else {
         mode = 'full_body_strength';
@@ -2278,11 +2323,19 @@ function generateWorkoutFromGearAndGoal() {
           option_b: 'Option B (Work)',
           option_c: '⭐ Zone 2 Flush'
         };
-        badge = _postIllnessRamp ? '🛡️ POST-ILLNESS RETURN RAMP' : '🚶 ZONE 2 LISS RECOMMENDED';
-        title = _postIllnessRamp ? 'Day-1 Gentle Flush & Mobility (75% Cap)' : 'Zone 2 Aerobic Engine & Flush';
-        goldfishReason = _postIllnessRamp
-          ? 'First day back after illness: keep exertion gentle (Zone 2 flush / mobility, ~75% volume cap) and avoid solo high-intensity pushing while autonomic baseline stabilizes.'
-          : `Sleep restored (${sleepScore}, ${sleepDuration}) but cumulative workload (${consecutiveDays} consecutive days, Battery ${effectiveBodyBattery}%) favors low CNS aerobic work. Flushes metabolic waste without joint shear.`;
+        if (_postIllnessRamp) {
+          badge = '🛡️ POST-ILLNESS RETURN RAMP';
+          title = 'Day-1 Gentle Flush & Mobility (75% Cap)';
+          goldfishReason = 'First day back after illness: keep exertion gentle (Zone 2 flush / mobility, ~75% volume cap) and avoid solo high-intensity pushing while autonomic baseline stabilizes.';
+        } else if (todayFeeling === 'beat_up') {
+          badge = '🛡️ SMART PLAN B • DOMS / LOW-ENERGY';
+          title = 'Autoregulated Plan B: Skipping, Walk or Flush';
+          goldfishReason = 'Listening to heavy DOMS, fatigue, or tough conditions is smart autoregulation — not a missed workout. Pick a 10–20m skipping block, Zone 2 walk, or gentle mobility flush to move blood through sore tissue.';
+        } else {
+          badge = '🚶 ZONE 2 LISS RECOMMENDED';
+          title = 'Zone 2 Aerobic Engine & Flush';
+          goldfishReason = `Sleep restored (${sleepScore}, ${sleepDuration}) but cumulative workload (${consecutiveDays} consecutive days, Battery ${effectiveBodyBattery}%) favors low CNS aerobic work. Flushes metabolic waste without joint shear.`;
+        }
         ctaText = 'Open Recommended Workouts →';
         isRest = false;
       } else if (mode === 'mobility_stretch') {
@@ -2294,9 +2347,29 @@ function generateWorkoutFromGearAndGoal() {
           option_b: 'Core Capacity',
           option_c: '⭐ Mobility Flow'
         };
-        badge = '🧘 MOBILITY & STRETCH RECOMMENDED';
-        title = 'Thoracic & Hip Mobility Reset';
-        goldfishReason = `Moderate recovery debt detected (Readiness ${effectiveReadiness}, Sleep ${sleepScore}). 20 minutes of joint decompression restores range of motion and clears connective tissue stiffness.`;
+        if (todayFeeling === 'beat_up') {
+          badge = '🛡️ SMART PLAN B • DOMS / LOW-ENERGY';
+          title = 'Autoregulated Plan B: Mobility & Decompression';
+          goldfishReason = 'Listening to heavy DOMS, fatigue, or tough conditions is smart autoregulation — not a missed workout. Pick a gentle mobility flow or easy walk to restore range of motion and clear soreness.';
+        } else {
+          badge = '🧘 MOBILITY & STRETCH RECOMMENDED';
+          title = 'Thoracic & Hip Mobility Reset';
+          goldfishReason = `Moderate recovery debt detected (Readiness ${effectiveReadiness}, Sleep ${sleepScore}). 20 minutes of joint decompression restores range of motion and clears connective tissue stiffness.`;
+        }
+        ctaText = 'Open Recommended Workouts →';
+        isRest = false;
+      } else if (mode === 'active_conditioning') {
+        archetypeKey = 'option_b';
+        optionId = 'hybrid_work_capacity';
+        optionLabels = {
+          option_a: 'Barbell Deload',
+          option_kb: 'Light KB Flow',
+          option_b: '⭐ Skipping / Cond',
+          option_c: 'Zone 2 Flush'
+        };
+        badge = '⚡ ACTIVE CONDITIONING RECOMMENDED';
+        title = 'Skipping & Conditioning Flush (Muscles Rebuilding)';
+        goldfishReason = 'Upper and lower strength patterns were both loaded within 48h. Skipping or light conditioning keeps your engine sharp and flushes DOMS while muscles rebuild — zero junk volume.';
         ctaText = 'Open Recommended Workouts →';
         isRest = false;
       } else if (mode === 'lower_hinge') {
@@ -2567,7 +2640,7 @@ function generateWorkoutFromGearAndGoal() {
               ⚖️ As Metrics Say
 </button>
 <button type="button" class="header-pill-btn" onclick="setTodayContext('feeling', 'beat_up')" style="flex:1; min-height:30px; font-size:11px; padding:4px 8px; border-radius:6px; cursor:pointer; white-space:nowrap; ${f === 'beat_up' ? pillActiveStyle : pillInactiveStyle}">
-              🪫 Beat Up
+              🪫 Sore / Plan B
 </button>
 </div>
 

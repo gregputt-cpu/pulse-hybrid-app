@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.14`), `index.html missing ./${s}?v=6.14`);
+        assert(indexHtml.includes(`./${s}?v=6.15`), `index.html missing ./${s}?v=6.15`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.14'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.14'), 'index.html boot splash must display v6.14');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.14'), 'index.html Settings modal must display v6.14');
+      assert(indexHtml.includes('./css/styles.css?v=6.15'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.15'), 'index.html boot splash must display v6.15');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.15'), 'index.html Settings modal must display v6.15');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.14-20261130');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.15-20261203');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.14-20261130');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.15-20261203');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -2956,6 +2956,73 @@ async function runAllTests() {
       app.eval('athleteInjuries = normalizeAthleteInjuries({}); applyPreset("gym", { fromBoot: true });');
       app.localStorage.clear();
       console.log('PASS [30] Home Gym Equipment Profile, Family-Aware Safe Swaps & Bidirectional Gear Sync');
+    }
+
+    // [31] Full-Body 48h DOMS Autoregulation, Smart Plan B & 0-Set Session Guard
+    {
+      app.localStorage.clear();
+      const yesterdayIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      app.eval(`
+        window.BAKED_LIVE_STATE = window.BAKED_LIVE_STATE || {};
+        window.BAKED_LIVE_STATE.garmin = { training_readiness: 70, body_battery: 82, sleep_score: 84, sleep_duration: '8h 1m', steps: 150 };
+        window.BAKED_LIVE_STATE.session_history = [
+          {
+            date: ${JSON.stringify(yesterdayIso)},
+            preset: 'gym',
+            title: 'BARBELL OPTION A',
+            setsLogged: 17,
+            exercisesCompleted: 5,
+            details: {
+              barbell_squat_1: { logged: true },
+              barbell_bench_press_1: { logged: true },
+              barbell_rdl_1: { logged: true },
+              landmine_row_1: { logged: true }
+            }
+          }
+        ];
+        window.PULSE_ANALYTICS_SUMMARY = {};
+        recentActivitiesData = [];
+        athleteInjuries = normalizeAthleteInjuries({});
+      `);
+      app.ctx.setTodayContext('feeling', 'normal');
+      const domsVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(domsVerdict.mode, 'active_conditioning', 'Full-body 48h fatigue must recommend active_conditioning instead of full_body_strength');
+      assert.strictEqual(domsVerdict.archetypeKey, 'option_b');
+      app.ctx.loadDailyArchetype('option_b');
+      assert.strictEqual(app.eval('activeWorkoutPlan[0].id'), 'speed_rope_intervals', 'active_conditioning must put skipping first in Option B');
+
+      // Beat Up / Sore Plan B caps training even with elite metrics
+      app.eval('window.BAKED_LIVE_STATE.garmin.training_readiness = 95; window.BAKED_LIVE_STATE.garmin.body_battery = 96;');
+      app.ctx.setTodayContext('feeling', 'beat_up');
+      const planBVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert(['liss_cardio', 'mobility_stretch'].includes(planBVerdict.mode), `beat_up must cap away from strength, got ${planBVerdict.mode}`);
+      assert(planBVerdict.badge.includes('SMART PLAN B'), `Expected SMART PLAN B badge, got ${planBVerdict.badge}`);
+
+      // finishSession with 0 logged sets must not save ghost 0-set session or inapp burn
+      app.localStorage.removeItem('pulse_session_history');
+      app.localStorage.removeItem('pulse_inapp_burn_today');
+      app.localStorage.setItem('pulse_active_session', JSON.stringify({ ex: 1 }));
+      app.eval('sessionLoggedSets = {}; restTimerInterval = null;');
+      app.ctx.finishSession();
+      assert.strictEqual(app.localStorage.getItem('pulse_session_history'), null, 'finishSession with 0 sets must not save a ghost session');
+      assert.strictEqual(app.localStorage.getItem('pulse_inapp_burn_today'), null, 'finishSession with 0 sets must not record strength burn');
+      assert.strictEqual(app.localStorage.getItem('pulse_active_session'), null, 'finishSession with 0 sets must clear stale active session');
+
+      // pivotToPlanB('skipping') clears active session, sets beat_up, loads option_b skipping, and hides #planBPivotBar
+      app.ctx.setTodayContext('feeling', 'normal');
+      app.ctx.loadDailyArchetype('option_a');
+      assert.strictEqual(app.document.getElementById('planBPivotBar').style.display, 'flex');
+      app.localStorage.setItem('pulse_active_session', JSON.stringify({ ex: 1 }));
+      app.ctx.pivotToPlanB('skipping');
+      assert.strictEqual(app.localStorage.getItem('pulse_active_session'), null);
+      assert.strictEqual(app.localStorage.getItem('pulse_today_feeling'), 'beat_up');
+      assert.strictEqual(app.eval('currentArchetypeKey'), 'option_b');
+      assert.strictEqual(app.eval('activeWorkoutPlan[0].id'), 'speed_rope_intervals');
+      assert.strictEqual(app.document.getElementById('planBPivotBar').style.display, 'none');
+
+      app.eval('window.BAKED_LIVE_STATE.session_history = []; window._userManualArchetype = false;');
+      app.localStorage.clear();
+      console.log('PASS [31] Full-Body 48h DOMS Autoregulation, Smart Plan B & 0-Set Session Guard');
     }
   } finally {
     app.cleanupTimers();

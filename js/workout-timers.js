@@ -130,11 +130,19 @@
       const fp = document.getElementById('floatingRestPill');
       if (fp) fp.classList.remove('active');
 
+      const setsLoggedCount = Object.keys(sessionLoggedSets || {}).length;
+      if (setsLoggedCount === 0) {
+        try { localStorage.removeItem('pulse_active_session'); } catch(e) {}
+        if (typeof showToast === 'function') {
+          showToast('No sets logged — cleared without saving an empty session. Use Plan B below for skipping or a walk!');
+        }
+        return;
+      }
+
       beep(880, 0.2);
       setTimeout(() => beep(1100, 0.3), 150);
       speak("Outstanding session! Workout saved to training history.");
-      
-      const setsLoggedCount = Object.keys(sessionLoggedSets).length;
+
       const totalPlannedSets = activeWorkoutPlan.reduce((acc, ex) => acc + (ex.setsCount || 3), 0) || 15;
       const sessionCalories = Math.max(80, Math.round(setsLoggedCount * 16 + activeWorkoutPlan.length * 10));
       const sessionEventId = (typeof _makeQueueItemId === 'function') ? _makeQueueItemId() : `${Date.now()}`;
