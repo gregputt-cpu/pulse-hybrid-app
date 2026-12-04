@@ -1176,6 +1176,151 @@
       el.style.display = 'block';
     }
 
+    function computeWorkoutStagingBrief(planOpt = null) {
+      const plan = Array.isArray(planOpt) ? planOpt : (typeof activeWorkoutPlan !== 'undefined' && Array.isArray(activeWorkoutPlan) ? activeWorkoutPlan : []);
+      if (plan.length === 0) return { stages: [], summaryText: '', peakBarbellKg: 0, peakLandmineKg: 0 };
+      const stageOrder = [];
+      const byKey = new Map();
+      let peakBarbellKg = 0;
+      let peakLandmineKg = 0;
+
+      plan.forEach((ex) => {
+        if (!ex || typeof ex !== 'object') return;
+        const st = (typeof getHomeGymStation === 'function')
+          ? getHomeGymStation(ex)
+          : { key: 'general', label: '🏋️ Workout' };
+        if (!byKey.has(st.key)) {
+          const entry = { key: st.key, label: st.label, exNames: [], maxKg: 0, plateHint: '' };
+          byKey.set(st.key, entry);
+          stageOrder.push(entry);
+        }
+        const entry = byKey.get(st.key);
+        entry.exNames.push(String(ex.name || ex.id || 'Exercise').split('(')[0].trim());
+        const numW = _coerceSetWeightNumber(ex.targetWeight);
+        if (!isNaN(numW) && numW > entry.maxKg && !/2\s*[×x]/i.test(String(ex.targetWeight ?? ''))) {
+          entry.maxKg = numW;
+        }
+        if (_isLandminePlateEligible(ex) && !isNaN(numW) && numW > peakLandmineKg) {
+          peakLandmineKg = numW;
+        } else if (_isBarbellPlateEligible(ex) && !isNaN(numW) && numW > peakBarbellKg) {
+          peakBarbellKg = numW;
+        }
+      });
+
+      stageOrder.forEach((st) => {
+        if ((st.key === 'rack_bench' || st.key === 'floor_bar') && st.maxKg >= 20) {
+          const calc = computeBarbellPlatesPerSide(st.maxKg, 20);
+          if (calc.valid && Array.isArray(calc.plates) && calc.plates.length > 0) {
+            st.plateHint = `(${calc.plates.join('+')}/side)`;
+          } else if (calc.barOnly) {
+            st.plateHint = '(20kg bar)';
+          }
+        } else if (st.key === 'landmine' && st.maxKg > 0) {
+          const lm = computeLandminePlates(st.maxKg);
+          if (lm.valid && Array.isArray(lm.plates) && lm.plates.length > 0) {
+            st.plateHint = `(${lm.plates.join('+')} sleeve)`;
+          }
+        }
+      });
+
+      const summaryParts = stageOrder.map((s) => `${s.label}${s.plateHint ? ` ${s.plateHint}` : ''}`);
+      return {
+        stages: stageOrder,
+        summaryText: summaryParts.join(' → '),
+        peakBarbellKg,
+        peakLandmineKg
+      };
+    }
+
+    let _supersetModeEnabled = false;
+
+    function isSupersetModeEnabled() {
+      return Boolean(_supersetModeEnabled);
+    }
+
+    function getSupersetPartnerIndex(exIdx, planOpt = null) {
+      const plan = Array.isArray(planOpt) ? planOpt : (typeof activeWorkoutPlan !== 'undefined' && Array.isArray(activeWorkoutPlan) ? activeWorkoutPlan : []);
+      if (!Array.isArray(plan) || exIdx < 0 || exIdx >= plan.length) return -1;
+      const curEx = plan[exIdx];
+      if (!curEx || typeof getHomeGymStation !== 'function') return -1;
+      const curStation = getHomeGymStation(curEx).key;
+      const HEAVY_BAR = new Set(['rack_bench', 'floor_bar', 'landmine']);
+
+      // Search adjacent first, then nearby (<= 2 steps away)
+      const candidateOffsets = [1, -1, 2, -2];
+      for (const off of candidateOffsets) {
+        const j = exIdx + off;
+        if (j < 0 || j >= plan.length || j === exIdx) continue;
+        const cand = plan[j];
+        if (!cand || cand.skipped) continue;
+        const fmt = (typeof getExerciseFormatConfig === 'function') ? getExerciseFormatConfig(cand) : { isTimed: false };
+        if (fmt.isTimed) continue;
+        const candStation = getHomeGymStation(cand).key;
+        if (candStation === curStation) continue;
+        // Zero-conflict space rule: at least one must be zero_setup (never pair two bar/landmine setups)
+        if (HEAVY_BAR.has(curStation) && HEAVY_BAR.has(candStation)) continue;
+        if (curStation === 'zero_setup' || candStation === 'zero_setup') {
+          return j;
+        }
+      }
+      return -1;
+    }
+
+    function toggleSupersetMode(forceVal = null) {
+      _supersetModeEnabled = (forceVal === null || forceVal === undefined) ? !_supersetModeEnabled : Boolean(forceVal);
+      renderWorkoutStagingBrief();
+      if (typeof showToast === 'function') {
+        showToast(_supersetModeEnabled ? '🔗 Station-Smart Supersets ON (bar + zero-setup pairs)' : 'Supersets OFF');
+      }
+      if (typeof beep === 'function') beep(_supersetModeEnabled ? 720 : 520, 0.04);
+      return _supersetModeEnabled;
+    }
+
+    function renderWorkoutStagingBrief() {
+      const el = typeof document !== 'undefined' ? document.getElementById('workoutStagingBrief') : null;
+      if (!el) return;
+      const plan = (typeof activeWorkoutPlan !== 'undefined' && Array.isArray(activeWorkoutPlan)) ? activeWorkoutPlan : [];
+      const isPickOne = (typeof currentArchetypeKey !== 'undefined' && currentArchetypeKey === 'option_b');
+      if (plan.length === 0 || isPickOne) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+      }
+      const brief = computeWorkoutStagingBrief(plan);
+      if (!brief.summaryText) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+      }
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+      const partnerIdx = getSupersetPartnerIndex(typeof currentExIdx === 'number' ? currentExIdx : 0, plan);
+      const ssActive = isSupersetModeEnabled();
+      const ssHint = (ssActive && partnerIdx >= 0 && plan[partnerIdx])
+        ? ` • Paired w/ ${String(plan[partnerIdx].name || '').split('(')[0].trim().slice(0, 18)}`
+        : '';
+
+      el.style.display = 'flex';
+      el.style.justifyContent = 'space-between';
+      el.style.alignItems = 'center';
+      el.style.gap = '6px';
+      el.style.flexWrap = 'wrap';
+      el.innerHTML = `
+<div style="flex:1; min-width:190px; line-height:1.35;">
+<strong style="color:var(--primary); font-size:10px; text-transform:uppercase; letter-spacing:0.04em;">📋 Staging Order:</strong>
+<span style="color:#e2e8f0; font-size:10.5px;">${esc(brief.summaryText)}${esc(ssHint)}</span>
+</div>
+<button type="button" id="btnSupersetToggle" onclick="toggleSupersetMode()" style="padding:3px 7px; font-size:10px; font-weight:800; border-radius:6px; cursor:pointer; border:1px solid ${ssActive ? 'var(--primary)' : 'rgba(255,255,255,0.18)'}; background:${ssActive ? 'var(--primary)' : 'rgba(255,255,255,0.05)'}; color:${ssActive ? '#000' : 'var(--text-secondary)'}; white-space:nowrap;">${ssActive ? '🔗 Superset ON' : '🔗 Superset'}</button>
+      `;
+    }
+
+    if (typeof window !== 'undefined') {
+      window.computeWorkoutStagingBrief = computeWorkoutStagingBrief;
+      window.renderWorkoutStagingBrief = renderWorkoutStagingBrief;
+      window.isSupersetModeEnabled = isSupersetModeEnabled;
+      window.toggleSupersetMode = toggleSupersetMode;
+      window.getSupersetPartnerIndex = getSupersetPartnerIndex;
+    }
+
     function stepSetInput(exIdx, setNum, field, delta) {
       if (field === 'weight') {
         const wEl = document.getElementById(`wIn_${exIdx}_${setNum}`);
@@ -1237,6 +1382,9 @@
     }
 
     function _defaultWarmupWeightForExercise(ex, wuIdx) {
+      if (ex && Array.isArray(ex.warmupRampPlan) && ex.warmupRampPlan[wuIdx - 1]) {
+        return ex.warmupRampPlan[wuIdx - 1].weight;
+      }
       const cleanW = _coerceSetWeightNumber(ex ? ex.targetWeight : 0);
       if (isNaN(cleanW) || cleanW <= 0 || /^(body|bw)/i.test(String(ex?.targetWeight || ''))) {
         return 'Body';
@@ -1246,6 +1394,68 @@
         return Math.max(2.5, Math.round((cleanW * 0.5) / 2.5) * 2.5);
       }
       return Math.max(2.5, Math.round((cleanW * 0.65) / 2.5) * 2.5);
+    }
+
+    function _defaultWarmupRepsForExercise(ex, wuIdx) {
+      if (ex && Array.isArray(ex.warmupRampPlan) && ex.warmupRampPlan[wuIdx - 1]) {
+        return ex.warmupRampPlan[wuIdx - 1].reps;
+      }
+      return 8;
+    }
+
+    function computeWarmupRamp(ex) {
+      if (!ex || typeof ex !== 'object') return [];
+      const cleanW = _coerceSetWeightNumber(ex.targetWeight);
+      if (isNaN(cleanW) || cleanW <= 0 || /^(body|bw)/i.test(String(ex.targetWeight || ''))) {
+        return [{ weight: 'Body', reps: 8, pct: 0, plateNote: 'Movement prep' }];
+      }
+      const isBar = _isBarbellPlateEligible(ex);
+      const isLm = _isLandminePlateEligible(ex);
+      const roundLoad = (rawKg) => {
+        const minW = isBar ? 20 : 2.5;
+        return Math.max(minW, Math.round(rawKg / 2.5) * 2.5);
+      };
+      const annotate = (w, reps, pct) => {
+        let plateNote = '';
+        if (isLm) {
+          const lm = computeLandminePlates(w);
+          plateNote = lm.valid && lm.plates.length ? `[${lm.plates.join('+')}] sleeve` : '';
+        } else if (isBar) {
+          const calc = computeBarbellPlatesPerSide(w, 20);
+          plateNote = calc.barOnly ? '20kg bar' : (calc.valid && calc.plates.length ? `[${calc.plates.join('+')}]/side` : '');
+        }
+        return { weight: w, reps, pct, plateNote };
+      };
+
+      if (cleanW >= 40) {
+        const w1 = isBar ? 20 : roundLoad(cleanW * 0.45);
+        const w2 = roundLoad(cleanW * 0.6);
+        const w3 = roundLoad(cleanW * 0.8);
+        const steps = [annotate(w1, 8, Math.round((w1 / cleanW) * 100))];
+        if (w2 > w1) steps.push(annotate(w2, 5, 60));
+        if (w3 > w2 && w3 < cleanW) steps.push(annotate(w3, 3, 80));
+        return steps.slice(0, 3);
+      }
+      const w1 = roundLoad(cleanW * 0.55);
+      const w2 = roundLoad(cleanW * 0.78);
+      const steps = [annotate(w1, 8, 55)];
+      if (w2 > w1 && w2 < cleanW) steps.push(annotate(w2, 5, 78));
+      return steps;
+    }
+
+    function applyAutoWarmupRampForCurrentExercise() {
+      if (!Array.isArray(activeWorkoutPlan) || !activeWorkoutPlan[currentExIdx]) return [];
+      const ex = activeWorkoutPlan[currentExIdx];
+      const ramp = computeWarmupRamp(ex);
+      ex.warmupRampPlan = ramp;
+      ex.warmupSetsCount = Math.min(3, Math.max(1, ramp.length));
+      renderCurrentExercise();
+      saveActiveSessionToLocalStorage();
+      if (typeof showToast === 'function') {
+        showToast(`⚡ Auto Ramp applied (${ex.warmupSetsCount} warm-up ${ex.warmupSetsCount === 1 ? 'set' : 'sets'})`);
+      }
+      if (typeof beep === 'function') beep(680, 0.05);
+      return ramp;
     }
 
     function addWarmupSetForCurrentExercise() {
@@ -1322,6 +1532,8 @@
     if (typeof window !== 'undefined') {
       window.addWarmupSetForCurrentExercise = addWarmupSetForCurrentExercise;
       window.logWarmupSet = logWarmupSet;
+      window.computeWarmupRamp = computeWarmupRamp;
+      window.applyAutoWarmupRampForCurrentExercise = applyAutoWarmupRampForCurrentExercise;
     }
 
     function getLastPerformanceForExercise(exId) {
@@ -1630,6 +1842,7 @@ ${opts.map(o => {
       }
 
       _renderPrBadgeSlot(false);
+      renderWorkoutStagingBrief();
       const isPickOneMenu = (currentArchetypeKey === 'option_b') || (
         currentArchetypeKey === 'option_kb' &&
         getKbSubMode() !== 'grinds' &&
@@ -1857,7 +2070,10 @@ ${opts.map(o => {
         wuToolbarEl.style.display = 'flex';
         wuToolbarEl.innerHTML = `
 <span style="font-size:10.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">${wuCount > 0 ? `${wuCount} Warm-up + ${ex.setsCount} Working` : `${ex.setsCount} Working Sets`}</span>
+<div style="display:flex; gap:5px; align-items:center;">
+<button type="button" id="btnAutoWarmupRamp" onclick="applyAutoWarmupRampForCurrentExercise()" style="padding:4px 8px; border-radius:6px; border:1px solid rgba(0,229,255,0.4); background:rgba(0,229,255,0.1); color:var(--primary); font-size:10.5px; font-weight:800; cursor:pointer;">⚡ Auto Ramp</button>
 <button type="button" id="btnAddWarmupSet" onclick="addWarmupSetForCurrentExercise()" style="padding:4px 9px; border-radius:6px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.12); color:#fbbf24; font-size:11px; font-weight:800; cursor:pointer;">+ Warm-up Set</button>
+</div>
         `;
       }
 
@@ -1866,15 +2082,17 @@ ${opts.map(o => {
         const savedWu = sessionLoggedSets[wuKey];
         const isWuLogged = Boolean(savedWu && savedWu.logged);
         const wuDefaultW = _defaultWarmupWeightForExercise(ex, wu);
+        const wuDefaultR = _defaultWarmupRepsForExercise(ex, wu);
+        const wuRampItem = (ex.warmupRampPlan && ex.warmupRampPlan[wu - 1]) ? ex.warmupRampPlan[wu - 1] : null;
         const displayWuW = savedWu ? savedWu.weight : wuDefaultW;
-        const displayWuR = savedWu ? savedWu.reps : 8;
+        const displayWuR = savedWu ? savedWu.reps : wuDefaultR;
         const wuWIsNum = (typeof displayWuW === 'number' && Number.isFinite(displayWuW)) || /^(\s*2\s*[×x]\s*)?\d+(?:\.\d+)?(\s*kg)?$/i.test(String(displayWuW ?? '').trim());
         const wuRow = document.createElement('div');
         wuRow.className = `set-log-row ${isWuLogged ? 'logged' : ''}`;
         wuRow.id = `setRow_${currentExIdx}_wu${wu}`;
         wuRow.style.borderColor = 'rgba(245,158,11,0.38)';
         wuRow.innerHTML = `
-<span class="set-idx" style="color:#fbbf24;">🔥 WU ${wu}</span>
+<span class="set-idx" style="color:#fbbf24;">🔥 WU ${wu}${wuRampItem && wuRampItem.plateNote ? `<span style="display:block; font-size:9px; color:var(--text-muted); font-weight:600;">${escapeHtml(wuRampItem.plateNote)}</span>` : ''}</span>
 <div class="set-inputs">
 <div class="set-input-group">
               ${wuWIsNum ? `<button type="button" class="set-stepper-btn" onclick="stepSetInput(${currentExIdx}, 'wu${wu}', 'weight', -2.5)" title="-2.5 kg">−</button>` : ''}
@@ -2825,8 +3043,32 @@ ${opts.map(o => {
       const restSecsTarget = parseRestSeconds(activeExObj && activeExObj.rest);
       const totalSetsCount = (activeExObj && activeExObj.setsCount) || 3;
       const nextEx = (typeof activeWorkoutPlan !== 'undefined' && Array.isArray(activeWorkoutPlan)) ? activeWorkoutPlan[currentExIdx + 1] : null;
-      const nextCue = setNum >= totalSetsCount ? (nextEx ? `Next: ${nextEx.name}` : 'Finish Session') : `Set ${setNum + 1}`;
-      startRestCountdown(restSecsTarget, nextCue);
+      let nextCue = setNum >= totalSetsCount ? (nextEx ? `Next: ${nextEx.name}` : 'Finish Session') : `Set ${setNum + 1}`;
+      let effectiveRestSecs = restSecsTarget;
+
+      // Station-Smart Superset auto-alternate (if enabled and zero-conflict partner still has sets)
+      if (isSupersetModeEnabled() && typeof activeWorkoutPlan !== 'undefined' && Array.isArray(activeWorkoutPlan)) {
+        const pIdx = getSupersetPartnerIndex(currentExIdx, activeWorkoutPlan);
+        const pEx = pIdx >= 0 ? activeWorkoutPlan[pIdx] : null;
+        if (pEx) {
+          let pNextSet = 0;
+          const pTotal = Number(pEx.setsCount || 3);
+          for (let ps = 1; ps <= pTotal; ps++) {
+            if (!sessionLoggedSets[`${pEx.id}_${ps}`]?.logged) {
+              pNextSet = ps;
+              break;
+            }
+          }
+          if (pNextSet > 0) {
+            nextCue = `Superset → ${String(pEx.name || '').split('(')[0].trim()} Set ${pNextSet}`;
+            effectiveRestSecs = Math.min(restSecsTarget, 45);
+            currentExIdx = pIdx;
+            renderCurrentExercise();
+          }
+        }
+      }
+
+      startRestCountdown(effectiveRestSecs, nextCue);
 
       // Persist logged set AND compute next-session prescription
       try {

@@ -24,6 +24,9 @@ ALLOWED_PREF_KEYS = (
     "conditioning_progression",
     "pro_dial_macros",
     "garmin_barbell_plate_only",
+    "deload_week_active",
+    "saved_workout_templates",
+    "daily_habits",
 )
 
 SCALAR_ENUM_PREF_KEYS = {
@@ -540,6 +543,259 @@ def compute_acwr_overreaching(
     }
 
 
+def compute_recomp_adherence_14d(
+    state: Dict[str, Any],
+    nutrition_rows: List[Dict[str, Any]],
+    sessions: List[Dict[str, Any]],
+    manual_acts: List[Dict[str, Any]],
+    today_str: str,
+) -> Dict[str, Any]:
+    """Compute a 14-day protein, calorie, sugar (<=45g), and training adherence ledger."""
+    try:
+        today_d = date.fromisoformat(str(today_str)[:10])
+    except Exception:
+        today_d = uk_now().date()
+
+    safe_state = state if isinstance(state, dict) else {}
+    mnd_cur = safe_state.get("mnd_nutrition") if isinstance(safe_state.get("mnd_nutrition"), dict) else {}
+    cal_target = _finite_float(mnd_cur.get("cal_target")) or 2200.0
+    p_target = _finite_float(mnd_cur.get("p_target")) or 195.0
+
+    nutr_by_date: Dict[str, Dict[str, Any]] = {}
+    for row in (nutrition_rows or []):
+        if isinstance(row, dict) and row.get("date_str"):
+            d_k = str(row["date_str"])[:10]
+            nutr_by_date[d_k] = dict(row)
+
+    # Also check state['mnd_history'] if present and overlay today's live MND counters
+    for m_hist in (safe_state.get("mnd_history") or []):
+        if isinstance(m_hist, dict) and m_hist.get("date"):
+            d_k = str(m_hist["date"])[:10]
+            if d_k not in nutr_by_date:
+                nutr_by_date[d_k] = {
+                    "date_str": d_k,
+                    "calories": m_hist.get("calories", 0),
+                    "protein": m_hist.get("protein", 0),
+                    "sugar": m_hist.get("sugar", 0),
+                }
+
+    if mnd_cur.get("date"):
+        live_d = str(mnd_cur["date"])[:10]
+        live_c = _finite_float(mnd_cur.get("calories")) or 0.0
+        live_p = _finite_float(mnd_cur.get("protein")) or 0.0
+        live_s = _finite_float(mnd_cur.get("sugar")) or 0.0
+        if live_c > 0 or live_p > 0:
+            nutr_by_date[live_d] = {
+                "date_str": live_d,
+                "calories": live_c,
+                "protein": live_p,
+                "sugar": live_s,
+            }
+
+    trained_dates = set()
+    for s in (sessions or []):
+        if not isinstance(s, dict):
+            continue
+        d_k = str(s.get("date") or s.get("created_at") or "")[:10]
+        details = s.get("details") if isinstance(s.get("details"), dict) else {}
+        sets_n = int(s.get("setsLogged") or 0) or len([v for v in details.values() if isinstance(v, dict) and v.get("logged")])
+        if d_k and sets_n > 0:
+            trained_dates.add(d_k)
+    for sh in (safe_state.get("session_history") or []):
+        if not isinstance(sh, dict):
+            continue
+        d_k = str(sh.get("date") or "")[:10]
+        details = sh.get("details") if isinstance(sh.get("details"), dict) else {}
+        sets_n = int(sh.get("setsLogged") or 0) or len([v for v in details.values() if isinstance(v, dict) and v.get("logged")])
+        if d_k and sets_n > 0:
+            trained_dates.add(d_k)
+    for a in (manual_acts or []):
+        if isinstance(a, dict):
+            d_k = str(a.get("date") or a.get("rawDate") or a.get("created_at") or "")[:10]
+            if d_k:
+                trained_dates.add(d_k)
+    garmin_obj = safe_state.get("garmin") if isinstance(safe_state.get("garmin"), dict) else {}
+    for act in list(garmin_obj.get("recent_activities") or []) + list(garmin_obj.get("today_activities") or []):
+        if isinstance(act, dict):
+            d_k = str(act.get("rawDate") or act.get("date") or "")[:10]
+            if d_k:
+                trained_dates.add(d_k)
+
+    p_floor = max(150.0, p_target - 15.0)
+    cal_ceil = cal_target + 150.0
+
+    days_list: List[Dict[str, Any]] = []
+    protein_hits = 0
+    cal_hits = 0
+    sugar_ok_hits = 0
+    trained_hits = 0
+    logged_days = 0
+
+    for offset in range(13, -1, -1):
+        d = today_d - timedelta(days=offset)
+        d_iso = d.isoformat()
+        nrow = nutr_by_date.get(d_iso) or {}
+        cals = round(_finite_float(nrow.get("calories")) or 0.0)
+        prot = round(_finite_float(nrow.get("protein")) or 0.0, 1)
+        sug = round(_finite_float(nrow.get("sugar")) or 0.0, 1)
+        has_food = cals > 0 or prot > 0
+        if has_food:
+            logged_days += 1
+        p_hit = bool(has_food and prot >= p_floor)
+        c_hit = bool(has_food and 1200 <= cals <= cal_ceil)
+        s_ok = bool(cals > 0 and sug <= 45.0)
+        tr = bool(d_iso in trained_dates)
+        if p_hit:
+            protein_hits += 1
+        if c_hit:
+            cal_hits += 1
+        if s_ok:
+            sugar_ok_hits += 1
+        if tr:
+            trained_hits += 1
+        days_list.append({
+            "date": d_iso,
+            "label": d.strftime("%d %b"),
+            "protein_hit": p_hit,
+            "cal_hit": c_hit,
+            "sugar_ok": s_ok,
+            "trained": tr,
+            "cals": cals,
+            "protein": prot,
+            "sugar": sug,
+        })
+
+    return {
+        "protein_hits_14d": protein_hits,
+        "cal_hits_14d": cal_hits,
+        "sugar_ok_14d": sugar_ok_hits,
+        "trained_days_14d": trained_hits,
+        "logged_days_14d": logged_days,
+        "protein_floor_g": round(p_floor),
+        "cal_ceil": round(cal_ceil),
+        "days": days_list,
+    }
+
+
+def compute_mesocycle_status(
+    state: Dict[str, Any],
+    sessions: List[Dict[str, Any]],
+    bio_rows: List[Dict[str, Any]],
+    overreaching: Optional[Dict[str, Any]],
+    today_str: str,
+) -> Dict[str, Any]:
+    """Track training block week (1-4), recent Grinder count, and smart deload readiness."""
+    try:
+        today_d = date.fromisoformat(str(today_str)[:10])
+    except Exception:
+        today_d = uk_now().date()
+
+    safe_state = state if isinstance(state, dict) else {}
+    all_sessions: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for src in (list(sessions or []) + list(safe_state.get("session_history") or [])):
+        if not isinstance(src, dict):
+            continue
+        sid = str(src.get("id") or src.get("client_event_id") or src.get("date") or "")
+        if sid and sid in seen_ids:
+            continue
+        if sid:
+            seen_ids.add(sid)
+        all_sessions.append(src)
+
+    strength_weeks = set()
+    grinder_count_7d = 0
+    cutoff_7d = (today_d - timedelta(days=7)).isoformat()
+
+    for s in all_sessions:
+        d_raw = str(s.get("date") or s.get("created_at") or "")[:10]
+        if not d_raw:
+            continue
+        try:
+            d_obj = date.fromisoformat(d_raw)
+        except Exception:
+            continue
+        details = s.get("details") if isinstance(s.get("details"), dict) else {}
+        sets_n = int(s.get("setsLogged") or 0) or len([v for v in details.values() if isinstance(v, dict) and v.get("logged")])
+        if sets_n > 0:
+            iso_y, iso_w, _ = d_obj.isocalendar()
+            strength_weeks.add((iso_y, iso_w))
+        if d_raw >= cutoff_7d:
+            effs = s.get("efforts") if isinstance(s.get("efforts"), dict) else {}
+            for ev in effs.values():
+                if str(ev).strip().lower() == "grinder":
+                    grinder_count_7d += 1
+            for det in details.values():
+                if isinstance(det, dict) and str(det.get("effort") or "").strip().lower() == "grinder":
+                    grinder_count_7d += 1
+
+    # Also check Garmin recent strength activities for consecutive weekly training
+    garmin_obj = safe_state.get("garmin") if isinstance(safe_state.get("garmin"), dict) else {}
+    for act in list(garmin_obj.get("recent_activities") or []):
+        if not isinstance(act, dict):
+            continue
+        d_raw = str(act.get("rawDate") or act.get("date") or "")[:10]
+        txt = f"{act.get('name') or ''} {act.get('sub_title') or ''} {act.get('subTitle') or ''}".lower()
+        if d_raw and ("strength" in txt or "barbell" in txt or "kb" in txt):
+            try:
+                d_obj = date.fromisoformat(d_raw)
+                iso_y, iso_w, _ = d_obj.isocalendar()
+                strength_weeks.add((iso_y, iso_w))
+            except Exception:
+                pass
+
+    block_week = 0
+    for w_off in range(0, 4):
+        wd = today_d - timedelta(days=7 * w_off)
+        key_w = (wd.isocalendar()[0], wd.isocalendar()[1])
+        if key_w in strength_weeks:
+            block_week += 1
+        elif w_off > 0:
+            break
+    block_week = max(1, min(4, block_week))
+
+    deload_active = False
+    try:
+        raw_pref = db.get_kv("client_preferences_v1")
+        if raw_pref:
+            pobj = json.loads(raw_pref)
+            fld = (((pobj.get("fields") or {}).get("deload_week_active")) or {}) if isinstance(pobj, dict) else {}
+            deload_active = bool(fld.get("value") is True)
+    except Exception:
+        deload_active = False
+
+    or_status = str((overreaching or {}).get("status") or "").lower()
+    fatigued_markers = int((overreaching or {}).get("fatigued_markers") or 0)
+
+    deload_recommended = bool(
+        not deload_active
+        and (
+            block_week >= 4
+            or or_status == "overreaching"
+            or (grinder_count_7d >= 2 and fatigued_markers >= 1)
+        )
+    )
+    if deload_active:
+        reason = f"Deload Week active (-1 set, -10% load across compounds in Block Week {block_week})."
+    elif or_status == "overreaching":
+        reason = f"Overreaching detected ({fatigued_markers} biometric fatigue markers) — Deload Week advised."
+    elif grinder_count_7d >= 2 and fatigued_markers >= 1:
+        reason = f"{grinder_count_7d} Grinder tags in 7d + recovery dip — consider a 5–7d Deload."
+    elif block_week >= 4:
+        reason = "Week 4 of loading block reached — scheduled Deload Week ready to clear joint fatigue."
+    else:
+        reason = f"Block Week {block_week}/4 progressing cleanly ({grinder_count_7d} Grinder tags in 7d)."
+
+    return {
+        "block_week": block_week,
+        "grinder_count_7d": grinder_count_7d,
+        "fatigued_markers": fatigued_markers,
+        "deload_active": deload_active,
+        "deload_recommended": deload_recommended,
+        "reason": reason,
+    }
+
+
 def build_analytics_summary(state: Dict[str, Any]) -> Dict[str, Any]:
     db.init_db()
     now_uk = uk_now()
@@ -575,6 +831,8 @@ def build_analytics_summary(state: Dict[str, Any]) -> Dict[str, Any]:
 
     adaptive_tdee = compute_adaptive_tdee(safe_state, renpho_rows, nutrition_rows, today_str)
     overreaching = compute_acwr_overreaching(safe_state, sessions, manual_acts, bio_rows, today_str)
+    adherence_14d = compute_recomp_adherence_14d(safe_state, nutrition_rows, sessions, manual_acts, today_str)
+    mesocycle = compute_mesocycle_status(safe_state, sessions, bio_rows, overreaching, today_str)
     flex_refeed = compute_flex_refeed_status(
         safe_state,
         renpho_rows=renpho_rows,
@@ -617,6 +875,8 @@ def build_analytics_summary(state: Dict[str, Any]) -> Dict[str, Any]:
         "flex_refeed": flex_refeed,
         "autonomic": autonomic_summary,
         "frequent_mnd_foods": frequent_mnd_foods,
+        "adherence_14d": adherence_14d,
+        "mesocycle": mesocycle,
     }
 
 

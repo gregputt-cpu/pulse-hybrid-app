@@ -186,7 +186,10 @@
       equipment_profile: { lsKey: 'pulse_equipment_profile', json: true },
       conditioning_progression: { lsKey: 'pulse_conditioning_progression', json: true },
       pro_dial_macros: { lsKey: 'pulse_pro_dial_macros', json: true },
-      garmin_barbell_plate_only: { lsKey: 'pulse_garmin_barbell_plate_only', json: true }
+      garmin_barbell_plate_only: { lsKey: 'pulse_garmin_barbell_plate_only', json: true },
+      deload_week_active: { lsKey: 'pulse_deload_week_active', json: true },
+      saved_workout_templates: { lsKey: 'pulse_saved_workout_templates', json: true },
+      daily_habits: { lsKey: 'pulse_daily_habits', json: true }
     };
     const PULSE_PREF_TIMESTAMPS_KEY = 'pulse_pref_timestamps_v1';
 
@@ -271,6 +274,15 @@
         } else if (key === 'garmin_barbell_plate_only') {
           if (typeof updateGarminPlateOnlyToggleUi === 'function') updateGarminPlateOnlyToggleUi();
           if (typeof renderHistoryList === 'function') renderHistoryList();
+        } else if (key === 'deload_week_active') {
+          if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
+          if (typeof loadDailyArchetype === 'function' && typeof currentArchetypeKey !== 'undefined') {
+            loadDailyArchetype(currentArchetypeKey || 'option_a');
+          }
+        } else if (key === 'saved_workout_templates') {
+          if (typeof renderSavedTemplatesBar === 'function') renderSavedTemplatesBar();
+        } else if (key === 'daily_habits') {
+          if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
         }
       } catch (e) {}
     }

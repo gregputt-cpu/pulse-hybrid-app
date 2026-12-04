@@ -1,5 +1,7 @@
 import os
 import re
+import io
+import csv
 import copy
 import math
 import time
@@ -17,7 +19,7 @@ except Exception:
     pass
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timedelta
-from typing import Optional, Dict, Any, Union, List
+from typing import Optional, Dict, Any, Union, List, Tuple
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Request, Response
@@ -1605,6 +1607,160 @@ def _recompute_strength_prescription(
         sp["reps"] = eff_target_r
 
 
+class BatchEditSetItem(BaseModel):
+    detail_key: str
+    exercise_id: Optional[str] = None
+    weight: Union[float, int, str]
+    reps: Union[int, float, str]
+
+
+class BatchReconcileGarminPayload(BaseModel):
+    session_id: Optional[str] = None
+    session_date: Optional[str] = None
+    updates: List[BatchEditSetItem]
+
+
+def _find_target_session_for_set_edit(
+    state: Dict[str, Any],
+    req_sid: str,
+    req_date: str,
+    detail_key: str,
+) -> Optional[Dict[str, Any]]:
+    history = state.get("session_history") if isinstance(state.get("session_history"), list) else []
+    last_sess = state.get("last_workout_session") if isinstance(state.get("last_workout_session"), dict) else None
+    for s in history:
+        if not isinstance(s, dict) or not isinstance(s.get("details"), dict):
+            continue
+        if detail_key not in s["details"]:
+            continue
+        s_id = str(s.get("id") or s.get("client_event_id") or "")
+        s_date = str(s.get("date") or "")[:10]
+        if req_sid and s_id == req_sid:
+            return s
+        if not req_sid and (not req_date or s_date == req_date):
+            return s
+    if req_sid and req_date:
+        for s in history:
+            if isinstance(s, dict) and isinstance(s.get("details"), dict) and detail_key in s["details"] and str(s.get("date") or "")[:10] == req_date:
+                return s
+    if last_sess and isinstance(last_sess.get("details"), dict) and detail_key in last_sess["details"]:
+        return last_sess
+    return None
+
+
+def _apply_set_edit_inside_lock(
+    state: Dict[str, Any],
+    target_sess: Dict[str, Any],
+    detail_key: str,
+    exercise_id_opt: Optional[str],
+    new_w: float,
+    new_r: int,
+    req_sid: str,
+    req_date: str,
+) -> Optional[Tuple[Dict[str, Any], str, str, bool]]:
+    old_entry = target_sess["details"].get(detail_key)
+    if not isinstance(old_entry, dict):
+        return None
+    old_w = _coerce_weight_kg(old_entry.get("weight"))
+    old_r = _coerce_int_reps(old_entry.get("reps"))
+    target_r = _coerce_int_reps(old_entry.get("target_r"))
+    set_time = str(old_entry.get("time") or "")
+    ex_id = str(exercise_id_opt or old_entry.get("exercise_id") or re.sub(r"_(?:wu)?\d+$", "", detail_key))
+    sess_dt = time_utils.parse_uk_ts(target_sess.get("date"))
+    sess_date_str = req_date or (sess_dt.date().isoformat() if sess_dt is not None else str(target_sess.get("date") or "")[:10])
+    is_explicit_wu = bool(old_entry.get("explicit_warmup")) or bool(re.search(r"_wu\d+$", detail_key))
+
+    new_e1rm = round(new_w * (1.0 + new_r / 30.0), 1)
+    new_weight_val: Any = int(new_w) if float(new_w).is_integer() else round(new_w, 1)
+    updated_fields: Dict[str, Any] = {
+        "weight": new_weight_val,
+        "reps": int(new_r),
+        "e1rm": new_e1rm,
+    }
+    if not is_explicit_wu:
+        updated_fields["is_warmup"] = False
+        if target_r is not None and target_r > 0:
+            updated_fields["status"] = "missed" if (new_r < target_r or new_r == 0) else "logged"
+        else:
+            updated_fields["status"] = "logged"
+
+    old_entry.update(updated_fields)
+
+    last_sess = state.get("last_workout_session") if isinstance(state.get("last_workout_session"), dict) else None
+    if last_sess is not None and last_sess is not target_sess and isinstance(last_sess.get("details"), dict):
+        ls_id = str(last_sess.get("id") or last_sess.get("client_event_id") or "")
+        ts_id = str(target_sess.get("id") or target_sess.get("client_event_id") or "")
+        if ((ts_id and ls_id == ts_id) or str(last_sess.get("date") or "")[:10] == sess_date_str) and isinstance(last_sess["details"].get(detail_key), dict):
+            last_sess["details"][detail_key].update(updated_fields)
+
+    try:
+        db.update_workout_session_set(
+            req_sid or str(target_sess.get("id") or target_sess.get("client_event_id") or ""),
+            sess_date_str,
+            detail_key,
+            updated_fields,
+        )
+    except Exception as e:
+        logger.warning(f"Could not update workout_sessions in db: {e}")
+
+    try:
+        db.update_strength_log_set(
+            ex_id,
+            sess_date_str,
+            old_w,
+            old_r,
+            new_w,
+            new_r,
+            new_e1rm,
+            set_time_hhmm=set_time,
+            is_warmup=True if is_explicit_wu else False,
+        )
+    except Exception as e:
+        logger.warning(f"Could not update strength_logs in db: {e}")
+
+    if not is_explicit_wu:
+        _recompute_strength_prescription(state, ex_id, new_w, new_r, target_r)
+
+    return old_entry, ex_id, sess_date_str, is_explicit_wu
+
+
+def _refresh_garmin_enriched_activities(
+    state: Dict[str, Any],
+    sess_date_strs: set,
+    preloaded_db_sessions: List[Dict[str, Any]],
+) -> None:
+    candidate_sessions = set_matcher.collect_candidate_pulse_sessions(
+        state,
+        preloaded_db_sessions=preloaded_db_sessions,
+    )
+    garmin_state = state.get("garmin") or {}
+    live_weight_kg = _finite_pos_weight(state)
+    seen_act_objs = set()
+    for act in list(garmin_state.get("today_activities") or []) + list((garmin_state.get("recent_activities") or [])[:10]):
+        if not isinstance(act, dict) or id(act) in seen_act_objs:
+            continue
+        seen_act_objs.add(id(act))
+        act_d = str(act.get("date") or "")
+        if any(act_d.startswith(ds) for ds in sess_date_strs if ds) and isinstance(act.get("exercise_sets"), list):
+            if set_matcher.enrich_garmin_activity_with_pulse_sets(
+                act,
+                candidate_sessions,
+                barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
+            ) and "strength" in str(act.get("name") or "").lower():
+                bio_title = f"{act.get('sub_title') or ''} {act.get('matched_exercises_summary') or ''}".strip()
+                act["benefits"] = benefits_engine.generate_benefits(
+                    act.get("name") or "Strength_training",
+                    bio_title,
+                    act.get("duration_min") or 0,
+                    act.get("calories") or 0,
+                    act.get("avg_hr") or 0,
+                    act.get("max_hr") or 0,
+                    act.get("aerobic_te") or 0.0,
+                    act.get("anaerobic_te") or 0.0,
+                    weight_kg=live_weight_kg,
+                )
+
+
 @app.post("/api/session/edit_set")
 def edit_session_set(payload: EditSessionSetPayload):
     new_w = _coerce_weight_kg(payload.weight)
@@ -1629,127 +1785,16 @@ def edit_session_set(payload: EditSessionSetPayload):
 
     with state_store.state_lock(LIVE_STATE_PATH):
         state = load_live_state(raise_on_corrupt=True)
-        history = state.get("session_history") if isinstance(state.get("session_history"), list) else []
-        last_sess = state.get("last_workout_session") if isinstance(state.get("last_workout_session"), dict) else None
-
-        target_sess = None
-        for s in history:
-            if not isinstance(s, dict) or not isinstance(s.get("details"), dict):
-                continue
-            if detail_key not in s["details"]:
-                continue
-            s_id = str(s.get("id") or s.get("client_event_id") or "")
-            s_date = str(s.get("date") or "")[:10]
-            if req_sid and s_id == req_sid:
-                target_sess = s
-                break
-            if not req_sid and (not req_date or s_date == req_date):
-                target_sess = s
-                break
-        if target_sess is None and req_sid and req_date:
-            for s in history:
-                if isinstance(s, dict) and isinstance(s.get("details"), dict) and detail_key in s["details"] and str(s.get("date") or "")[:10] == req_date:
-                    target_sess = s
-                    break
-        if target_sess is None and last_sess and isinstance(last_sess.get("details"), dict) and detail_key in last_sess["details"]:
-            target_sess = last_sess
-
+        target_sess = _find_target_session_for_set_edit(state, req_sid, req_date, detail_key)
         if target_sess is None:
             raise HTTPException(status_code=404, detail=f"Session set '{detail_key}' not found")
-
-        old_entry = target_sess["details"].get(detail_key)
-        if not isinstance(old_entry, dict):
-            raise HTTPException(status_code=404, detail=f"Session set '{detail_key}' is invalid")
-
-        old_w = _coerce_weight_kg(old_entry.get("weight"))
-        old_r = _coerce_int_reps(old_entry.get("reps"))
-        target_r = _coerce_int_reps(old_entry.get("target_r"))
-        set_time = str(old_entry.get("time") or "")
-        ex_id = str(payload.exercise_id or old_entry.get("exercise_id") or re.sub(r"_(?:wu)?\d+$", "", detail_key))
-        sess_dt = time_utils.parse_uk_ts(target_sess.get("date"))
-        sess_date_str = req_date or (sess_dt.date().isoformat() if sess_dt is not None else str(target_sess.get("date") or "")[:10])
-        is_explicit_wu = bool(old_entry.get("explicit_warmup")) or bool(re.search(r"_wu\d+$", detail_key))
-
-        new_e1rm = round(new_w * (1.0 + new_r / 30.0), 1)
-        new_weight_val: Any = int(new_w) if float(new_w).is_integer() else round(new_w, 1)
-        updated_fields: Dict[str, Any] = {
-            "weight": new_weight_val,
-            "reps": int(new_r),
-            "e1rm": new_e1rm,
-        }
-        if not is_explicit_wu:
-            updated_fields["is_warmup"] = False
-            if target_r is not None and target_r > 0:
-                updated_fields["status"] = "missed" if (new_r < target_r or new_r == 0) else "logged"
-            else:
-                updated_fields["status"] = "logged"
-
-        old_entry.update(updated_fields)
-
-        if last_sess is not None and last_sess is not target_sess and isinstance(last_sess.get("details"), dict):
-            ls_id = str(last_sess.get("id") or last_sess.get("client_event_id") or "")
-            ts_id = str(target_sess.get("id") or target_sess.get("client_event_id") or "")
-            if ((ts_id and ls_id == ts_id) or str(last_sess.get("date") or "")[:10] == sess_date_str) and isinstance(last_sess["details"].get(detail_key), dict):
-                last_sess["details"][detail_key].update(updated_fields)
-
-        try:
-            db.update_workout_session_set(
-                req_sid or str(target_sess.get("id") or target_sess.get("client_event_id") or ""),
-                sess_date_str,
-                detail_key,
-                updated_fields,
-            )
-        except Exception as e:
-            logger.warning(f"Could not update workout_sessions in db: {e}")
-
-        try:
-            db.update_strength_log_set(
-                ex_id,
-                sess_date_str,
-                old_w,
-                old_r,
-                new_w,
-                new_r,
-                new_e1rm,
-                set_time_hhmm=set_time,
-                is_warmup=True if is_explicit_wu else False,
-            )
-        except Exception as e:
-            logger.warning(f"Could not update strength_logs in db: {e}")
-
-        if not is_explicit_wu:
-            _recompute_strength_prescription(state, ex_id, new_w, new_r, target_r)
-
-        candidate_sessions = set_matcher.collect_candidate_pulse_sessions(
-            state,
-            preloaded_db_sessions=preloaded_db_sessions,
+        applied = _apply_set_edit_inside_lock(
+            state, target_sess, detail_key, payload.exercise_id, new_w, new_r, req_sid, req_date
         )
-        garmin_state = state.get("garmin") or {}
-        live_weight_kg = _finite_pos_weight(state)
-        seen_act_objs = set()
-        for act in list(garmin_state.get("today_activities") or []) + list((garmin_state.get("recent_activities") or [])[:10]):
-            if not isinstance(act, dict) or id(act) in seen_act_objs:
-                continue
-            seen_act_objs.add(id(act))
-            if str(act.get("date") or "").startswith(sess_date_str) and isinstance(act.get("exercise_sets"), list):
-                if set_matcher.enrich_garmin_activity_with_pulse_sets(
-                    act,
-                    candidate_sessions,
-                    barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
-                ) and "strength" in str(act.get("name") or "").lower():
-                    bio_title = f"{act.get('sub_title') or ''} {act.get('matched_exercises_summary') or ''}".strip()
-                    act["benefits"] = benefits_engine.generate_benefits(
-                        act.get("name") or "Strength_training",
-                        bio_title,
-                        act.get("duration_min") or 0,
-                        act.get("calories") or 0,
-                        act.get("avg_hr") or 0,
-                        act.get("max_hr") or 0,
-                        act.get("aerobic_te") or 0.0,
-                        act.get("anaerobic_te") or 0.0,
-                        weight_kg=live_weight_kg,
-                    )
-
+        if applied is None:
+            raise HTTPException(status_code=404, detail=f"Session set '{detail_key}' is invalid")
+        old_entry, ex_id, sess_date_str, _ = applied
+        _refresh_garmin_enriched_activities(state, {sess_date_str}, preloaded_db_sessions)
         save_live_state(state)
 
     return {
@@ -1758,6 +1803,55 @@ def edit_session_set(payload: EditSessionSetPayload):
         "session": target_sess,
         "updated_set": old_entry,
         "prescription": (state.get("strength_prescriptions") or {}).get(ex_id),
+        "state": state,
+    }
+
+
+@app.post("/api/session/reconcile_garmin")
+def reconcile_garmin_watch_sets(payload: BatchReconcileGarminPayload):
+    if not payload.updates or len(payload.updates) > 30:
+        raise HTTPException(status_code=422, detail="updates must contain 1 to 30 set entries")
+
+    validated_updates: List[Tuple[str, Optional[str], float, int]] = []
+    for item in payload.updates:
+        dk = str(item.detail_key or "").strip()
+        if not dk:
+            raise HTTPException(status_code=422, detail="Each update requires detail_key")
+        w = _coerce_weight_kg(item.weight)
+        r = _coerce_int_reps(item.reps)
+        if w is None or r is None or w < 0 or w > 500 or r < 0 or r > 200:
+            raise HTTPException(status_code=422, detail=f"Invalid set metrics for '{dk}'")
+        validated_updates.append((dk, item.exercise_id, float(w), int(r)))
+
+    preloaded_db_sessions = []
+    try:
+        preloaded_db_sessions = db.get_workout_sessions(days=14)
+    except Exception:
+        preloaded_db_sessions = []
+
+    req_sid = str(payload.session_id or "").strip()
+    req_date = str(payload.session_date or "").strip()[:10]
+    updated_count = 0
+    touched_dates = set()
+
+    with state_store.state_lock(LIVE_STATE_PATH):
+        state = load_live_state(raise_on_corrupt=True)
+        for dk, ex_opt, w, r in validated_updates:
+            target_sess = _find_target_session_for_set_edit(state, req_sid, req_date, dk)
+            if target_sess is None:
+                continue
+            applied = _apply_set_edit_inside_lock(state, target_sess, dk, ex_opt, w, r, req_sid, req_date)
+            if applied is not None:
+                updated_count += 1
+                touched_dates.add(applied[2])
+        if updated_count == 0:
+            raise HTTPException(status_code=404, detail="No matching session sets found to reconcile")
+        _refresh_garmin_enriched_activities(state, touched_dates, preloaded_db_sessions)
+        save_live_state(state)
+
+    return {
+        "success": True,
+        "updated_count": updated_count,
         "state": state,
     }
 
@@ -2461,8 +2555,8 @@ class ClientPreferencesPayload(BaseModel):
     @field_validator("fields")
     @classmethod
     def _validate_fields(cls, v: Dict[str, PreferenceFieldEntry]) -> Dict[str, PreferenceFieldEntry]:
-        if len(v) > 12:
-            raise ValueError("At most 12 preference fields allowed")
+        if len(v) > 16:
+            raise ValueError("At most 16 preference fields allowed")
         for key, entry in v.items():
             if key not in analytics_service.ALLOWED_PREF_KEYS:
                 raise ValueError(f"Unsupported preference key: {key}")
@@ -2470,9 +2564,32 @@ class ClientPreferencesPayload(BaseModel):
             if key in analytics_service.SCALAR_ENUM_PREF_KEYS:
                 if not isinstance(entry.value, str) or len(entry.value) > 40:
                     raise ValueError(f"Preference field {key} must be a string <= 40 chars")
-            if key == "garmin_barbell_plate_only":
+            if key in ("garmin_barbell_plate_only", "deload_week_active"):
                 if not isinstance(entry.value, bool):
-                    raise ValueError("garmin_barbell_plate_only must be a boolean")
+                    raise ValueError(f"{key} must be a boolean")
+            if key == "saved_workout_templates":
+                val = entry.value
+                if not isinstance(val, list) or len(val) > 5:
+                    raise ValueError("saved_workout_templates must be a list of at most 5 templates")
+                for tmpl in val:
+                    if not isinstance(tmpl, dict):
+                        raise ValueError("Each template must be an object")
+                    tname = tmpl.get("name")
+                    ex_ids = tmpl.get("exercise_ids")
+                    if not isinstance(tname, str) or not tname.strip() or len(tname) > 60:
+                        raise ValueError("Template name must be a non-empty string <= 60 chars")
+                    if not isinstance(ex_ids, list) or not (1 <= len(ex_ids) <= 8) or not all(isinstance(x, str) and len(x) <= 64 for x in ex_ids):
+                        raise ValueError("Template exercise_ids must contain 1..8 valid IDs")
+            if key == "daily_habits":
+                val = entry.value
+                if not isinstance(val, dict) or len(val) > 35:
+                    raise ValueError("daily_habits must be an object with at most 35 date entries")
+                for d_key, h_obj in val.items():
+                    if not isinstance(d_key, str) or len(d_key) > 12 or not isinstance(h_obj, dict):
+                        raise ValueError("Each daily_habits entry must map date string to habit booleans")
+                    for hk, hv in h_obj.items():
+                        if hk not in ("creatine", "electrolytes", "mobility") or not isinstance(hv, bool):
+                            raise ValueError(f"Invalid daily_habits key/value: {hk}")
             if key == "pro_dial_macros":
                 val = entry.value
                 if not isinstance(val, dict):
@@ -3033,3 +3150,119 @@ def upsert_illness_log_endpoint(payload: IllnessLogPayload):
         "flex_refeed": flex_refeed,
         "state": state,
     }
+
+
+def _csv_safe_cell(val: Any) -> str:
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@"):
+        return "'" + s
+    return s
+
+
+@app.get("/api/backup/export")
+def export_full_pulse_backup(format: str = "json", days: int = 365):
+    bounded_days = max(1, min(1825, int(days or 365)))
+    fmt = str(format or "json").strip().lower()
+    db.init_db()
+    state = load_live_state()
+
+    with closing(db.get_connection()) as conn:
+        renpho_rows = db.get_renpho_history(days=bounded_days, conn=conn)
+        strength_hist = db.get_strength_history(days=bounded_days, conn=conn)
+        strength_prs = db.get_strength_pr_map(conn=conn)
+        workout_sessions = db.get_workout_sessions(days=bounded_days, conn=conn)
+        manual_acts = db.get_manual_activities(days=bounded_days, conn=conn)
+        nutrition_rows = db.get_daily_nutrition(days=bounded_days, conn=conn)
+        biometrics_rows = db.get_daily_biometrics(days=bounded_days, conn=conn)
+        illness_logs = db.get_illness_logs(days=bounded_days, conn=conn)
+        episodes = db.get_paroxysmal_episodes(days=bounded_days, conn=conn)
+        raw_prefs = db.get_kv("client_preferences_v1", conn=conn)
+        raw_freq_foods = db.get_kv("mnd_frequent_foods_v1", conn=conn)
+        raw_coach = db.get_kv("weekly_coach_review_v1", conn=conn)
+
+    def _safe_json_load(raw_txt: Optional[str], fallback: Any) -> Any:
+        if not raw_txt:
+            return fallback
+        try:
+            return json.loads(raw_txt)
+        except Exception:
+            return fallback
+
+    export_payload = {
+        "exported_at": uk_now().isoformat(),
+        "version": "6.18",
+        "window_days": bounded_days,
+        "athlete_profile": state.get("athlete_profile") or {},
+        "athlete_injuries": state.get("athlete_injuries") or {},
+        "strength_prescriptions": state.get("strength_prescriptions") or {},
+        "strength_prs": strength_prs,
+        "strength_history": strength_hist,
+        "workout_sessions": workout_sessions,
+        "session_history": state.get("session_history") or [],
+        "manual_activities": manual_acts,
+        "renpho_history": renpho_rows,
+        "daily_nutrition": nutrition_rows,
+        "daily_biometrics": biometrics_rows,
+        "illness_logs": illness_logs,
+        "paroxysmal_episodes": episodes,
+        "preferences": _safe_json_load(raw_prefs, {}),
+        "frequent_mnd_foods": _safe_json_load(raw_freq_foods, []),
+        "weekly_coach_review": _safe_json_load(raw_coach, None),
+    }
+
+    if fmt == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["record_type", "date", "name_or_exercise", "metric_a", "metric_b", "metric_c", "notes"])
+        for r in renpho_rows:
+            writer.writerow([
+                "renpho",
+                _csv_safe_cell(r.get("date_str") or r.get("timestamp") or ""),
+                "Weight & BF",
+                _csv_safe_cell(r.get("weight_kg")),
+                _csv_safe_cell(r.get("body_fat_pct")),
+                _csv_safe_cell(r.get("lean_mass_kg")),
+                "kg / %BF / LBM",
+            ])
+        for ex_id, sets in (strength_hist.items() if isinstance(strength_hist, dict) else []):
+            for st in (sets or []):
+                writer.writerow([
+                    "strength_set",
+                    _csv_safe_cell(st.get("date") or st.get("timestamp") or ""),
+                    _csv_safe_cell(ex_id),
+                    _csv_safe_cell(st.get("weight")),
+                    _csv_safe_cell(st.get("reps")),
+                    _csv_safe_cell(st.get("e1rm")),
+                    _csv_safe_cell("warmup" if st.get("is_warmup") else "working"),
+                ])
+        for nr in nutrition_rows:
+            writer.writerow([
+                "nutrition",
+                _csv_safe_cell(nr.get("date_str") or ""),
+                "MND Daily Totals",
+                _csv_safe_cell(nr.get("calories")),
+                _csv_safe_cell(nr.get("protein")),
+                _csv_safe_cell(nr.get("sugar")),
+                "kcal / protein_g / sugar_g",
+            ])
+        for ws in workout_sessions:
+            writer.writerow([
+                "workout_session",
+                _csv_safe_cell(ws.get("date") or ""),
+                _csv_safe_cell(ws.get("title") or ws.get("preset") or ""),
+                _csv_safe_cell(ws.get("setsLogged")),
+                _csv_safe_cell(ws.get("exercisesCompleted")),
+                _csv_safe_cell(ws.get("durationMin")),
+                _csv_safe_cell(ws.get("preset") or ""),
+            ])
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="pulse-full-backup.csv"'},
+        )
+
+    return Response(
+        content=json.dumps(export_payload, allow_nan=False, indent=2),
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="pulse-full-backup.json"'},
+    )

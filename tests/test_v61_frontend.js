@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.17`), `index.html missing ./${s}?v=6.17`);
+        assert(indexHtml.includes(`./${s}?v=6.18`), `index.html missing ./${s}?v=6.18`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.17'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.17'), 'index.html boot splash must display v6.17');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.17'), 'index.html Settings modal must display v6.17');
+      assert(indexHtml.includes('./css/styles.css?v=6.18'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.18'), 'index.html boot splash must display v6.18');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.18'), 'index.html Settings modal must display v6.18');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.17-20261204');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.18-20261204');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.17-20261204');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.18-20261204');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3274,6 +3274,162 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [33] v6.17 Plate Inventory, Landmine Math, Last-Session Memory, DOMS/RPE, Scorecard, Closeout & Coach Review');
+    }
+
+    // [34] v6.18 Staging Brief, Auto Warm-Up Ramp, Deload Week, Supersets, Templates, 14d Adherence, Milestones, Diff Review, Habits & Backup
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+
+      // 1. Pre-Workout Staging Brief & Auto Warm-Up Ramp
+      app.eval(`athleteInjuries = { lumbar: false, shoulders: false, knees: false, elbows: false, wrists: false, ankles: false };`);
+      app.ctx.applyEquipmentProfile('barbell');
+      app.ctx.loadDailyArchetype('option_a');
+      const brief = app.ctx.computeWorkoutStagingBrief();
+      assert(brief && brief.stages.length >= 1 && brief.summaryText.length > 0, `Invalid staging brief: ${JSON.stringify(brief)}`);
+      app.ctx.renderWorkoutStagingBrief();
+      const briefHtml = app.document.getElementById('workoutStagingBrief').innerHTML;
+      assert(briefHtml.includes('Staging Order') && briefHtml.includes('btnSupersetToggle'), `Missing staging brief HTML: ${briefHtml}`);
+
+      const benchIdx = app.eval('Math.max(0, activeWorkoutPlan.findIndex(x => x.id === "barbell_bench_press"))');
+      app.eval(`currentExIdx = ${benchIdx};`);
+      const ramp = Array.from(app.ctx.applyAutoWarmupRampForCurrentExercise());
+      assert(ramp.length >= 2 && ramp[0].weight === 20 && ramp[0].reps === 8, `Unexpected auto warmup ramp: ${JSON.stringify(ramp)}`);
+      const setRowsHtml = app.document.getElementById('setRows').children.map(c => c.innerHTML).join('\n');
+      assert(setRowsHtml.includes('WU 1'), 'Auto warmup ramp must render WU 1 row');
+
+      // 2. Mesocycle Deload Week (-1 set, -10% load)
+      const beforeTargetW = app.eval(`activeWorkoutPlan[${benchIdx}].targetWeight`);
+      const beforeSets = app.eval(`activeWorkoutPlan[${benchIdx}].setsCount`);
+      app.ctx.toggleDeloadWeek(true);
+      assert.strictEqual(app.ctx.isDeloadWeekActive(), true);
+      const deloadIdx = app.eval('Math.max(0, activeWorkoutPlan.findIndex(x => x.id === "barbell_bench_press"))');
+      const afterTargetW = app.eval(`activeWorkoutPlan[${deloadIdx}].targetWeight`);
+      const afterSets = app.eval(`activeWorkoutPlan[${deloadIdx}].setsCount`);
+      assert(afterSets === Math.max(2, beforeSets - 1), `Deload sets expected ${Math.max(2, beforeSets - 1)}, got ${afterSets}`);
+      if (typeof beforeTargetW === 'number' && beforeTargetW > 20) {
+        assert(afterTargetW <= beforeTargetW, `Deload weight should scale down: ${beforeTargetW} -> ${afterTargetW}`);
+      }
+      app.ctx.toggleDeloadWeek(false);
+      assert.strictEqual(app.ctx.isDeloadWeekActive(), false);
+
+      // 3. Station-Smart Supersets (pairs bar/kb + zero_setup ONLY, never two bar/landmine lifts)
+      app.eval(`
+        activeWorkoutPlan = [
+          { id: 'barbell_bench_press', name: 'Barbell Flat Bench Press', targetWeight: 60, targetReps: 8, setsCount: 3, rest: '90s', requiredGear: ['barbell'] },
+          { id: 'barbell_pendlay_row', name: 'Barbell Pendlay Row', targetWeight: 60, targetReps: 8, setsCount: 3, rest: '90s', requiredGear: ['barbell'] },
+          { id: 'pull_ups', name: 'Pull-Ups', targetWeight: 'Body', targetReps: 8, setsCount: 3, rest: '60s', requiredGear: ['pullup_bar'] }
+        ];
+        currentExIdx = 0;
+        sessionLoggedSets = {};
+      `);
+      assert.strictEqual(app.ctx.getSupersetPartnerIndex(0), 2, 'Bench (rack_bench) must skip Row (floor_bar) and pair with Pull-Ups (zero_setup)');
+      app.ctx.toggleSupersetMode(true);
+      assert.strictEqual(app.ctx.isSupersetModeEnabled(), true);
+      app.ctx.renderCurrentExercise();
+      const dummyBtn = { classList: { add() {} }, innerText: '', closest() { return { classList: { add() {}, remove() {} } }; } };
+      app.ctx.logSet(dummyBtn, 1, 'barbell_bench_press', 60, 8);
+      assert.strictEqual(app.eval('currentExIdx'), 2, 'Logging Set 1 in Superset Mode must auto-switch to zero_setup partner');
+      app.ctx.toggleSupersetMode(false);
+
+      // 4. Saved Custom Templates
+      const savedT = app.ctx.saveCurrentWorkoutAsTemplate('My Test Split');
+      assert(savedT && savedT.name === 'My Test Split' && app.ctx.getSavedWorkoutTemplates().length === 1);
+      app.ctx.loadSavedWorkoutTemplate(0);
+      assert(app.document.getElementById('wPlanBadge').innerText.includes('MY TEST SPLIT'));
+      app.ctx.deleteSavedWorkoutTemplate(0);
+      assert.strictEqual(app.ctx.getSavedWorkoutTemplates().length, 0);
+
+      // 5. Daily Baseline Habits & Today Scorecard
+      const h1 = app.ctx.toggleDailyHabit('creatine');
+      assert.strictEqual(h1.creatine, true);
+      assert.strictEqual(app.ctx.getDailyHabitStreak('creatine'), 1);
+
+      // 6. 14-Day Recomp Adherence Strip & Strength Milestones
+      app.ctx.renderRecompAdherenceStrip({
+        adherence_14d: {
+          protein_hits_14d: 11,
+          cal_hits_14d: 10,
+          sugar_ok_14d: 12,
+          trained_days_14d: 8,
+          logged_days_14d: 14,
+          protein_floor_g: 185,
+          cal_ceil: 2350,
+          days: Array.from({ length: 14 }, (_, i) => ({
+            date: `2026-11-${String(i + 10).padStart(2, '0')}`,
+            label: `${i + 10} Nov`,
+            protein_hit: true,
+            cal_hit: true,
+            sugar_ok: true,
+            trained: i % 2 === 0,
+            cals: 2100,
+            protein: 205,
+            sugar: 30
+          }))
+        }
+      });
+      const adhHtml = app.document.getElementById('recompAdherenceStripCard').innerHTML;
+      assert(adhHtml.includes('14-Day Recomp Adherence Strip') && adhHtml.includes('11/14d P'), `Unexpected adherence HTML: ${adhHtml}`);
+
+      const ms = Array.from(app.ctx.computeStrengthMilestones({ barbell_squat: { weight: 100, reps: 8, e1rm: 126.7 } }, {}, 81));
+      assert(ms.length === 4 && ms[1].key === 'barbell_squat' && ms[1].pct >= 100, `Unexpected milestones: ${JSON.stringify(ms)}`);
+
+      // 7. Batch Garmin Watch Diff Review + Backup Export
+      app.eval(`
+        window._garminDiffRegistry = {
+          act_diff_1: {
+            actId: 'act_diff_1',
+            sessionId: 'sess_18',
+            sessionDate: '2026-12-04',
+            title: 'Barbell Strength',
+            items: [
+              { detailKey: 'barbell_squat_1', exerciseName: 'Barbell Squat', setNum: 1, pulseWeight: 80, watchWeight: 90, pulseReps: 8, watchReps: 8 }
+            ]
+          }
+        };
+      `);
+      app.ctx.openGarminDiffReviewModal('act_diff_1');
+      assert.strictEqual(app.document.getElementById('garminDiffReviewModal').classList.contains('open'), true);
+      assert(app.document.getElementById('garminDiffReviewRows').innerHTML.includes('Watch 90kg'));
+
+      const appSync = createAppHarness();
+      appSync.setFetchHandler(async (url) => {
+        if (String(url).includes('/api/session/reconcile_garmin')) {
+          return makeMockResponse({ success: true, updated_count: 1, state: null }, { status: 200 });
+        }
+        if (String(url).includes('/api/backup/export')) {
+          return makeMockResponse(JSON.stringify({ version: '6.18' }), { status: 200 });
+        }
+        return makeMockResponse({ success: true }, { status: 200 });
+      });
+      try {
+        appSync.eval(`
+          window._garminDiffRegistry = {
+            act_diff_1: {
+              actId: 'act_diff_1',
+              sessionId: 'sess_18',
+              sessionDate: '2026-12-04',
+              title: 'Barbell Strength',
+              items: [
+                { detailKey: 'barbell_squat_1', exerciseName: 'Barbell Squat', setNum: 1, pulseWeight: 80, watchWeight: 90, pulseReps: 8, watchReps: 8 }
+              ]
+            }
+          };
+        `);
+        appSync.ctx.openGarminDiffReviewModal('act_diff_1');
+        const chk0 = appSync.document.getElementById('garminDiffChk_0');
+        if (chk0) chk0.checked = true;
+        const okRec = await appSync.ctx.applyGarminDiffReview();
+        assert.strictEqual(okRec, true);
+        const okBk = await appSync.ctx.downloadPulseBackup('json');
+        assert.strictEqual(okBk, true);
+      } finally {
+        appSync.localStorage.clear();
+        appSync.cleanupTimers();
+      }
+
+      app.localStorage.clear();
+      console.log('PASS [34] v6.18 Staging Brief, Auto Ramp, Deload Week, Supersets, Templates, 14d Adherence, Milestones, Diff Review, Habits & Backup');
     }
   } finally {
     app.cleanupTimers();

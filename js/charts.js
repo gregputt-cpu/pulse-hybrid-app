@@ -1345,6 +1345,40 @@ ${allGrpSets.map(s => renderAlignedSetCard(s, grp.exerciseName)).join('')}
 </div>`;
         }).join('');
 
+        // Collect all mismatched watch sets for 1-Tap Batch Diff Review
+        const allAlignedFlat = [];
+        alignedSets.exerciseGroups.forEach(grp => {
+          [...grp.warmupSets, ...grp.workingSets, ...grp.extraSets].forEach(s => {
+            allAlignedFlat.push({ ...s, _grpName: grp.exerciseName });
+          });
+        });
+        const diffRows = allAlignedFlat.filter(s => s.pulseSet && s.pulseSet.key && (s.weightMismatch || (s.reps !== null && s.repDelta !== 0)));
+        let batchDiffBtnHtml = '';
+        if (diffRows.length > 0 && matchedPulse) {
+          if (typeof window !== 'undefined') {
+            if (!window._garminDiffRegistry) window._garminDiffRegistry = {};
+            window._garminDiffRegistry[String(act.id)] = {
+              actId: String(act.id),
+              sessionId: pulseSessId,
+              sessionDate: pulseSessDate,
+              title: act.subTitle || act.sub_title || act.name || sessionName || 'Workout',
+              items: diffRows.map(s => ({
+                detailKey: s.pulseSet.key,
+                exerciseName: s.exerciseName || s._grpName || s.pulseSet.exerciseName || s.pulseSet.key,
+                setNum: s.pulseSet.setNum,
+                pulseWeight: Number(s.weightMismatch ? s.weightMismatch.pulseKg : (s.weightKg || 0)),
+                watchWeight: Number(s.weightMismatch ? s.weightMismatch.garminKg : (s.weightKg || 0)),
+                pulseReps: Number(s.pulseSet.reps || 0),
+                watchReps: s.reps !== null ? Number(s.reps) : Number(s.pulseSet.reps || 0)
+              }))
+            };
+          }
+          batchDiffBtnHtml = `
+<div style="margin-top:6px;">
+<button type="button" data-act-id="${esc(act.id)}" onclick="openGarminDiffReviewModal(this.dataset.actId)" style="width:100%; padding:6px 10px; border-radius:7px; border:1px solid rgba(245,158,11,0.55); background:rgba(245,158,11,0.16); color:#fde68a; font-size:11px; font-weight:800; cursor:pointer;">⚡ Review ${diffRows.length} Watch ${diffRows.length === 1 ? 'Diff' : 'Diffs'} (1-Tap Sync)</button>
+</div>`;
+        }
+
         const unmatchedHtml = alignedSets.unmatchedSets.length > 0 ? `
 <div style="margin-bottom:6px;">
 <div style="font-size:10px; font-weight:800; color:var(--text-muted); margin-bottom:4px;">Other Watch Sets</div>
@@ -1364,7 +1398,7 @@ ${alignedSets.unmatchedSets.map(renderAlignedSetCard).join('')}
 <strong style="color:#10b981;">🔗 Rep Reconciliation:</strong> ${esc(repReconParts.join(' • '))}
 </div>`;
 
-        setsGridHtml = `${groupBlocksHtml}${unmatchedHtml}${repReconHtml}`;
+        setsGridHtml = `${groupBlocksHtml}${unmatchedHtml}${repReconHtml}${batchDiffBtnHtml || ''}`;
       } else {
         const peakBadge = decodedSets.peakWeightKg > 0
           ? `Peak Load ${decodedSets.peakWeightKg}kg (${decodedSets.peakWeightCount} working ${decodedSets.peakWeightCount === 1 ? 'set' : 'sets'})`
@@ -2195,6 +2229,30 @@ async function renderStrengthProgressionChart(opts = {}) {
     `;
   }
 
+  const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+  const liveBw = Number(window.BAKED_LIVE_STATE?.athlete_profile?.weight_kg || window.BAKED_LIVE_STATE?.weight_kg || 81) || 81;
+  const milestones = computeStrengthMilestones(prescriptions, strengthHistory, liveBw);
+  const milestonesHtml = milestones.length > 0 ? `
+<div style="margin-top:8px; padding:9px 11px; background:rgba(255,255,255,0.02); border:1px solid rgba(0,229,255,0.22); border-radius:10px;">
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+<strong style="font-size:10.5px; color:#fff; letter-spacing:0.06em; text-transform:uppercase;">🏆 Strength Standards &amp; PR Milestones</strong>
+<span style="font-size:10px; color:var(--text-muted); font-family:var(--font-mono);">@ ${esc(liveBw)}kg BW</span>
+</div>
+<div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px;">
+${milestones.map(m => `
+<div style="background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.06); border-radius:7px; padding:6px 8px;">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:4px; font-size:10px;">
+<span style="color:#e2e8f0; font-weight:700;">${esc(m.label)}</span>
+<span style="color:${m.pct >= 100 ? '#34d399' : 'var(--cyan)'}; font-weight:800; font-family:var(--font-mono);">${m.currentText} / ${m.targetText}</span>
+</div>
+<div style="width:100%; height:4px; background:rgba(255,255,255,0.07); border-radius:999px; overflow:hidden; margin-top:4px;">
+<div style="width:${Math.min(100, m.pct)}%; height:100%; background:${m.pct >= 100 ? '#10b981' : 'var(--primary)'}; border-radius:999px;"></div>
+</div>
+</div>
+`).join('')}
+</div>
+</div>` : '';
+
   container.innerHTML = `
     
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
@@ -2211,7 +2269,53 @@ async function renderStrengthProgressionChart(opts = {}) {
 
     
     ${cardsHtml}
+    ${milestonesHtml}
   `;
+}
+
+function computeStrengthMilestones(prescriptions = {}, strengthHistory = {}, bwKg = 81) {
+  const bw = Math.max(45, Number(bwKg) || 81);
+  const prs = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY && window.PULSE_ANALYTICS_SUMMARY.strength_prs) || {};
+  const _bestE1rm = (exId, fbW = 0, fbR = 8) => {
+    const histRows = Array.isArray(strengthHistory && strengthHistory[exId]) ? strengthHistory[exId] : [];
+    let best = Number((prs[exId] && prs[exId].e1rm) || 0) || 0;
+    const sp = prescriptions && prescriptions[exId];
+    if (sp && Number(sp.e1rm) > best) best = Number(sp.e1rm);
+    if (sp && Number(sp.weight) > 0 && Number(sp.reps) > 0) {
+      const calc = Number(sp.weight) * (1 + Number(sp.reps) / 30);
+      if (calc > best) best = calc;
+    }
+    histRows.forEach(r => {
+      if (r && !r.is_warmup && Number(r.e1rm) > best) best = Number(r.e1rm);
+    });
+    if (best <= 0 && fbW > 0) best = fbW * (1 + fbR / 30);
+    return Math.round(best * 10) / 10;
+  };
+  const _bestReps = (exId, fbR = 6) => {
+    const sp = prescriptions && prescriptions[exId];
+    let bestR = (sp && Number(sp.reps)) || 0;
+    const histRows = Array.isArray(strengthHistory && strengthHistory[exId]) ? strengthHistory[exId] : [];
+    histRows.forEach(r => {
+      if (r && !r.is_warmup && Number(r.reps) > bestR) bestR = Number(r.reps);
+    });
+    return bestR > 0 ? bestR : fbR;
+  };
+
+  const benchCur = _bestE1rm('barbell_bench_press', 75, 8);
+  const benchGoal = Math.round((bw * 1.0) / 2.5) * 2.5;
+  const squatCur = _bestE1rm('barbell_squat', 100, 8);
+  const squatGoal = Math.round((bw * 1.25) / 2.5) * 2.5;
+  const rdlCur = _bestE1rm('barbell_rdl', 70, 8);
+  const rdlGoal = Math.round((bw * 1.5) / 2.5) * 2.5;
+  const puCur = _bestReps('pull_ups', 6);
+  const puGoal = 12;
+
+  return [
+    { key: 'barbell_bench_press', label: 'Bench 1.0×BW', current: benchCur, target: benchGoal, currentText: `${benchCur}kg`, targetText: `${benchGoal}kg`, pct: Math.round((benchCur / Math.max(1, benchGoal)) * 100) },
+    { key: 'barbell_squat', label: 'Squat 1.25×BW', current: squatCur, target: squatGoal, currentText: `${squatCur}kg`, targetText: `${squatGoal}kg`, pct: Math.round((squatCur / Math.max(1, squatGoal)) * 100) },
+    { key: 'barbell_rdl', label: 'RDL 1.5×BW', current: rdlCur, target: rdlGoal, currentText: `${rdlCur}kg`, targetText: `${rdlGoal}kg`, pct: Math.round((rdlCur / Math.max(1, rdlGoal)) * 100) },
+    { key: 'pull_ups', label: 'Pull-Ups', current: puCur, target: puGoal, currentText: `${puCur}r`, targetText: `${puGoal}r`, pct: Math.round((puCur / Math.max(1, puGoal)) * 100) }
+  ];
 }
 
 // ==================== HISTORY SET EDITOR MODAL & QUICK WATCH FIX ====================
@@ -2511,6 +2615,96 @@ async function pruneEmptyGhostSessions() {
   return true;
 }
 
+let _activeGarminDiffCtx = null;
+
+function openGarminDiffReviewModal(actId) {
+  const reg = (typeof window !== 'undefined' && window._garminDiffRegistry) ? window._garminDiffRegistry[String(actId)] : null;
+  if (!reg || !Array.isArray(reg.items) || reg.items.length === 0) return;
+  _activeGarminDiffCtx = reg;
+  const modal = document.getElementById('garminDiffReviewModal');
+  const titleEl = document.getElementById('garminDiffReviewTitle');
+  const rowsEl = document.getElementById('garminDiffReviewRows');
+  const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+  if (titleEl) titleEl.innerText = `⌚ ${reg.title} — ${reg.items.length} Watch Diffs`;
+  if (rowsEl) {
+    rowsEl.innerHTML = reg.items.map((it, idx) => `
+<label style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; background:var(--surface-elevated); border:1px solid var(--border); border-radius:8px; cursor:pointer;">
+<div style="display:flex; align-items:center; gap:8px;">
+<input type="checkbox" id="garminDiffChk_${idx}" checked style="width:16px; height:16px;" />
+<div>
+<div style="font-size:12px; font-weight:700; color:#fff;">${esc(it.exerciseName)} • Set ${esc(it.setNum)}</div>
+<div style="font-size:10.5px; color:var(--text-muted); font-family:var(--font-mono);">App ${it.pulseWeight}kg × ${it.pulseReps}r → <strong style="color:#fbbf24;">Watch ${it.watchWeight}kg × ${it.watchReps}r</strong></div>
+</div>
+</div>
+</label>
+    `).join('');
+  }
+  if (modal) modal.classList.add('open');
+}
+
+function closeGarminDiffReviewModal() {
+  const modal = document.getElementById('garminDiffReviewModal');
+  if (modal) modal.classList.remove('open');
+}
+
+async function applyGarminDiffReview() {
+  if (!_activeGarminDiffCtx || !Array.isArray(_activeGarminDiffCtx.items)) return false;
+  const updates = [];
+  _activeGarminDiffCtx.items.forEach((it, idx) => {
+    const chk = document.getElementById(`garminDiffChk_${idx}`);
+    if (!chk || chk.checked) {
+      updates.push({
+        detail_key: it.detailKey,
+        weight: it.watchWeight,
+        reps: it.watchReps
+      });
+    }
+  });
+  if (updates.length === 0) {
+    closeGarminDiffReviewModal();
+    return false;
+  }
+  const btn = document.getElementById('btnApplyGarminDiffs');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = 'Syncing...';
+  }
+  try {
+    const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
+    const res = await fetcher('/api/session/reconcile_garmin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: _activeGarminDiffCtx.sessionId,
+        session_date: _activeGarminDiffCtx.sessionDate,
+        updates
+      }),
+      timeoutMs: 10000,
+      promptAuthOn401: true
+    });
+    if (res && res.ok) {
+      const data = await res.json();
+      if (data && data.state) {
+        window.BAKED_LIVE_STATE = data.state;
+        if (typeof applyLiveStateToDom === 'function') applyLiveStateToDom(data.state);
+      }
+      closeGarminDiffReviewModal();
+      if (typeof renderHistoryList === 'function') renderHistoryList();
+      if (typeof showToast === 'function') showToast(`✓ Reconciled ${data.updated_count || updates.length} watch sets`);
+      return true;
+    }
+  } catch (e) {
+    console.warn('[GarminDiff] reconcile failed:', e);
+    if (typeof showToast === 'function') showToast('⚠️ Could not reconcile watch diffs');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = 'Apply Selected Watch Sets';
+    }
+  }
+  return false;
+}
+
 // ==================== GLOBAL ASSIGNMENTS & AUTO-INIT ====================
 if (typeof window !== 'undefined') {
   window.getGarminHrZoneBreakdown = getGarminHrZoneBreakdown;
@@ -2523,12 +2717,16 @@ if (typeof window !== 'undefined') {
   window.pruneEmptyGhostSessions = pruneEmptyGhostSessions;
   window.renderRenphoTrendChart = renderRenphoTrendChart;
   window.renderStrengthProgressionChart = renderStrengthProgressionChart;
+  window.computeStrengthMilestones = computeStrengthMilestones;
   window.openEditHistorySetModal = openEditHistorySetModal;
   window.closeEditHistorySetModal = closeEditHistorySetModal;
   window.stepEditHistorySetModal = stepEditHistorySetModal;
   window.applyWatchWeightInEditModal = applyWatchWeightInEditModal;
   window.saveEditedHistorySet = saveEditedHistorySet;
   window.quickApplyWatchWeightToPulseSet = quickApplyWatchWeightToPulseSet;
+  window.openGarminDiffReviewModal = openGarminDiffReviewModal;
+  window.closeGarminDiffReviewModal = closeGarminDiffReviewModal;
+  window.applyGarminDiffReview = applyGarminDiffReview;
 }
 
 let _pulseChartsInitInFlight = false;

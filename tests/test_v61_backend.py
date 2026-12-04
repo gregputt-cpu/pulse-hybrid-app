@@ -1425,6 +1425,83 @@ def test_6_routes_analytics_and_idempotency() -> None:
     assert r_cr_gem["review"]["headline"] == "Lean mass steady at 15.0% recomp pace"
     assert len(r_cr_gem["review"]["highlights"]) == 3
 
+    # 11. v6.18 Deload/Templates/Habits Preferences + 14d Adherence + Mesocycle + Batch Garmin Reconcile + Full Backup Export
+    today_d_iso = uk_today_str()
+    st_pref18, _, r_pref18 = asgi_json(
+        "POST",
+        "/api/preferences/state",
+        json_body={
+            "fields": {
+                "deload_week_active": {"value": True},
+                "saved_workout_templates": {
+                    "value": [{"name": "Home Gym Upper", "exercise_ids": ["barbell_bench_press", "pull_ups"]}]
+                },
+                "daily_habits": {
+                    "value": {today_d_iso: {"creatine": True, "electrolytes": True, "mobility": False}}
+                },
+            }
+        },
+    )
+    assert st_pref18 == 200
+    assert r_pref18["field_resolutions"]["deload_week_active"] == "accepted"
+    assert r_pref18["field_resolutions"]["saved_workout_templates"] == "accepted"
+    assert r_pref18["field_resolutions"]["daily_habits"] == "accepted"
+
+    sum18 = analytics_service.build_analytics_summary(r_del_act["state"])
+    assert isinstance(sum18.get("adherence_14d"), dict) and len(sum18["adherence_14d"]["days"]) == 14
+    assert isinstance(sum18.get("mesocycle"), dict) and 1 <= sum18["mesocycle"]["block_week"] <= 4
+    assert sum18["mesocycle"]["deload_active"] is True
+
+    # Batch Garmin watch diff reconcile across multiple sets
+    with state_store.state_lock(str(ISOLATED_LIVE_STATE_PATH)):
+        st_rec_seed = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+        st_rec_seed.setdefault("session_history", []).insert(
+            0,
+            {
+                "id": "rec_sess_18",
+                "date": f"{today_d_iso}T07:30:00",
+                "title": "BARBELL OPTION A",
+                "setsLogged": 2,
+                "details": {
+                    "barbell_squat_1": {"exercise_id": "barbell_squat", "logged": True, "weight": 80, "reps": 8, "target_r": 8},
+                    "barbell_bench_press_1": {"exercise_id": "barbell_bench_press", "logged": True, "weight": 55, "reps": 8, "target_r": 8},
+                },
+            },
+        )
+        state_store.save_live_state(st_rec_seed, str(ISOLATED_LIVE_STATE_PATH))
+
+    st_rec, _, r_rec = asgi_json(
+        "POST",
+        "/api/session/reconcile_garmin",
+        json_body={
+            "session_id": "rec_sess_18",
+            "session_date": today_d_iso,
+            "updates": [
+                {"detail_key": "barbell_squat_1", "weight": 90, "reps": 8},
+                {"detail_key": "barbell_bench_press_1", "weight": 60, "reps": 9},
+            ],
+        },
+    )
+    assert st_rec == 200 and r_rec["success"] is True and r_rec["updated_count"] == 2
+    rec_sess = next(s for s in r_rec["state"]["session_history"] if s.get("id") == "rec_sess_18")
+    assert rec_sess["details"]["barbell_squat_1"]["weight"] == 90
+    assert rec_sess["details"]["barbell_bench_press_1"]["weight"] == 60
+    assert rec_sess["details"]["barbell_bench_press_1"]["reps"] == 9
+
+    # Full Backup Export (JSON + CSV, non-secret check)
+    st_bk_j, hdr_bk_j, raw_bk_j = asgi_request("GET", "/api/backup/export?format=json")
+    assert st_bk_j == 200
+    bk_obj = json.loads(raw_bk_j.decode("utf-8"))
+    assert bk_obj["version"] == "6.18"
+    assert "strength_prs" in bk_obj and "workout_sessions" in bk_obj and "renpho_history" in bk_obj
+    for forbidden_secret_key in ("garmin_tokens", "mnd_cookies", "pulse_api_secret", "gemini_api_key"):
+        assert forbidden_secret_key not in raw_bk_j.decode("utf-8").lower()
+
+    st_bk_c, hdr_bk_c, raw_bk_c = asgi_request("GET", "/api/backup/export?format=csv")
+    assert st_bk_c == 200
+    csv_text = raw_bk_c.decode("utf-8")
+    assert "record_type,date,name_or_exercise" in csv_text
+
     print("PASS [6] Routes, Analytics & Scoped Idempotency")
 
 

@@ -606,6 +606,20 @@
             modified.lightRetestInfo = { domains: retestDomains, originalWeight: origW, scaledWeight: origW };
           }
         }
+        if (isDeloadWeekActive() && modified.format !== 'kb_flow') {
+          const baseSets = Number(modified.setsCount || 3);
+          modified.setsCount = Math.max(2, baseSets - 1);
+          const origDW = modified.targetWeight;
+          if (typeof origDW === 'number' && Number.isFinite(origDW) && origDW > 0) {
+            const isBarLift = Array.isArray(modified.requiredGear) && modified.requiredGear.includes('barbell') && !String(modified.id || '').startsWith('landmine_') && origDW >= 20;
+            const minDeloadKg = isBarLift ? 20 : 2.5;
+            const scaledDW = Math.max(minDeloadKg, Math.round((origDW * 0.9) / 2.5) * 2.5);
+            modified.targetWeight = scaledDW;
+            modified.deloadInfo = { originalSets: baseSets, scaledSets: modified.setsCount, originalWeight: origDW, scaledWeight: scaledDW };
+          } else {
+            modified.deloadInfo = { originalSets: baseSets, scaledSets: modified.setsCount, originalWeight: origDW, scaledWeight: origDW };
+          }
+        }
         return modified;
       });
 
@@ -616,7 +630,7 @@
         const optionLabel = (verdict && verdict.optionLabels && verdict.optionLabels[currentArchetypeKey])
           ? verdict.optionLabels[currentArchetypeKey].replace(/⭐\s*/g, '')
           : (dailyArchetypes[currentArchetypeKey] ? dailyArchetypes[currentArchetypeKey].title : currentArchetypeKey.toUpperCase());
-        badgeEl.innerText = optionLabel.toUpperCase();
+        badgeEl.innerText = isDeloadWeekActive() ? `${optionLabel.toUpperCase()} • DELOAD WEEK` : optionLabel.toUpperCase();
       }
 
       ['option_a', 'option_kb', 'option_b', 'option_c'].forEach(k => {
@@ -649,7 +663,243 @@
         pivotBarEl.style.display = (currentArchetypeKey === 'option_a' || currentArchetypeKey === 'option_kb') ? 'flex' : 'none';
       }
 
+      renderSavedTemplatesBar();
       renderCurrentExercise();
+    }
+
+    const DELOAD_LS_KEY = 'pulse_deload_week_active';
+    const SAVED_TEMPLATES_LS_KEY = 'pulse_saved_workout_templates';
+    const DAILY_HABITS_LS_KEY = 'pulse_daily_habits';
+
+    function isDeloadWeekActive() {
+      try {
+        const raw = localStorage.getItem(DELOAD_LS_KEY);
+        if (raw === null || raw === undefined) return false;
+        return raw === 'true' || JSON.parse(raw) === true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function toggleDeloadWeek(forceVal = null) {
+      const next = (forceVal === null || forceVal === undefined) ? !isDeloadWeekActive() : Boolean(forceVal);
+      try {
+        localStorage.setItem(DELOAD_LS_KEY, JSON.stringify(next));
+      } catch (e) {}
+      if (typeof syncClientPreferencesToCloud === 'function') {
+        syncClientPreferencesToCloud({ deload_week_active: next }, true);
+      }
+      if (typeof loadDailyArchetype === 'function' && typeof currentArchetypeKey !== 'undefined') {
+        loadDailyArchetype(currentArchetypeKey || 'option_a');
+      }
+      if (typeof renderTodayTrainingRecommendations === 'function') {
+        renderTodayTrainingRecommendations();
+      }
+      if (typeof showToast === 'function') {
+        showToast(next ? '🧪 Deload Week ACTIVE (-1 set, -10% load)' : '✅ Normal Progression Volume restored');
+      }
+      return next;
+    }
+
+    function computeLocalMesocycleStatus() {
+      const cloudMeso = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY && window.PULSE_ANALYTICS_SUMMARY.mesocycle)
+        ? window.PULSE_ANALYTICS_SUMMARY.mesocycle
+        : null;
+      const deloadActive = isDeloadWeekActive();
+      if (cloudMeso && typeof cloudMeso === 'object') {
+        return {
+          block_week: Number(cloudMeso.block_week || 1),
+          grinder_count_7d: Number(cloudMeso.grinder_count_7d || 0),
+          deload_active: deloadActive,
+          deload_recommended: Boolean(!deloadActive && cloudMeso.deload_recommended),
+          reason: cloudMeso.reason || ''
+        };
+      }
+      const hist = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history))
+        ? window.BAKED_LIVE_STATE.session_history
+        : [];
+      const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
+      let grinders = 0;
+      hist.forEach((s) => {
+        if (!s || !s.efforts || typeof s.efforts !== 'object') return;
+        const ts = s.date ? new Date(String(s.date).replace(' ', 'T')).getTime() : NaN;
+        if (Number.isFinite(ts) && ts >= cutoff) {
+          Object.values(s.efforts).forEach((ev) => {
+            if (String(ev).toLowerCase() === 'grinder') grinders++;
+          });
+        }
+      });
+      return {
+        block_week: Math.min(4, Math.max(1, Math.ceil(Math.min(4, Math.max(1, hist.length / 3))))),
+        grinder_count_7d: grinders,
+        deload_active: deloadActive,
+        deload_recommended: !deloadActive && grinders >= 2,
+        reason: deloadActive ? 'Deload Week active (-1 set, -10% load).' : (grinders >= 2 ? `${grinders} Grinder tags in 7d — Deload advised.` : 'Block progressing normally.')
+      };
+    }
+
+    function getSavedWorkoutTemplates() {
+      try {
+        const raw = localStorage.getItem(SAVED_TEMPLATES_LS_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter(t => t && t.name && Array.isArray(t.exercise_ids) && t.exercise_ids.length > 0).slice(0, 5) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function _persistSavedTemplates(list) {
+      const clean = (Array.isArray(list) ? list : []).slice(0, 5);
+      try {
+        localStorage.setItem(SAVED_TEMPLATES_LS_KEY, JSON.stringify(clean));
+      } catch (e) {}
+      if (typeof syncClientPreferencesToCloud === 'function') {
+        syncClientPreferencesToCloud({ saved_workout_templates: clean }, true);
+      }
+      renderSavedTemplatesBar();
+      return clean;
+    }
+
+    function saveCurrentWorkoutAsTemplate(nameOpt = null) {
+      const plan = (typeof activeWorkoutPlan !== 'undefined' && Array.isArray(activeWorkoutPlan)) ? activeWorkoutPlan : [];
+      const exIds = plan.map(x => x && x.id).filter(Boolean).slice(0, 8);
+      if (exIds.length === 0) return null;
+      const defaultName = `${currentArchetypeKey === 'option_kb' ? 'KB' : 'Gym'} Routine (${exIds.length} ex)`;
+      const name = String(nameOpt || defaultName).trim().slice(0, 60) || defaultName;
+      const list = getSavedWorkoutTemplates().filter(t => t.name.toLowerCase() !== name.toLowerCase());
+      list.unshift({
+        name,
+        archetypeKey: typeof currentArchetypeKey !== 'undefined' ? currentArchetypeKey : 'option_a',
+        exercise_ids: exIds,
+        created_at: new Date().toISOString().slice(0, 10)
+      });
+      _persistSavedTemplates(list.slice(0, 5));
+      if (typeof showToast === 'function') showToast(`⭐ Saved template: ${name}`);
+      return list[0];
+    }
+
+    function loadSavedWorkoutTemplate(idx) {
+      const list = getSavedWorkoutTemplates();
+      const tmpl = list[idx];
+      if (!tmpl || !Array.isArray(tmpl.exercise_ids)) return false;
+      const allEx = (typeof getAllExercises === 'function') ? getAllExercises() : [];
+      const resolved = tmpl.exercise_ids.map(id => {
+        const base = allEx.find(e => e && e.id === id);
+        if (!base) return null;
+        const rx = (typeof getPrescribedLoad === 'function') ? getPrescribedLoad(base.id, base) : null;
+        return {
+          ...base,
+          targetWeight: rx ? rx.weight : (typeof base.getBaseWeight === 'function' ? base.getBaseWeight() : (base.targetWeight ?? 'Body')),
+          targetReps: rx ? rx.reps : (typeof base.getBaseReps === 'function' ? base.getBaseReps() : (base.targetReps ?? 8))
+        };
+      }).filter(Boolean);
+      if (resolved.length === 0) return false;
+      activeWorkoutPlan = (typeof orderExercisesByStation === 'function') ? orderExercisesByStation(resolved) : resolved;
+      currentExIdx = 0;
+      const badgeEl = typeof document !== 'undefined' ? document.getElementById('wPlanBadge') : null;
+      if (badgeEl) badgeEl.innerText = String(tmpl.name).toUpperCase();
+      if (typeof renderCurrentExercise === 'function') renderCurrentExercise();
+      if (typeof showToast === 'function') showToast(`▶ Loaded template: ${tmpl.name}`);
+      return true;
+    }
+
+    function deleteSavedWorkoutTemplate(idx) {
+      const list = getSavedWorkoutTemplates();
+      if (idx < 0 || idx >= list.length) return [];
+      list.splice(idx, 1);
+      return _persistSavedTemplates(list);
+    }
+
+    function renderSavedTemplatesBar() {
+      const el = typeof document !== 'undefined' ? document.getElementById('savedTemplatesBar') : null;
+      if (!el) return;
+      const list = getSavedWorkoutTemplates();
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+      el.innerHTML = `
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:${list.length ? '6px' : '0'};">
+<span style="font-size:10.5px; color:var(--text-muted);">${list.length ? `${list.length}/5 saved home-gym routines` : 'Save your current station lineup for 1-tap launch'}</span>
+<button type="button" onclick="saveCurrentWorkoutAsTemplate()" style="padding:3px 8px; font-size:10.5px; font-weight:800; border-radius:6px; border:1px solid rgba(0,229,255,0.4); background:rgba(0,229,255,0.12); color:var(--primary); cursor:pointer;">+ Save Current Lineup</button>
+</div>
+${list.map((t, idx) => `
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:4px 7px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07); margin-top:4px;">
+<button type="button" onclick="loadSavedWorkoutTemplate(${idx})" style="flex:1; text-align:left; background:none; border:none; color:#fff; font-size:11px; font-weight:700; cursor:pointer; padding:2px 0;">▶ ${esc(t.name)} <span style="color:var(--text-muted); font-weight:500;">(${t.exercise_ids.length} ex)</span></button>
+<button type="button" onclick="deleteSavedWorkoutTemplate(${idx})" title="Delete template" style="background:none; border:none; color:var(--text-muted); font-size:11px; cursor:pointer; padding:2px 5px;">✕</button>
+</div>
+`).join('')}
+      `;
+    }
+
+    function _readAllDailyHabits() {
+      try {
+        const raw = localStorage.getItem(DAILY_HABITS_LS_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function getTodayDailyHabits() {
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const all = _readAllDailyHabits();
+      const row = all[todayIso] || {};
+      return {
+        creatine: Boolean(row.creatine),
+        electrolytes: Boolean(row.electrolytes),
+        mobility: Boolean(row.mobility)
+      };
+    }
+
+    function getDailyHabitStreak(habitKey) {
+      const all = _readAllDailyHabits();
+      let streak = 0;
+      const now = new Date();
+      for (let off = 0; off < 30; off++) {
+        const d = new Date(now.getTime() - off * 86400 * 1000);
+        const key = (typeof getLocalDateStr === 'function') ? getLocalDateStr(d) : d.toISOString().slice(0, 10);
+        if (all[key] && all[key][habitKey]) {
+          streak++;
+        } else if (off > 0) {
+          break;
+        }
+      }
+      return streak;
+    }
+
+    function toggleDailyHabit(habitKey) {
+      if (!['creatine', 'electrolytes', 'mobility'].includes(habitKey)) return getTodayDailyHabits();
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const all = _readAllDailyHabits();
+      const cur = all[todayIso] && typeof all[todayIso] === 'object' ? { ...all[todayIso] } : {};
+      cur[habitKey] = !Boolean(cur[habitKey]);
+      all[todayIso] = cur;
+      // Keep last 30 dates bounded
+      const sortedKeys = Object.keys(all).sort().slice(-30);
+      const trimmed = {};
+      sortedKeys.forEach(k => { trimmed[k] = all[k]; });
+      try {
+        localStorage.setItem(DAILY_HABITS_LS_KEY, JSON.stringify(trimmed));
+      } catch (e) {}
+      if (typeof syncClientPreferencesToCloud === 'function') {
+        syncClientPreferencesToCloud({ daily_habits: trimmed }, true);
+      }
+      if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
+      if (typeof beep === 'function') beep(660, 0.04);
+      return getTodayDailyHabits();
+    }
+
+    if (typeof window !== 'undefined') {
+      window.isDeloadWeekActive = isDeloadWeekActive;
+      window.toggleDeloadWeek = toggleDeloadWeek;
+      window.computeLocalMesocycleStatus = computeLocalMesocycleStatus;
+      window.getSavedWorkoutTemplates = getSavedWorkoutTemplates;
+      window.saveCurrentWorkoutAsTemplate = saveCurrentWorkoutAsTemplate;
+      window.loadSavedWorkoutTemplate = loadSavedWorkoutTemplate;
+      window.deleteSavedWorkoutTemplate = deleteSavedWorkoutTemplate;
+      window.renderSavedTemplatesBar = renderSavedTemplatesBar;
+      window.getTodayDailyHabits = getTodayDailyHabits;
+      window.getDailyHabitStreak = getDailyHabitStreak;
+      window.toggleDailyHabit = toggleDailyHabit;
     }
 
     function pivotToPlanB(choice = 'skipping') {
@@ -3206,6 +3456,13 @@ ${domsChips.map(c => {
       const weeklyFatLossEstG = Math.round(((targetDeficit + Math.round(avgActiveBurn7d * 0.25)) * 7) / 7.7);
 
       const scorecard = computeWeeklyHybridScorecard(verdict);
+      const meso = computeLocalMesocycleStatus();
+      const habits = getTodayDailyHabits();
+      const habitItems = [
+        { k: 'creatine', label: '💊 Creatine 5g' },
+        { k: 'electrolytes', label: '💧 Electrolytes' },
+        { k: 'mobility', label: '🧘 5m Mobility' }
+      ];
       const weeklyScorecardHtml = `
 <div style="margin-top:10px; padding:9px 11px; background:rgba(255,255,255,0.03); border:1px solid rgba(0,229,255,0.2); border-radius:10px;">
 <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -3229,6 +3486,20 @@ ${domsChips.map(c => {
 <div style="margin-top:7px; display:flex; flex-wrap:wrap; gap:5px; align-items:center; font-size:10.5px; color:var(--text-secondary);">
 <span style="font-weight:700; color:var(--text-muted);">Lookahead:</span>
 ${scorecard.lookahead.map(d => `<span style="padding:2px 6px; border-radius:5px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); color:#e2e8f0;"><strong>${escapeHtml(d.day)}:</strong> ${escapeHtml(d.plan)}</span>`).join('')}
+</div>
+<div style="margin-top:7px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.06); display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+<span style="font-size:10px; color:${meso.deload_active ? '#fbbf24' : (meso.deload_recommended ? '#f59e0b' : 'var(--text-muted)')}; font-weight:700;">
+🧱 Block Week ${meso.block_week}/4${meso.deload_active ? ' • DELOAD ACTIVE (-10%)' : (meso.deload_recommended ? ' • Deload Advised' : '')}
+</span>
+<button type="button" id="btnDeloadToggle" onclick="toggleDeloadWeek()" style="padding:2px 7px; font-size:10px; font-weight:800; border-radius:5px; cursor:pointer; border:1px solid ${meso.deload_active ? '#f59e0b' : 'rgba(255,255,255,0.16)'}; background:${meso.deload_active ? 'rgba(245,158,11,0.22)' : 'rgba(255,255,255,0.05)'}; color:${meso.deload_active ? '#fcd34d' : 'var(--text-secondary)'};">${meso.deload_active ? '🧪 Deload ON' : '🧪 Deload Week'}</button>
+</div>
+<div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+<span style="font-size:10px; font-weight:700; color:var(--text-muted);">Baseline:</span>
+${habitItems.map(h => {
+  const on = habits[h.k];
+  const st = getDailyHabitStreak(h.k);
+  return `<button type="button" onclick="toggleDailyHabit('${h.k}')" style="padding:2px 7px; font-size:10px; font-weight:800; border-radius:5px; cursor:pointer; border:1px solid ${on ? 'rgba(16,185,129,0.55)' : 'rgba(255,255,255,0.14)'}; background:${on ? 'rgba(16,185,129,0.18)' : 'rgba(255,255,255,0.04)'}; color:${on ? '#34d399' : '#cbd5e1'};">${h.label}${st > 0 ? ` (${st}d)` : ''}</button>`;
+}).join('')}
 </div>
 </div>
       `;

@@ -2989,6 +2989,7 @@ ${review.next_week_focus.map(f => `<div style="font-size:11px; color:#d1fae5; li
     function renderAdaptiveTdeeCard(summary) {
       renderRecompSprintCard(summary);
       renderWeeklyCoachReviewCard();
+      if (typeof renderRecompAdherenceStrip === 'function') renderRecompAdherenceStrip(summary);
       const card = document.getElementById('adaptiveTdeeCard');
       if (!card) return;
       const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
@@ -3195,9 +3196,46 @@ ${review.next_week_focus.map(f => `<div style="font-size:11px; color:#d1fae5; li
         if (typeof renderFlexRefeedCard === 'function') renderFlexRefeedCard(window.PULSE_ANALYTICS_SUMMARY);
         if (typeof renderPostRefeedScaleShield === 'function') renderPostRefeedScaleShield(window.PULSE_ANALYTICS_SUMMARY);
         if (typeof renderAutonomicUi === 'function') renderAutonomicUi(window.PULSE_ANALYTICS_SUMMARY);
+        if (typeof renderRecompAdherenceStrip === 'function') renderRecompAdherenceStrip(window.PULSE_ANALYTICS_SUMMARY);
+        if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
         return window.PULSE_ANALYTICS_SUMMARY;
       }
     }
+
+    async function downloadPulseBackup(format = 'json') {
+      const fmt = String(format || 'json').toLowerCase() === 'csv' ? 'csv' : 'json';
+      const filename = fmt === 'csv' ? 'pulse-full-backup.csv' : 'pulse-full-backup.json';
+      try {
+        const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
+        const res = await fetcher(`/api/backup/export?format=${fmt}`, {
+          method: 'GET',
+          timeoutMs: 15000,
+          promptAuthOn401: true
+        });
+        if (!res || !res.ok) {
+          if (typeof showToast === 'function') showToast('⚠️ Backup export failed');
+          return false;
+        }
+        const text = await res.text();
+        if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined') {
+          const blob = new Blob([text], { type: fmt === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          if (document.body) document.body.appendChild(a);
+          a.click();
+          if (a.remove) a.remove();
+          setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+        }
+        if (typeof showToast === 'function') showToast(`⬇ Downloaded ${filename}`);
+        return true;
+      } catch (e) {
+        if (typeof showToast === 'function') showToast('⚠️ Could not download backup');
+        return false;
+      }
+    }
+
     if (typeof window !== 'undefined') {
       window.fetchAnalyticsSummary = fetchAnalyticsSummary;
       window.renderSyncFreshnessStrip = renderSyncFreshnessStrip;
@@ -3206,6 +3244,7 @@ ${review.next_week_focus.map(f => `<div style="font-size:11px; color:#d1fae5; li
       window.generateWeeklyCoachReview = generateWeeklyCoachReview;
       window.renderAdaptiveTdeeCard = renderAdaptiveTdeeCard;
       window.renderAcwrDeloadCard = renderAcwrDeloadCard;
+      window.downloadPulseBackup = downloadPulseBackup;
     }
 
     function _isBridgeActivity(a) {

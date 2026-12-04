@@ -479,6 +479,7 @@
         prot,
         Number(myNetDiaryData.totals.sugar_g ?? myNetDiaryData.totals.sugar ?? 0) || 0
       );
+      if (typeof renderRecompAdherenceStrip === 'function') renderRecompAdherenceStrip();
 
       // 8. Synchronize Runway UI
       dailyLoggedCalories = cals;
@@ -2323,6 +2324,147 @@ ${picks.map((it, idx) => `
 </div>`;
     }
     if (typeof window !== 'undefined') window.renderEveningMndCloseoutCard = renderEveningMndCloseoutCard;
+
+    function computeClientAdherence14d(summaryOpt = null) {
+      const cloud = (summaryOpt && summaryOpt.adherence_14d)
+        || (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY && window.PULSE_ANALYTICS_SUMMARY.adherence_14d)
+        || null;
+      if (cloud && Array.isArray(cloud.days) && cloud.days.length > 0) {
+        return cloud;
+      }
+      const pTarget = (myNetDiaryData && myNetDiaryData.targets && Number(myNetDiaryData.targets.protein)) || 195;
+      const calTarget = (typeof getCanonicalDailyCalorieTarget === 'function' ? getCanonicalDailyCalorieTarget() : 2200) || 2200;
+      const pFloor = Math.max(150, Math.round(pTarget - 15));
+      const calCeil = Math.round(calTarget + 150);
+
+      const nutrByDate = new Map();
+      const histArr = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.mnd_history))
+        ? window.BAKED_LIVE_STATE.mnd_history
+        : [];
+      histArr.forEach((h) => {
+        if (h && h.date) {
+          nutrByDate.set(String(h.date).slice(0, 10), {
+            cals: Number(h.calories || 0),
+            protein: Number(h.protein || 0),
+            sugar: Number(h.sugar || 0)
+          });
+        }
+      });
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const liveTot = (typeof myNetDiaryData !== 'undefined' && myNetDiaryData && myNetDiaryData.totals) ? myNetDiaryData.totals : {};
+      if ((Number(liveTot.calories) || 0) > 0 || (Number(liveTot.protein) || 0) > 0) {
+        nutrByDate.set(todayIso, {
+          cals: Number(liveTot.calories || 0),
+          protein: Number(liveTot.protein || 0),
+          sugar: Number(liveTot.sugar_g ?? liveTot.sugar ?? 0) || 0
+        });
+      }
+
+      const trainedDates = new Set();
+      const shArr = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history))
+        ? window.BAKED_LIVE_STATE.session_history
+        : [];
+      shArr.forEach((s) => {
+        if (s && s.date && Number(s.setsLogged || 0) > 0) trainedDates.add(String(s.date).slice(0, 10));
+      });
+      const actArr = (typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData)) ? recentActivitiesData : [];
+      actArr.forEach((a) => {
+        const dStr = String(a?.rawDate || a?.date || '').slice(0, 10);
+        if (dStr) trainedDates.add(dStr);
+      });
+
+      const days = [];
+      let pHits = 0;
+      let cHits = 0;
+      let sHits = 0;
+      let tHits = 0;
+      let loggedDays = 0;
+      const nowMs = Date.now();
+      for (let off = 13; off >= 0; off--) {
+        const d = new Date(nowMs - off * 86400 * 1000);
+        const dIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr(d) : d.toISOString().slice(0, 10);
+        const label = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+        const nr = nutrByDate.get(dIso) || { cals: 0, protein: 0, sugar: 0 };
+        const hasFood = nr.cals > 0 || nr.protein > 0;
+        if (hasFood) loggedDays++;
+        const protein_hit = Boolean(hasFood && nr.protein >= pFloor);
+        const cal_hit = Boolean(hasFood && nr.cals >= 1200 && nr.cals <= calCeil);
+        const sugar_ok = Boolean(nr.cals > 0 && nr.sugar <= 45);
+        const trained = trainedDates.has(dIso);
+        if (protein_hit) pHits++;
+        if (cal_hit) cHits++;
+        if (sugar_ok) sHits++;
+        if (trained) tHits++;
+        days.push({
+          date: dIso,
+          label,
+          protein_hit,
+          cal_hit,
+          sugar_ok,
+          trained,
+          cals: Math.round(nr.cals),
+          protein: Math.round(nr.protein * 10) / 10,
+          sugar: Math.round(nr.sugar * 10) / 10
+        });
+      }
+      return {
+        protein_hits_14d: pHits,
+        cal_hits_14d: cHits,
+        sugar_ok_14d: sHits,
+        trained_days_14d: tHits,
+        logged_days_14d: loggedDays,
+        protein_floor_g: pFloor,
+        cal_ceil: calCeil,
+        days
+      };
+    }
+
+    function renderRecompAdherenceStrip(summaryOpt = null) {
+      const card = typeof document !== 'undefined' ? document.getElementById('recompAdherenceStripCard') : null;
+      if (!card) return;
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+      const data = computeClientAdherence14d(summaryOpt);
+      const days = Array.isArray(data.days) ? data.days : [];
+      if (days.length === 0) {
+        card.innerHTML = '';
+        return;
+      }
+      const denom = Math.max(1, Number(data.logged_days_14d || 0));
+      card.innerHTML = `
+<div class="card" style="padding:11px 13px; border-color:rgba(16,185,129,0.28); background:rgba(15,23,42,0.82); margin-top:8px;">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+<strong style="font-size:11.5px; color:#fff; text-transform:uppercase; letter-spacing:0.05em;">📅 14-Day Recomp Adherence Strip</strong>
+<span style="font-size:10.5px; font-weight:800; color:var(--cyan); font-family:var(--font-mono);">${data.protein_hits_14d}/${denom}d P • ${data.cal_hits_14d}/${denom}d Cal • ${data.trained_days_14d}d Trained</span>
+</div>
+<div style="display:grid; grid-template-columns:repeat(14, minmax(0, 1fr)); gap:3px; margin-top:8px;">
+${days.map(d => {
+  const hasAny = d.cals > 0 || d.protein > 0 || d.trained;
+  const fullHit = d.protein_hit && d.cal_hit && d.sugar_ok;
+  const partialHit = d.protein_hit || d.cal_hit || d.trained;
+  const bg = fullHit
+    ? 'rgba(16,185,129,0.34)'
+    : (partialHit ? 'rgba(0,229,255,0.22)' : (hasAny ? 'rgba(245,158,11,0.22)' : 'rgba(255,255,255,0.05)'));
+  const bdr = fullHit
+    ? '#10b981'
+    : (partialHit ? 'rgba(0,229,255,0.5)' : (hasAny ? 'rgba(245,158,11,0.45)' : 'rgba(255,255,255,0.08)'));
+  const dayNum = String(d.date || '').slice(-2);
+  const titleTxt = `${d.label}: ${d.cals} kcal, ${d.protein}g P, ${d.sugar}g sugar${d.trained ? ', Trained' : ''}`;
+  return `<div title="${esc(titleTxt)}" style="padding:4px 1px; border-radius:5px; text-align:center; background:${bg}; border:1px solid ${bdr};">
+<div style="font-size:9px; font-weight:800; color:#fff; font-family:var(--font-mono);">${esc(dayNum)}</div>
+<div style="font-size:8px; color:${d.protein_hit ? '#34d399' : 'var(--text-muted)'};">${d.trained ? '●' : (d.protein_hit ? '✓' : '·')}</div>
+</div>`;
+}).join('')}
+</div>
+<div style="margin-top:6px; font-size:10px; color:var(--text-muted); display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+<span>P ≥ ${data.protein_floor_g || 180}g • Cal ≤ ${data.cal_ceil || 2350} • Sugar ≤ 45g</span>
+<span>● Trained • Green = Full Target Hit</span>
+</div>
+</div>`;
+    }
+    if (typeof window !== 'undefined') {
+      window.computeClientAdherence14d = computeClientAdherence14d;
+      window.renderRecompAdherenceStrip = renderRecompAdherenceStrip;
+    }
 
     function submitMndMealItem() {
       const cat = document.getElementById('mndMealCategory')?.value || 'snacks';
