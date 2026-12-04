@@ -10,7 +10,7 @@ import threading
 import requests
 from collections import Counter
 from contextlib import closing
-from typing import Any
+from typing import Any, Dict, List, Optional
 from datetime import datetime, date, timedelta
 from benefits_engine import PhysiologicalBenefitsEngine
 import analytics_service
@@ -51,6 +51,88 @@ DEFAULT_HEADERS = {
     'Origin': 'https://www.mynetdiary.com',
     'Referer': 'https://www.mynetdiary.com/logonPage.do'
 }
+
+
+def update_frequent_mnd_foods(
+    meals_dict: Any,
+    date_str: Optional[str] = None,
+    db_module: Any = db,
+) -> List[Dict[str, Any]]:
+    """Persist per-food frequency and latest macro snapshot from parsed MyNetDiary meals."""
+    if db_module is None or not isinstance(meals_dict, dict):
+        return []
+    today_s = str(date_str or uk_today_str())[:10]
+    existing_list: List[Dict[str, Any]] = []
+    try:
+        raw = db_module.get_kv("mnd_frequent_foods_v1")
+        if raw:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                existing_list = [x for x in parsed if isinstance(x, dict) and x.get("key")]
+    except Exception:
+        existing_list = []
+
+    by_key: Dict[str, Dict[str, Any]] = {str(x["key"]): dict(x) for x in existing_list}
+    for cat_key in ("breakfast", "lunch", "dinner", "snacks"):
+        cat = meals_dict.get(cat_key)
+        if not isinstance(cat, dict):
+            continue
+        for item in (cat.get("items") or []):
+            if not isinstance(item, dict):
+                continue
+            disp_name = str(item.get("name") or "").strip()
+            if not disp_name:
+                continue
+            norm_key = re.sub(r"\s+", " ", disp_name.lower())
+            if "water" in norm_key and int(round(_parse_mnd_float(item.get("cals")))) == 0:
+                continue
+            cals = int(round(_parse_mnd_float(item.get("cals"))))
+            prot = int(round(_parse_mnd_float(item.get("p"))))
+            carbs = int(round(_parse_mnd_float(item.get("c"))))
+            fat = int(round(_parse_mnd_float(item.get("f"))))
+            sugar = round(_parse_mnd_float(item.get("sugar")), 1)
+            if cals <= 0 and prot <= 0:
+                continue
+
+            cur = by_key.get(norm_key)
+            if cur is None:
+                by_key[norm_key] = {
+                    "key": norm_key,
+                    "name": disp_name[:100],
+                    "cals": cals,
+                    "p": prot,
+                    "c": carbs,
+                    "f": fat,
+                    "sugar": sugar,
+                    "count": 1,
+                    "last_seen": today_s,
+                    "dates_seen": [today_s],
+                }
+            else:
+                dates_seen = list(cur.get("dates_seen") or [])
+                if today_s not in dates_seen:
+                    dates_seen.append(today_s)
+                    dates_seen = sorted(set(dates_seen))[-30:]
+                    cur["count"] = int(cur.get("count") or 0) + 1
+                cur["name"] = disp_name[:100]
+                cur["cals"] = cals
+                cur["p"] = prot
+                cur["c"] = carbs
+                cur["f"] = fat
+                cur["sugar"] = sugar
+                cur["dates_seen"] = dates_seen
+                if today_s >= str(cur.get("last_seen") or ""):
+                    cur["last_seen"] = today_s
+
+    ranked = sorted(
+        by_key.values(),
+        key=lambda x: (-int(x.get("count") or 0), str(x.get("last_seen") or ""), -int(x.get("p") or 0)),
+    )[:40]
+    try:
+        db_module.set_kv("mnd_frequent_foods_v1", json.dumps(ranked, allow_nan=False))
+    except Exception:
+        pass
+    return ranked
 
 
 def _parse_mnd_float(val: Any, default: float = 0.0) -> float:
@@ -875,6 +957,11 @@ class MyNetDiarySyncService:
             totals, meals = self._parse_mnd_response(data, analysis_data)
             weight_info = analysis_data.get('weightInfo') if isinstance(analysis_data, dict) else None
 
+            try:
+                update_frequent_mnd_foods(meals, date_str=target_date_str, db_module=db)
+            except Exception as fex:
+                print(f"[MNDSync] Frequent foods cache notice: {fex}")
+
             state = self._update_live_state(
                 totals,
                 meals,
@@ -1074,7 +1161,15 @@ class MyNetDiarySyncService:
                     f"{cat_key}|{norm_item_name}|{cals}|{p}|{occ_idx}".encode("utf-8")
                 ).hexdigest()[:12]
 
-                target_meal['items'].append({'id': item_id, 'name': name, 'cals': cals, 'p': p, 'c': c, 'f': f})
+                target_meal['items'].append({
+                    'id': item_id,
+                    'name': name,
+                    'cals': cals,
+                    'p': p,
+                    'c': c,
+                    'f': f,
+                    'sugar': round(sugar_g, 1) if sugar_g > 0 else 0.0,
+                })
                 target_meal['calories'] += cals
                 target_meal['protein'] += p
                 target_meal['carbs'] += c

@@ -2878,8 +2878,117 @@ ${sugarNudgeHtml}
       `;
     }
 
+    const WEEKLY_COACH_LS_KEY = 'pulse_weekly_coach_review';
+    let _coachReviewInFlight = false;
+    let _coachReviewHydrated = false;
+
+    function _readCachedWeeklyCoachReview() {
+      if (typeof window !== 'undefined' && window._cachedWeeklyCoachReview) {
+        return window._cachedWeeklyCoachReview;
+      }
+      try {
+        const raw = localStorage.getItem(WEEKLY_COACH_LS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && parsed.headline) {
+            if (typeof window !== 'undefined') window._cachedWeeklyCoachReview = parsed;
+            return parsed;
+          }
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function renderWeeklyCoachReviewCard(reviewOpt = null) {
+      const card = document.getElementById('weeklyCoachReviewCard');
+      if (!card) return;
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+      const review = reviewOpt || _readCachedWeeklyCoachReview();
+
+      if (!review || !Array.isArray(review.highlights)) {
+        card.innerHTML = `
+<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+<div>
+<strong style="font-size:12.5px; color:#fff;">🧠 Weekly AI Coach Review</strong>
+<div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Synthesizes 7d scale, strength PRs, biometrics, calories &amp; guardrails</div>
+</div>
+<button type="button" id="btnGenCoachReview" onclick="generateWeeklyCoachReview(true)" class="header-pill-btn" style="font-size:11px; padding:5px 10px; background:rgba(0,229,255,0.14); border:1px solid rgba(0,229,255,0.4); color:var(--primary); font-weight:800; cursor:pointer; white-space:nowrap;">⚡ Generate Brief</button>
+</div>`;
+        return;
+      }
+
+      let dateNote = '';
+      if (review.generated_at) {
+        try {
+          const d = new Date(review.generated_at);
+          if (!isNaN(d.getTime())) dateNote = d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
+        } catch (e) {}
+      }
+      const engineBadge = review.engine === 'gemini' ? 'AI COACH' : 'DATA BRIEF';
+
+      card.innerHTML = `
+<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+<strong style="font-size:12.5px; color:#fff;">🧠 Weekly Coach Review</strong>
+<span style="font-size:9.5px; font-weight:800; color:var(--primary); background:rgba(0,229,255,0.14); border:1px solid rgba(0,229,255,0.35); padding:1px 6px; border-radius:4px;">${engineBadge}${dateNote ? ` • ${esc(dateNote)}` : ''}</span>
+</div>
+<button type="button" id="btnGenCoachReview" onclick="generateWeeklyCoachReview(true)" class="header-pill-btn" style="font-size:10.5px; padding:4px 9px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:var(--text-secondary); cursor:pointer;">↻ Refresh</button>
+</div>
+<div style="font-size:13px; font-weight:800; color:var(--cyan); margin-top:7px;">${esc(review.headline)}</div>
+<ul style="margin:7px 0 0 16px; padding:0; display:flex; flex-direction:column; gap:4px; font-size:11.5px; color:#e2e8f0; line-height:1.4;">
+${review.highlights.map(h => `<li>${esc(h)}</li>`).join('')}
+</ul>
+${Array.isArray(review.next_week_focus) && review.next_week_focus.length ? `
+<div style="margin-top:8px; padding:7px 9px; border-radius:8px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);">
+<div style="font-size:10px; font-weight:800; color:#34d399; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:3px;">Next Week Focus</div>
+${review.next_week_focus.map(f => `<div style="font-size:11px; color:#d1fae5; line-height:1.35;">➔ ${esc(f)}</div>`).join('')}
+</div>` : ''}
+      `;
+    }
+
+    async function generateWeeklyCoachReview(force = false) {
+      if (_coachReviewInFlight) return null;
+      _coachReviewInFlight = true;
+      const btn = typeof document !== 'undefined' ? document.getElementById('btnGenCoachReview') : null;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = '⏳ Reviewing...';
+      }
+      try {
+        const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
+        const res = await fetcher('/api/coach/weekly-review', {
+          method: force ? 'POST' : 'GET',
+          headers: force ? { 'Content-Type': 'application/json' } : undefined,
+          body: force ? '{}' : undefined,
+          timeoutMs: 18000,
+          promptAuthOn401: Boolean(force)
+        });
+        if (!res || !res.ok) {
+          if (force && typeof showToast === 'function') showToast('⚠️ Could not generate weekly review');
+          return null;
+        }
+        const data = await res.json();
+        const rev = data && data.review ? data.review : null;
+        if (rev && rev.headline) {
+          if (typeof window !== 'undefined') window._cachedWeeklyCoachReview = rev;
+          try { localStorage.setItem(WEEKLY_COACH_LS_KEY, JSON.stringify(rev)); } catch (e) {}
+          renderWeeklyCoachReviewCard(rev);
+          if (force && typeof showToast === 'function') showToast('🧠 Weekly Coach Review updated');
+        }
+        return rev;
+      } catch (e) {
+        if (force && typeof showToast === 'function') showToast('⚠️ Offline — cached review preserved');
+        return null;
+      } finally {
+        _coachReviewInFlight = false;
+        const b2 = typeof document !== 'undefined' ? document.getElementById('btnGenCoachReview') : null;
+        if (b2) b2.disabled = false;
+      }
+    }
+
     function renderAdaptiveTdeeCard(summary) {
       renderRecompSprintCard(summary);
+      renderWeeklyCoachReviewCard();
       const card = document.getElementById('adaptiveTdeeCard');
       if (!card) return;
       const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
@@ -3093,6 +3202,8 @@ ${sugarNudgeHtml}
       window.fetchAnalyticsSummary = fetchAnalyticsSummary;
       window.renderSyncFreshnessStrip = renderSyncFreshnessStrip;
       window.renderRecompSprintCard = renderRecompSprintCard;
+      window.renderWeeklyCoachReviewCard = renderWeeklyCoachReviewCard;
+      window.generateWeeklyCoachReview = generateWeeklyCoachReview;
       window.renderAdaptiveTdeeCard = renderAdaptiveTdeeCard;
       window.renderAcwrDeloadCard = renderAcwrDeloadCard;
     }
@@ -3718,6 +3829,13 @@ ${sugarNudgeHtml}
       }
       if (typeof renderRecompSprintCard === 'function') {
         try { renderRecompSprintCard(window.PULSE_ANALYTICS_SUMMARY); } catch (e) {}
+      }
+      if (typeof renderWeeklyCoachReviewCard === 'function') {
+        try { renderWeeklyCoachReviewCard(); } catch (e) {}
+      }
+      if (!_coachReviewHydrated && !_readCachedWeeklyCoachReview() && typeof generateWeeklyCoachReview === 'function') {
+        _coachReviewHydrated = true;
+        try { generateWeeklyCoachReview(false); } catch (e) {}
       }
       try { fetchAnalyticsSummary(false); } catch (e) { console.warn('[Telemetry] fetchAnalyticsSummary notice:', e); }
       if (typeof renderRenphoTrendChart === 'function') {

@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 import analytics_service
 import autonomic_service
+import coach_review
 import diagnostics_ai
 import exercise_biomechanics
 from diagnostics_ai import SymptomInputModel
@@ -2157,6 +2158,36 @@ def get_diagnostics_history(limit: int = 10):
     capped = max(1, min(25, int(limit or 10)))
     items = db.get_recent_diagnostic_assessments(limit=capped)
     return {"success": True, "count": len(items), "history": items}
+
+
+@app.get("/api/coach/weekly-review")
+def get_weekly_coach_review():
+    return {
+        "success": True,
+        "review": coach_review.get_cached_weekly_coach_review(db),
+    }
+
+
+@app.post("/api/coach/weekly-review")
+def create_weekly_coach_review(request: Request):
+    key = _diagnostics_rate_key(request)
+    now_ts = time.time()
+    with _DIAGNOSTICS_RATE_LOCK:
+        bucket = _DIAGNOSTICS_BUCKETS[key]
+        while bucket and (now_ts - bucket[0]) > _DIAGNOSTICS_RATE_WINDOW_SEC:
+            bucket.popleft()
+        if len(bucket) >= _DIAGNOSTICS_RATE_MAX_REQS:
+            retry_after = max(1, int(_DIAGNOSTICS_RATE_WINDOW_SEC - (now_ts - bucket[0])))
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Weekly review rate limit exceeded. Please wait before refreshing again."},
+                headers={"Retry-After": str(retry_after)},
+            )
+        bucket.append(now_ts)
+
+    live_state = load_live_state()
+    review = coach_review.generate_weekly_coach_review(live_state, db_module=db)
+    return {"success": True, "review": review}
 
 
 @app.post("/api/diagnostics/{assessment_id}/apply")

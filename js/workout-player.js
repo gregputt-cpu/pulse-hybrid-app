@@ -987,7 +987,9 @@
     }
     window.closeSessionSummaryModal = closeSessionSummaryModal;
 
-    function computeBarbellPlatesPerSide(totalKg, barKg = 20) {
+    let sessionExerciseEfforts = {};
+
+    function computeBarbellPlatesPerSide(totalKg, barKg = 20, inventoryOpt = undefined) {
       const total = typeof totalKg === 'number'
         ? totalKg
         : parseFloat(String(totalKg || '').toLowerCase().replace(/kg/g, '').trim());
@@ -1002,11 +1004,27 @@
       }
       let perSide = (total - barKg) / 2.0;
       const plates = [];
-      const available = [20, 15, 10, 5, 2.5, 1.25];
-      for (const p of available) {
-        while (perSide + 1e-6 >= p) {
-          plates.push(p);
-          perSide -= p;
+      const inv = (inventoryOpt !== undefined)
+        ? inventoryOpt
+        : (typeof getPlateInventoryConfig === 'function' ? getPlateInventoryConfig() : null);
+
+      if (inv && inv.enabled && inv.pairs && typeof inv.pairs === 'object') {
+        const availableInv = [25, 20, 15, 10, 5, 2.5, 1.25];
+        for (const p of availableInv) {
+          let maxCount = Math.max(0, Math.round(Number(inv.pairs[String(p)] || 0)));
+          while (maxCount > 0 && perSide + 1e-6 >= p) {
+            plates.push(p);
+            perSide -= p;
+            maxCount -= 1;
+          }
+        }
+      } else {
+        const available = [20, 15, 10, 5, 2.5, 1.25];
+        for (const p of available) {
+          while (perSide + 1e-6 >= p) {
+            plates.push(p);
+            perSide -= p;
+          }
         }
       }
       const rem = Math.round(perSide * 100) / 100;
@@ -1023,8 +1041,74 @@
       };
     }
 
+    function computeLandminePlates(sleeveKg, inventoryOpt = undefined) {
+      const load = typeof sleeveKg === 'number'
+        ? sleeveKg
+        : parseFloat(String(sleeveKg || '').toLowerCase().replace(/kg/g, '').trim());
+      if (!Number.isFinite(load) || load <= 0) {
+        return { valid: false, plates: [], remainder: 0, label: '' };
+      }
+      let remLoad = load;
+      const plates = [];
+      const inv = (inventoryOpt !== undefined)
+        ? inventoryOpt
+        : (typeof getPlateInventoryConfig === 'function' ? getPlateInventoryConfig() : null);
+      const useInv = Boolean(inv && inv.enabled && inv.pairs && typeof inv.pairs === 'object');
+      const denoms = useInv ? [25, 20, 15, 10, 5, 2.5, 1.25] : [20, 15, 10, 5, 2.5, 1.25];
+      for (const p of denoms) {
+        let cap = useInv ? Math.max(0, Math.round(Number(inv.pairs[String(p)] || 0)) * 2) : 99;
+        while (cap > 0 && remLoad + 1e-6 >= p) {
+          plates.push(p);
+          remLoad -= p;
+          cap -= 1;
+        }
+      }
+      const rem = Math.round(remLoad * 100) / 100;
+      const plateText = plates.join(' + ');
+      const remSuffix = rem > 0.05 ? ` (+${rem}kg rem)` : '';
+      return {
+        valid: plates.length > 0 || rem > 0,
+        plates,
+        remainder: rem,
+        label: plates.length > 0 ? `[${plateText}] kg on landmine sleeve${remSuffix}` : `${load}kg on sleeve`
+      };
+    }
+    if (typeof window !== 'undefined') window.computeLandminePlates = computeLandminePlates;
+
+    function computePlateTransitionDiff(prevPlates, nextPlates) {
+      const pArr = Array.isArray(prevPlates) ? prevPlates : [];
+      const nArr = Array.isArray(nextPlates) ? nextPlates : [];
+      const pCounts = {};
+      const nCounts = {};
+      pArr.forEach(x => { pCounts[String(x)] = (pCounts[String(x)] || 0) + 1; });
+      nArr.forEach(x => { nCounts[String(x)] = (nCounts[String(x)] || 0) + 1; });
+      const remove = [];
+      const add = [];
+      [25, 20, 15, 10, 5, 2.5, 1.25].forEach(d => {
+        const pc = pCounts[String(d)] || 0;
+        const nc = nCounts[String(d)] || 0;
+        for (let i = 0; i < pc - nc; i++) remove.push(d);
+        for (let i = 0; i < nc - pc; i++) add.push(d);
+      });
+      if (remove.length === 0 && add.length === 0) {
+        return { remove, add, same: true, label: 'Same plates' };
+      }
+      const parts = [];
+      if (remove.length > 0) parts.push(`−[${remove.join('+')}]`);
+      if (add.length > 0) parts.push(`+[${add.join('+')}]`);
+      return { remove, add, same: false, label: `${parts.join(' / ')} kg/side` };
+    }
+    if (typeof window !== 'undefined') window.computePlateTransitionDiff = computePlateTransitionDiff;
+
+    function _isLandminePlateEligible(ex) {
+      if (!ex) return false;
+      const id = String(ex.id || '').toLowerCase();
+      return id.startsWith('landmine_') || (Array.isArray(ex.requiredGear) && ex.requiredGear.includes('landmine'));
+    }
+
     function _isBarbellPlateEligible(ex) {
       if (!ex || !Array.isArray(ex.requiredGear) || !ex.requiredGear.includes('barbell')) return false;
+      if (_isLandminePlateEligible(ex)) return false;
       const nm = String(ex.name || '');
       if (/\b(dumbbell|db|kettlebell|kb|bodyweight|band)\b/i.test(nm)) return false;
       return true;
@@ -1033,13 +1117,31 @@
     function _updatePlateCalcForExercise(ex, weightOverride = null) {
       const el = document.getElementById('exPlateCalcRow');
       if (!el) return;
+      const rawW = weightOverride !== null ? weightOverride : (ex ? ex.targetWeight : '');
+      const strW = String(rawW ?? '').trim();
+
+      if (_isLandminePlateEligible(ex)) {
+        if (/^(body|bw|bodyweight)/i.test(strW) || !strW) {
+          el.style.display = 'none';
+          el.innerText = '';
+          return;
+        }
+        const lCalc = computeLandminePlates(rawW);
+        if (!lCalc.valid) {
+          el.style.display = 'none';
+          el.innerText = '';
+          return;
+        }
+        el.innerText = `Landmine Sleeve: ${lCalc.label}`;
+        el.style.display = 'block';
+        return;
+      }
+
       if (!_isBarbellPlateEligible(ex)) {
         el.style.display = 'none';
         el.innerText = '';
         return;
       }
-      const rawW = weightOverride !== null ? weightOverride : ex.targetWeight;
-      const strW = String(rawW ?? '').trim();
       if (/^(body|bw|bodyweight)/i.test(strW) || /2\s*[×x]/i.test(strW)) {
         el.style.display = 'none';
         el.innerText = '';
@@ -1056,7 +1158,21 @@
         el.innerText = '';
         return;
       }
-      el.innerText = `Plates: ${calc.label}`;
+
+      let swapSuffix = '';
+      if (weightOverride === null && typeof activeWorkoutPlan !== 'undefined' && Array.isArray(activeWorkoutPlan) && typeof currentExIdx === 'number' && currentExIdx > 0) {
+        const prevEx = activeWorkoutPlan[currentExIdx - 1];
+        if (prevEx && _isBarbellPlateEligible(prevEx)) {
+          const prevCalc = computeBarbellPlatesPerSide(prevEx.targetWeight, 20);
+          if (prevCalc.valid) {
+            const diff = computePlateTransitionDiff(prevCalc.plates, calc.plates);
+            const prevShort = String(prevEx.name || '').split('(')[0].replace(/^Barbell\s+/i, '').trim().slice(0, 14);
+            swapSuffix = ` • From ${prevShort}: ${diff.label}`;
+          }
+        }
+      }
+
+      el.innerText = `Plates: ${calc.label}${swapSuffix}`;
       el.style.display = 'block';
     }
 
@@ -1208,6 +1324,214 @@
       window.logWarmupSet = logWarmupSet;
     }
 
+    function getLastPerformanceForExercise(exId) {
+      if (!exId) return null;
+      const targetId = String(exId);
+      const candidates = [];
+      const seen = new Set();
+      const pushSess = (s) => {
+        if (!s || !s.date || !s.details || typeof s.details !== 'object') return;
+        const k = String(s.id || s.client_event_id || s.date);
+        if (seen.has(k)) return;
+        seen.add(k);
+        candidates.push(s);
+      };
+      if (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history)) {
+        window.BAKED_LIVE_STATE.session_history.forEach(pushSess);
+      }
+      try {
+        const raw = localStorage.getItem('pulse_session_history');
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) arr.forEach(pushSess);
+        }
+      } catch (e) {}
+
+      candidates.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+      let rx = null;
+      try {
+        const rawRx = localStorage.getItem('pulse_strength_prescriptions');
+        if (rawRx) rx = (JSON.parse(rawRx) || {})[targetId] || null;
+      } catch (e) {}
+      if (!rx && typeof window !== 'undefined' && window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.strength_prescriptions) {
+        rx = window.BAKED_LIVE_STATE.strength_prescriptions[targetId] || null;
+      }
+
+      for (const s of candidates) {
+        const matchedSets = [];
+        Object.entries(s.details).forEach(([k, v]) => {
+          if (!v || typeof v !== 'object' || v.logged === false) return;
+          const sid = String(v.exercise_id || k.replace(/_(?:wu)?\d+$/, ''));
+          if (sid !== targetId) return;
+          if (v.explicit_warmup || v.is_warmup || /_wu\d+$/.test(k)) return;
+          const setNum = Number(v.set_num || (k.match(/_(\d+)$/) || [])[1] || matchedSets.length + 1);
+          matchedSets.push({ setNum, w: v.weight, r: Number(v.reps || 0), e1rm: Number(v.e1rm || 0) });
+        });
+        if (matchedSets.length > 0) {
+          matchedSets.sort((a, b) => a.setNum - b.setNum);
+          let dateLabel = String(s.date).slice(0, 10);
+          try {
+            const dObj = new Date(s.date);
+            if (!isNaN(dObj.getTime())) {
+              dateLabel = dObj.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
+            }
+          } catch (e) {}
+          const topW = matchedSets.reduce((mx, it) => {
+            const nw = _coerceSetWeightNumber(it.w);
+            return (!isNaN(nw) && nw > mx) ? nw : mx;
+          }, 0);
+          const repsList = matchedSets.map(it => it.r).filter(r => Number.isFinite(r) && r > 0);
+          const bestE1rm = matchedSets.reduce((mx, it) => Math.max(mx, it.e1rm || 0), 0);
+          const wtLabel = topW > 0 ? `${topW}kg` : String(matchedSets[0].w || 'BW');
+          const setsText = repsList.length ? `${wtLabel} × ${repsList.join(', ')}` : `${matchedSets.length} sets @ ${wtLabel}`;
+          return {
+            dateLabel,
+            setsText,
+            topWeight: topW,
+            bestE1rm: bestE1rm > 0 ? bestE1rm : null,
+            effort: rx && rx.last_effort ? rx.last_effort : null
+          };
+        }
+      }
+
+      if (rx && typeof rx === 'object' && rx.last_logged_weight !== undefined && rx.last_logged_reps !== undefined) {
+        const wtStr = (typeof rx.last_logged_weight === 'number' && rx.last_logged_weight > 0) ? `${rx.last_logged_weight}kg` : String(rx.last_logged_weight || 'BW');
+        return {
+          dateLabel: 'Last',
+          setsText: `${wtStr} × ${rx.last_logged_reps}`,
+          topWeight: _coerceSetWeightNumber(rx.last_logged_weight) || 0,
+          bestE1rm: Number(rx.last_e1rm || rx.e1rm || 0) || null,
+          effort: rx.last_effort || null
+        };
+      }
+      return null;
+    }
+    if (typeof window !== 'undefined') window.getLastPerformanceForExercise = getLastPerformanceForExercise;
+
+    function _renderLastPerformanceRow(ex) {
+      const el = typeof document !== 'undefined' ? document.getElementById('exLastPerfRow') : null;
+      if (!el) return;
+      if (!ex || !ex.id) {
+        el.style.display = 'none';
+        el.innerText = '';
+        return;
+      }
+      const lp = getLastPerformanceForExercise(ex.id);
+      if (!lp) {
+        el.style.display = 'none';
+        el.innerText = '';
+        return;
+      }
+      const e1rmStr = lp.bestE1rm ? ` • e1RM ${lp.bestE1rm}kg` : '';
+      const effStr = lp.effort ? ` • Effort: ${lp.effort.toUpperCase()}` : '';
+      el.innerText = `🕒 Last (${lp.dateLabel}): ${lp.setsText}${e1rmStr}${effStr}`;
+      el.style.display = 'block';
+    }
+
+    function setExerciseEffort(exId, level) {
+      if (!exId) return;
+      const lvl = (level === 'smooth' || level === 'solid' || level === 'grinder') ? level : 'solid';
+      sessionExerciseEfforts[exId] = lvl;
+
+      const activeEx = (typeof activeWorkoutPlan !== 'undefined' && Array.isArray(activeWorkoutPlan))
+        ? (activeWorkoutPlan.find(e => e && e.id === exId) || activeWorkoutPlan[currentExIdx])
+        : null;
+      const setsCount = Number((activeEx && activeEx.setsCount) || 4);
+      const targetR = (activeEx && typeof activeEx.targetReps === 'number') ? activeEx.targetReps : 8;
+
+      let loggedWorkingW = null;
+      let allClean = true;
+      let anyLogged = false;
+      for (let s = 1; s <= setsCount; s++) {
+        const entry = sessionLoggedSets[`${exId}_${s}`];
+        if (entry && entry.logged && !entry.is_warmup) {
+          anyLogged = true;
+          const ew = _coerceSetWeightNumber(entry.weight);
+          if (!isNaN(ew) && ew > 0) loggedWorkingW = ew;
+          if (entry.status === 'missed' || Number(entry.reps || 0) < targetR) allClean = false;
+        } else {
+          allClean = false;
+        }
+      }
+
+      try {
+        const raw = localStorage.getItem('pulse_strength_prescriptions');
+        const map = raw ? (JSON.parse(raw) || {}) : {};
+        const cur = map[exId] || (window.BAKED_LIVE_STATE?.strength_prescriptions?.[exId]) || {};
+        const updated = { ...cur, last_effort: lvl, last_updated: new Date().toISOString() };
+        const refW = loggedWorkingW || _coerceSetWeightNumber(cur.last_logged_weight) || _coerceSetWeightNumber(activeEx && activeEx.targetWeight);
+
+        if (lvl === 'grinder' && refW > 0) {
+          updated.weight = refW;
+          updated.status = 'holding';
+        } else if ((lvl === 'smooth' || lvl === 'solid') && allClean && anyLogged && refW > 0) {
+          updated.weight = Math.round((refW + 2.5) * 10) / 10;
+          updated.status = 'progressed';
+        }
+        map[exId] = updated;
+        localStorage.setItem('pulse_strength_prescriptions', JSON.stringify(map));
+        if (window.BAKED_LIVE_STATE) {
+          window.BAKED_LIVE_STATE.strength_prescriptions = window.BAKED_LIVE_STATE.strength_prescriptions || {};
+          window.BAKED_LIVE_STATE.strength_prescriptions[exId] = updated;
+        }
+      } catch (e) {}
+
+      _renderEffortSelectorRow(activeEx || { id: exId, setsCount });
+      _renderExerciseProgressionBadge(activeEx || { id: exId, setsCount, targetReps: targetR });
+      if (typeof showToast === 'function') {
+        showToast(lvl === 'grinder'
+          ? '😤 Grinder tagged — holding weight next session to own the load'
+          : (lvl === 'smooth' ? '💨 Smooth sets tagged — primed for progression' : '💪 Solid sets tagged'));
+      }
+      if (typeof beep === 'function') beep(lvl === 'grinder' ? 500 : 720, 0.05);
+    }
+    if (typeof window !== 'undefined') window.setExerciseEffort = setExerciseEffort;
+
+    function _renderEffortSelectorRow(ex) {
+      const el = typeof document !== 'undefined' ? document.getElementById('exEffortRow') : null;
+      if (!el) return;
+      if (!ex || !ex.id) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+      }
+      const exId = String(ex.id);
+      const setsCount = Number(ex.setsCount || 4);
+      let anyWorking = false;
+      for (let s = 1; s <= setsCount; s++) {
+        const entry = sessionLoggedSets[`${exId}_${s}`];
+        if (entry && entry.logged && !entry.is_warmup) {
+          anyWorking = true;
+          break;
+        }
+      }
+      if (!anyWorking) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+      }
+      const activeEff = sessionExerciseEfforts[exId] || '';
+      const escId = escapeHtml(exId);
+      const opts = [
+        { k: 'smooth', label: '💨 Smooth' },
+        { k: 'solid', label: '💪 Solid' },
+        { k: 'grinder', label: '😤 Grinder' }
+      ];
+      el.style.display = 'flex';
+      el.innerHTML = `
+<span style="font-size:10.5px; font-weight:700; color:var(--text-muted);">Set Effort (RPE):</span>
+<span style="display:inline-flex; gap:5px;">
+${opts.map(o => {
+  const isAct = activeEff === o.k;
+  const st = isAct
+    ? (o.k === 'grinder' ? 'background:rgba(245,158,11,0.22); border:1px solid rgba(245,158,11,0.6); color:#fde68a;' : 'background:var(--primary); border:1px solid var(--primary); color:#000;')
+    : 'background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.14); color:var(--text-secondary);';
+  return `<button type="button" data-ex-id="${escId}" data-effort="${o.k}" onclick="setExerciseEffort(this.dataset.exId, this.dataset.effort)" style="padding:3px 8px; font-size:10.5px; font-weight:800; border-radius:6px; cursor:pointer; ${st}">${o.label}</button>`;
+}).join('')}
+</span>`;
+    }
+
     function getExerciseProgressionCue(ex) {
       if (!ex || !ex.id) return null;
       const exId = String(ex.id);
@@ -1216,6 +1540,7 @@
       const rawTW = ex.targetWeight;
       const isBw = (typeof rawTW === 'string' && /^(body|bw)/i.test(rawTW.trim())) || rawTW === 0 || rawTW === '0';
       const targetW = typeof rawTW === 'number' ? rawTW : (_coerceSetWeightNumber(rawTW) || 0);
+      const eff = sessionExerciseEfforts[exId] || null;
 
       // 1. Check live current session completion across all 1..setsCount working sets
       if (typeof sessionLoggedSets === 'object' && sessionLoggedSets && setsCount > 0) {
@@ -1233,6 +1558,15 @@
           }
           const ew = _coerceSetWeightNumber(entry.weight);
           if (!isNaN(ew) && ew > maxW) maxW = ew;
+        }
+        if (allLogged && eff === 'grinder') {
+          const holdW = maxW > 0 ? maxW : targetW;
+          return {
+            tone: 'deload',
+            text: isBw || holdW <= 0
+              ? `😤 Grinder Logged — Hold ${targetR} reps next session to own it`
+              : `😤 Grinder Logged — Hold ${holdW}kg next session before bumping +2.5kg`
+          };
         }
         if (allLogged && allClean) {
           if (isBw || maxW <= 0) {
@@ -1486,9 +1820,13 @@
           plateEl.style.display = 'none';
           plateEl.innerText = '';
         }
+        _renderLastPerformanceRow(null);
+        _renderEffortSelectorRow(null);
         _renderExerciseProgressionBadge(null);
       } else {
         _updatePlateCalcForExercise(ex);
+        _renderLastPerformanceRow(ex);
+        _renderEffortSelectorRow(ex);
         _renderExerciseProgressionBadge(ex);
       }
 
@@ -2542,6 +2880,7 @@
         currentRxMap[exId] = updatedRx;
         window.BAKED_LIVE_STATE.strength_prescriptions[exId] = updatedRx;
         localStorage.setItem('pulse_strength_prescriptions', JSON.stringify(currentRxMap));
+        _renderEffortSelectorRow(activeExObj || { id: exId, setsCount: totalSetsCount });
         _renderExerciseProgressionBadge(activeExObj || { id: exId, targetWeight: numTargetW, targetReps: targetR, setsCount: totalSetsCount });
         if (typeof renderStrengthProgressionChart === 'function') {
           renderStrengthProgressionChart({ force: true });

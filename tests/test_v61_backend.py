@@ -1342,6 +1342,89 @@ def test_6_routes_analytics_and_idempotency() -> None:
     assert st_del_act == 200 and r_del_act["removed_activities"] >= 1
     assert all(str(a.get("id")) != "shared_evt_1" for a in r_del_act["state"]["garmin"].get("recent_activities", []))
 
+    # 10. v6.17 Personal MND Frequent Foods + Analytics Exposure + Weekly AI Coach Review
+    mnd_sync_service.update_frequent_mnd_foods(
+        {
+            "dinner": {
+                "items": [
+                    {"name": "0% Greek Yogurt 250g", "cals": 145, "p": 25.0, "c": 9.5, "f": 0.0, "fiber": 0.0, "sugar": 9.5},
+                ]
+            }
+        },
+        date_str=(uk_now() - timedelta(days=1)).date().isoformat(),
+        db_module=db,
+    )
+    freq_saved = mnd_sync_service.update_frequent_mnd_foods(
+        {
+            "dinner": {
+                "items": [
+                    {"name": "0% Greek Yogurt 250g", "cals": 145, "p": 25.0, "c": 9.5, "f": 0.0, "fiber": 0.0, "sugar": 9.5},
+                    {"name": "Blueberries 100g", "cals": 57, "p": 0.7, "c": 14.5, "f": 0.3, "fiber": 2.4, "sugar": 10.0},
+                ]
+            }
+        },
+        date_str=uk_today_str(),
+        db_module=db,
+    )
+    assert len(freq_saved) >= 2 and freq_saved[0]["name"] == "0% Greek Yogurt 250g"
+    assert freq_saved[0]["count"] >= 2 and freq_saved[0]["p"] == 25
+
+    summary_with_freq = analytics_service.build_analytics_summary(r_del_act["state"])
+    assert isinstance(summary_with_freq.get("frequent_mnd_foods"), list)
+    assert any(item.get("name") == "0% Greek Yogurt 250g" for item in summary_with_freq["frequent_mnd_foods"])
+
+    import coach_review
+    db.set_kv(coach_review.COACH_REVIEW_KV_KEY, "")
+    st_cr_empty, _, r_cr_empty = asgi_json("GET", "/api/coach/weekly-review")
+    assert st_cr_empty == 200 and r_cr_empty["success"] is True and r_cr_empty["review"] is None
+
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+        st_cr_det, _, r_cr_det = asgi_json("POST", "/api/coach/weekly-review", json_body={})
+    assert st_cr_det == 200 and r_cr_det["success"] is True
+    assert r_cr_det["review"]["engine"] == "deterministic"
+    assert r_cr_det["review"]["headline"] and len(r_cr_det["review"]["highlights"]) >= 4
+    assert len(r_cr_det["review"]["next_week_focus"]) == 2
+
+    st_cr_cached, _, r_cr_cached = asgi_json("GET", "/api/coach/weekly-review")
+    assert st_cr_cached == 200 and r_cr_cached["review"]["headline"] == r_cr_det["review"]["headline"]
+
+    mock_gem_resp = MagicMock()
+    mock_gem_resp.status_code = 200
+    mock_gem_resp.json.return_value = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": json.dumps(
+                                {
+                                    "headline": "Lean mass steady at 15.0% recomp pace",
+                                    "highlights": [
+                                        "Scale trend down 0.5kg this week while maintaining upper strength.",
+                                        "Protein averaged 239g/d across 7 logged MND days.",
+                                        "3/3 strength days hit with clean elbows retest progression.",
+                                    ],
+                                    "next_week_focus": [
+                                        "Hold current 2,750 kcal budget and keep sugar <= 40g/d.",
+                                        "Add +2.5kg to Pendlay Row on next Smooth effort check.",
+                                    ],
+                                }
+                            )
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-gemini-key"}, clear=False):
+        with patch("coach_review.diagnostics_ai._claim_global_gemini_slot", return_value=True):
+            with patch("coach_review.requests.post", return_value=mock_gem_resp):
+                st_cr_gem, _, r_cr_gem = asgi_json("POST", "/api/coach/weekly-review", json_body={})
+    assert st_cr_gem == 200 and r_cr_gem["success"] is True
+    assert r_cr_gem["review"]["engine"] == "gemini"
+    assert r_cr_gem["review"]["headline"] == "Lean mass steady at 15.0% recomp pace"
+    assert len(r_cr_gem["review"]["highlights"]) == 3
+
     print("PASS [6] Routes, Analytics & Scoped Idempotency")
 
 

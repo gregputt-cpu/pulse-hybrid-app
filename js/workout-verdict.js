@@ -656,6 +656,7 @@
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
       try { localStorage.removeItem('pulse_active_session'); } catch(e) {}
       if (typeof sessionLoggedSets !== 'undefined') sessionLoggedSets = {};
+      if (typeof sessionExerciseEfforts !== 'undefined') sessionExerciseEfforts = {};
       try { localStorage.setItem('pulse_today_feeling', 'beat_up'); } catch(e) {}
       if (typeof window !== 'undefined') window._userManualArchetype = true;
       const targetArch = choice === 'walk' ? 'option_c' : 'option_b';
@@ -897,11 +898,119 @@
 
 
 
+    const PLATE_INVENTORY_LS_KEY = 'pulse_plate_inventory_v1';
+    const PLATE_DENOMS = [25, 20, 15, 10, 5, 2.5, 1.25];
+    const DEFAULT_PLATE_INVENTORY = {
+      enabled: false,
+      pairs: { '25': 0, '20': 2, '15': 1, '10': 1, '5': 1, '2.5': 1, '1.25': 1 }
+    };
+
+    function getPlateInventoryConfig() {
+      const base = {
+        enabled: false,
+        pairs: { ...DEFAULT_PLATE_INVENTORY.pairs }
+      };
+      try {
+        const raw = localStorage.getItem(PLATE_INVENTORY_LS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            base.enabled = Boolean(parsed.enabled);
+            if (parsed.pairs && typeof parsed.pairs === 'object') {
+              PLATE_DENOMS.forEach((d) => {
+                const v = Number(parsed.pairs[String(d)]);
+                if (Number.isFinite(v) && v >= 0 && v <= 12) {
+                  base.pairs[String(d)] = Math.round(v);
+                }
+              });
+            }
+          }
+        }
+      } catch (e) {}
+      return base;
+    }
+
+    function savePlateInventoryConfig(cfg, opts = {}) {
+      const norm = {
+        enabled: Boolean(cfg && cfg.enabled),
+        pairs: { ...DEFAULT_PLATE_INVENTORY.pairs }
+      };
+      if (cfg && cfg.pairs && typeof cfg.pairs === 'object') {
+        PLATE_DENOMS.forEach((d) => {
+          const v = Number(cfg.pairs[String(d)]);
+          if (Number.isFinite(v) && v >= 0 && v <= 12) {
+            norm.pairs[String(d)] = Math.round(v);
+          }
+        });
+      }
+      try {
+        localStorage.setItem(PLATE_INVENTORY_LS_KEY, JSON.stringify(norm));
+      } catch (e) {}
+      renderPlateInventoryControls();
+      if (!(opts && opts.fromBoot)) {
+        _saveEquipmentProfile({ fromBoot: false });
+        if (typeof renderCurrentExercise === 'function') renderCurrentExercise();
+      }
+      return norm;
+    }
+
+    function togglePlateInventoryEnabled(enabled) {
+      const cfg = getPlateInventoryConfig();
+      cfg.enabled = Boolean(enabled);
+      savePlateInventoryConfig(cfg);
+      if (typeof beep === 'function') beep(cfg.enabled ? 740 : 540, 0.05);
+    }
+
+    function stepPlateInventoryPair(plateKg, delta) {
+      const cfg = getPlateInventoryConfig();
+      const key = String(plateKg);
+      if (!Object.prototype.hasOwnProperty.call(cfg.pairs, key)) return;
+      const cur = Number(cfg.pairs[key] || 0);
+      cfg.pairs[key] = Math.max(0, Math.min(12, cur + Number(delta || 0)));
+      if (delta > 0 && !cfg.enabled) cfg.enabled = true;
+      savePlateInventoryConfig(cfg);
+      if (typeof beep === 'function') beep(620, 0.04);
+    }
+
+    function renderPlateInventoryControls() {
+      const cfg = getPlateInventoryConfig();
+      if (typeof document === 'undefined') return;
+      const cb = document.getElementById('plateInventoryEnabled');
+      if (cb) cb.checked = Boolean(cfg.enabled);
+      const badge = document.getElementById('plateInventorySummaryBadge');
+      if (badge) {
+        if (!cfg.enabled) {
+          badge.innerText = 'Default Plates';
+          badge.style.color = 'var(--text-muted)';
+        } else {
+          const activePairs = PLATE_DENOMS
+            .filter(d => Number(cfg.pairs[String(d)] || 0) > 0)
+            .map(d => `${cfg.pairs[String(d)]}×${d}`)
+            .join(', ');
+          badge.innerText = activePairs || 'No Pairs';
+          badge.style.color = 'var(--primary)';
+        }
+      }
+      PLATE_DENOMS.forEach((d) => {
+        const el = document.getElementById(`platePairVal_${d}`);
+        if (el) el.innerText = String(cfg.pairs[String(d)] ?? 0);
+      });
+    }
+
+    if (typeof window !== 'undefined') {
+      window.getPlateInventoryConfig = getPlateInventoryConfig;
+      window.savePlateInventoryConfig = savePlateInventoryConfig;
+      window.togglePlateInventoryEnabled = togglePlateInventoryEnabled;
+      window.stepPlateInventoryPair = stepPlateInventoryPair;
+      window.renderPlateInventoryControls = renderPlateInventoryControls;
+    }
+
     function _saveEquipmentProfile(opts = {}) {
       const payload = {
         preset: currentPreset || 'gym',
         focus: typeof currentSessionFocus !== 'undefined' ? currentSessionFocus : 'strength',
-        gear: JSON.parse(JSON.stringify(gearConfig || {}))
+        gear: JSON.parse(JSON.stringify(gearConfig || {})),
+        plate_inventory: getPlateInventoryConfig()
       };
       try {
         localStorage.setItem('pulse_equipment_profile', JSON.stringify(payload));
@@ -914,6 +1023,9 @@
 
     function applyEquipmentProfile(profile, opts = {}) {
       if (!profile || typeof profile !== 'object') return;
+      if (profile.plate_inventory && typeof profile.plate_inventory === 'object') {
+        savePlateInventoryConfig(profile.plate_inventory, { fromBoot: true });
+      }
       if (profile.gear && typeof profile.gear === 'object') {
         Object.keys(profile.gear).forEach((k) => {
           if (!gearConfig[k]) return;
@@ -1074,6 +1186,7 @@
         });
       }
       const modal = document.getElementById('equipmentModal');
+      if (typeof renderPlateInventoryControls === 'function') renderPlateInventoryControls();
       if (modal) {
         modal.dataset.caller = caller || 'today';
         modal.classList.add('open');
@@ -2156,6 +2269,176 @@ function generateWorkoutFromGearAndGoal() {
       }
     }
 
+    const _DOMS_LS_KEY = 'pulse_today_doms';
+    const _VALID_DOMS_GROUPS = ['quads', 'hamstrings', 'chest', 'back', 'shoulders'];
+
+    function getTodayDomsGroups() {
+      const todayIso = (typeof getLocalDateStr === 'function')
+        ? getLocalDateStr()
+        : new Date().toISOString().slice(0, 10);
+      try {
+        const raw = localStorage.getItem(_DOMS_LS_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.date === todayIso && Array.isArray(parsed.groups)) {
+          return parsed.groups.filter(g => _VALID_DOMS_GROUPS.includes(g));
+        }
+      } catch (e) {}
+      return [];
+    }
+
+    function toggleTodayDomsGroup(groupKey) {
+      if (!_VALID_DOMS_GROUPS.includes(groupKey)) return [];
+      const todayIso = (typeof getLocalDateStr === 'function')
+        ? getLocalDateStr()
+        : new Date().toISOString().slice(0, 10);
+      const cur = getTodayDomsGroups();
+      const idx = cur.indexOf(groupKey);
+      if (idx >= 0) cur.splice(idx, 1);
+      else cur.push(groupKey);
+      try {
+        localStorage.setItem(_DOMS_LS_KEY, JSON.stringify({ date: todayIso, groups: cur }));
+      } catch (e) {}
+      if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
+      if (typeof computeTodayWorkoutVerdict === 'function' && typeof loadDailyArchetype === 'function') {
+        const v = computeTodayWorkoutVerdict();
+        if (!window._userManualArchetype) loadDailyArchetype(v.archetypeKey);
+      }
+      if (typeof beep === 'function') beep(640, 0.04);
+      return cur;
+    }
+
+    if (typeof window !== 'undefined') {
+      window.getTodayDomsGroups = getTodayDomsGroups;
+      window.toggleTodayDomsGroup = toggleTodayDomsGroup;
+    }
+
+    function computeWeeklyHybridScorecard(verdictOpt = null) {
+      const v = verdictOpt || ((typeof computeTodayWorkoutVerdict === 'function') ? computeTodayWorkoutVerdict() : {});
+      const nowMs = Date.now();
+      const sevenDaysMs = 7 * 24 * 3600 * 1000;
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const recentActs = (typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData) && recentActivitiesData.length > 0)
+        ? recentActivitiesData
+        : ((window.BAKED_LIVE_STATE?.garmin?.recent_activities) || []);
+
+      const acts7d = recentActs.filter(a => {
+        if (!a) return false;
+        const dStr = a.rawDate || a.date || '';
+        const t = dStr ? new Date(String(dStr).replace(' ', 'T')).getTime() : NaN;
+        if (Number.isFinite(t)) return (nowMs - t) <= sevenDaysMs;
+        return Boolean(a.isToday);
+      });
+
+      const strengthDates = new Set();
+      const condDates = new Set();
+      acts7d.forEach(a => {
+        const dKey = String(a.rawDate || a.date || (a.isToday ? todayIso : '')).slice(0, 10);
+        if (!dKey) return;
+        const txt = `${a.name || ''} ${a.subTitle || a.sub_title || ''} ${a.matched_exercises_summary || ''} ${a.activity_type_key || ''}`.toLowerCase();
+        const isStrength = /strength|barbell|lift|gym|kb\s*grinds|heavy\s*kb/i.test(txt) || a.preset === 'kb_heavy';
+        const durMin = Number(a.durationMin ?? a.duration_min ?? 0) || 0;
+        const avgHr = Number(a.avgHr ?? a.avg_hr ?? 0) || 0;
+        const isCond = !isStrength && durMin >= 10 && (/hiit|cardio|rope|skip|combat|kettlebell|emom|amrap/i.test(txt) || avgHr >= 120);
+        if (isStrength) strengthDates.add(dKey);
+        else if (isCond) condDates.add(dKey);
+      });
+
+      const checkSessList = (arr) => {
+        if (!Array.isArray(arr)) return;
+        arr.forEach(s => {
+          if (!s || !s.date) return;
+          const t = new Date(s.date).getTime();
+          if (!Number.isFinite(t) || (nowMs - t) > sevenDaysMs) return;
+          const details = (s.details && typeof s.details === 'object') ? s.details : {};
+          const keys = Object.keys(details).filter(k => details[k] && details[k].logged !== false);
+          if (keys.length === 0 && Number(s.setsLogged || 0) <= 0) return;
+          const dk = String(s.date).slice(0, 10);
+          if (s.preset === 'gym' || s.preset === 'kb_heavy' || keys.some(k => /^(barbell_|landmine_|kb_|pull_)/.test(k))) {
+            strengthDates.add(dk);
+          } else if (keys.some(k => /(rope|emom|amrap|for_time)/.test(k))) {
+            condDates.add(dk);
+          }
+        });
+      };
+      try {
+        checkSessList(JSON.parse(localStorage.getItem('pulse_session_history') || '[]'));
+      } catch (e) {}
+      if (window.BAKED_LIVE_STATE?.session_history) checkSessList(window.BAKED_LIVE_STATE.session_history);
+
+      const strengthCount = strengthDates.size;
+      const condCount = condDates.size;
+
+      const mndDays = (window.BAKED_LIVE_STATE?.mnd_history?.days || []).filter(d => d && Number(d.calories || 0) > 0).slice(-7);
+      const avgProtein7d = mndDays.length > 0
+        ? Math.round(mndDays.reduce((s, d) => s + Number(d.protein_g ?? d.protein ?? 0), 0) / mndDays.length)
+        : (Number(window.BAKED_LIVE_STATE?.mnd_logged?.protein_g || 0) || null);
+
+      let avgSteps7d = null;
+      const bioHist = (window.BAKED_LIVE_STATE?.daily_biometrics_7d || []);
+      const stepSamples = Array.isArray(bioHist)
+        ? bioHist.map(b => Number(b && b.steps)).filter(n => Number.isFinite(n) && n > 0)
+        : [];
+      if (stepSamples.length > 0) {
+        avgSteps7d = Math.round(stepSamples.reduce((s, x) => s + x, 0) / stepSamples.length);
+      } else if (Number(v.stepsToday || 0) > 0) {
+        avgSteps7d = Math.round(Number(v.stepsToday));
+      }
+
+      const strPct = Math.min(1, strengthCount / 3);
+      const condPct = Math.min(1, condCount / 2);
+      const protPct = avgProtein7d ? Math.min(1, avgProtein7d / 200) : 0.75;
+      const stepPct = avgSteps7d ? Math.min(1, avgSteps7d / 10000) : 0.7;
+      const scorePct = Math.round((strPct * 0.4 + condPct * 0.25 + protPct * 0.2 + stepPct * 0.15) * 100);
+
+      const remStr = Math.max(0, 3 - strengthCount);
+      const remCond = Math.max(0, 2 - condCount);
+      const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const baseDate = new Date();
+      const labelForOffset = (off) => {
+        if (off === 1) return 'Tomorrow';
+        const d = new Date(baseDate.getTime() + off * 86400000);
+        return dayNames[d.getDay()];
+      };
+
+      const lookahead = [];
+      let strLeft = remStr > 0 ? remStr : 1;
+      let condLeft = remCond > 0 ? remCond : 1;
+      const todayIsHeavy = (v.mode === 'full_body_strength' || v.mode === 'lower_hinge' || v.mode === 'upper_push_pull');
+      for (let off = 1; off <= 3; off++) {
+        const prevWasHeavy = (off === 1 && todayIsHeavy) || (off > 1 && lookahead[off - 2].type === 'strength');
+        let plan = 'Zone 2 Walk + Mobility';
+        let type = 'flush';
+        if (strLeft > 0 && !prevWasHeavy) {
+          plan = (v.mode === 'upper_push_pull' && off === 1)
+            ? 'Lower / Hinge (35m–45m)'
+            : (v.mode === 'lower_hinge' && off === 1 ? 'Upper Push/Pull' : 'Home Gym Strength');
+          type = 'strength';
+          strLeft--;
+        } else if (condLeft > 0) {
+          plan = 'Skipping / Conditioning';
+          type = 'cond';
+          condLeft--;
+        }
+        lookahead.push({ day: labelForOffset(off), plan, type });
+      }
+
+      return {
+        strengthCount,
+        strengthTarget: 3,
+        conditioningCount: condCount,
+        conditioningTarget: 2,
+        avgProtein7d,
+        avgSteps7d,
+        scorePct,
+        lookahead
+      };
+    }
+
+    if (typeof window !== 'undefined') {
+      window.computeWeeklyHybridScorecard = computeWeeklyHybridScorecard;
+    }
+
     // ==================== DYNAMIC TODAY WORKOUT VERDICT & AUTOREGULATION ====================
     function updateArchetypeStarBadge(activeKey, optionLabels) {
       const archetypes = [
@@ -2331,11 +2614,23 @@ function generateWorkoutFromGearAndGoal() {
       const upperFatigued = Boolean(fatigued.h_push || fatigued.h_pull);
       const lowerFatigued = Boolean(fatigued.hinge || fatigued.knee_dom);
       const fullBodyFatigued48h = upperFatigued && lowerFatigued;
+      const domsGroups = todayFeeling === 'beat_up' ? getTodayDomsGroups() : [];
+      const lowerDoms = domsGroups.some(g => g === 'quads' || g === 'hamstrings');
+      const upperDoms = domsGroups.some(g => g === 'chest' || g === 'back' || g === 'shoulders');
+      let domsRoute = null;
       let mode = 'full_body_strength';
       if (effectiveReadiness < 50 || effectiveBodyBattery < 35 || (sleepScore < 58 && consecutiveDays >= 3)) {
         mode = 'rest_day';
       } else if (todayFeeling === 'beat_up') {
-        mode = (effectiveReadiness >= 60 && effectiveBodyBattery >= 55) ? 'liss_cardio' : 'mobility_stretch';
+        if (lowerDoms && !upperDoms && effectiveReadiness >= 60 && effectiveBodyBattery >= 55) {
+          mode = 'upper_push_pull';
+          domsRoute = 'upper_focus';
+        } else if (upperDoms && !lowerDoms && effectiveReadiness >= 60 && effectiveBodyBattery >= 55) {
+          mode = 'active_conditioning';
+          domsRoute = 'cond_focus';
+        } else {
+          mode = (effectiveReadiness >= 60 && effectiveBodyBattery >= 55) ? 'liss_cardio' : 'mobility_stretch';
+        }
       } else if ((effectiveBodyBattery < 55 || streakNeedsDeload) && sleepScore >= 72) {
         mode = 'liss_cardio';
       } else if ((effectiveReadiness >= 50 && effectiveReadiness <= 62) || (sleepScore < 68 && consecutiveDays >= 2)) {
@@ -2486,9 +2781,15 @@ function generateWorkoutFromGearAndGoal() {
           option_b: '⭐ Skipping / Cond',
           option_c: 'Zone 2 Flush'
         };
-        badge = '⚡ ACTIVE CONDITIONING RECOMMENDED';
-        title = 'Skipping & Conditioning Flush (Muscles Rebuilding)';
-        goldfishReason = 'Upper and lower strength patterns were both loaded within 48h. Skipping or light conditioning keeps your engine sharp and flushes DOMS while muscles rebuild — zero junk volume.';
+        badge = domsRoute === 'cond_focus'
+          ? '🛡️ SMART PLAN B • CONDITIONING (UPPER SORE)'
+          : '⚡ ACTIVE CONDITIONING RECOMMENDED';
+        title = domsRoute === 'cond_focus'
+          ? 'Smart Plan B: Lower Conditioning & Skipping (Upper Resting)'
+          : 'Skipping & Conditioning Flush (Muscles Rebuilding)';
+        goldfishReason = domsRoute === 'cond_focus'
+          ? 'Upper body soreness noted — pivoting to lower-body conditioning or skipping keeps fat burn high while chest, back, and shoulders recover.'
+          : 'Upper and lower strength patterns were both loaded within 48h. Skipping or light conditioning keeps your engine sharp and flushes DOMS while muscles rebuild — zero junk volume.';
         ctaText = 'Open Recommended Workouts →';
         isRest = false;
       } else if (mode === 'lower_hinge') {
@@ -2514,9 +2815,15 @@ function generateWorkoutFromGearAndGoal() {
           option_b: 'Push-Up Density',
           option_c: 'Joint Flush'
         };
-        badge = '💪 UPPER PUSH & PULL RECOMMENDED';
-        title = `Upper Body Push & Pull (${gearTitleMap[todayGearMode] || 'Gym'})`;
-        goldfishReason = `Lower body and hinge patterns carrying 48h fatigue. Upper pectorals, lats, and triceps are primed for high myofibrillar tension.${activeRestrictionJoints.length > 0 ? ` ${restrictionAdaptNote}` : ''}`;
+        badge = domsRoute === 'upper_focus'
+          ? '🛡️ SMART PLAN B • UPPER FOCUS (LEGS SORE)'
+          : '💪 UPPER PUSH & PULL RECOMMENDED';
+        title = domsRoute === 'upper_focus'
+          ? 'Smart Plan B: Upper Body Focus (Legs Resting)'
+          : `Upper Body Push & Pull (${gearTitleMap[todayGearMode] || 'Gym'})`;
+        goldfishReason = domsRoute === 'upper_focus'
+          ? `Lower-body DOMS tagged — keeping heavy leg work parked while training crisp upper push/pull (Readiness ${effectiveReadiness}, Battery ${effectiveBodyBattery}%).`
+          : `Lower body and hinge patterns carrying 48h fatigue. Upper pectorals, lats, and triceps are primed for high myofibrillar tension.${activeRestrictionJoints.length > 0 ? ` ${restrictionAdaptNote}` : ''}`;
         ctaText = 'Open Recommended Workouts →';
         isRest = false;
       } else {
@@ -2762,6 +3069,24 @@ function generateWorkoutFromGearAndGoal() {
               🪫 Sore / Plan B
 </button>
 </div>
+${f === 'beat_up' ? (() => {
+  const activeDoms = getTodayDomsGroups();
+  const domsChips = [
+    { k: 'quads', l: 'Quads' },
+    { k: 'hamstrings', l: 'Hams/Glutes' },
+    { k: 'chest', l: 'Chest/Tris' },
+    { k: 'back', l: 'Back/Lats' },
+    { k: 'shoulders', l: 'Shoulders' }
+  ];
+  return `
+<div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; padding:5px 7px; border-radius:7px; background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.28);">
+<span style="font-size:10px; font-weight:800; color:#fde68a;">Sore muscles:</span>
+${domsChips.map(c => {
+  const on = activeDoms.includes(c.k);
+  return `<button type="button" onclick="toggleTodayDomsGroup('${c.k}')" style="padding:2px 7px; font-size:10px; font-weight:800; border-radius:5px; cursor:pointer; border:1px solid ${on ? 'var(--primary)' : 'rgba(255,255,255,0.16)'}; background:${on ? 'var(--primary)' : 'rgba(255,255,255,0.05)'}; color:${on ? '#000' : '#e2e8f0'};">${c.l}</button>`;
+}).join('')}
+</div>`;
+})() : ''}
 
           
 <div style="display:flex; gap:6px; align-items:center; overflow-x:auto; padding-bottom:2px;">
@@ -2879,6 +3204,34 @@ function generateWorkoutFromGearAndGoal() {
       const strengthSessions7d = strengthDates7d.size;
       const targetDeficit = Number(window.BAKED_LIVE_STATE?.nutrition?.deficit || 350);
       const weeklyFatLossEstG = Math.round(((targetDeficit + Math.round(avgActiveBurn7d * 0.25)) * 7) / 7.7);
+
+      const scorecard = computeWeeklyHybridScorecard(verdict);
+      const weeklyScorecardHtml = `
+<div style="margin-top:10px; padding:9px 11px; background:rgba(255,255,255,0.03); border:1px solid rgba(0,229,255,0.2); border-radius:10px;">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+<strong style="font-size:11px; color:#fff; letter-spacing:0.04em;">🗓 WEEKLY HYBRID SCORECARD • ZERO-GUILT LEDGER</strong>
+<span style="font-size:10.5px; font-weight:800; color:${scorecard.scorePct >= 75 ? '#34d399' : 'var(--primary)'};">${scorecard.scorePct}% Week Score</span>
+</div>
+<div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-top:7px; text-align:center;">
+<div style="background:rgba(0,0,0,0.28); padding:5px 4px; border-radius:7px; border:1px solid rgba(255,255,255,0.06);">
+<div style="font-size:9px; color:var(--text-muted); font-weight:700;">STRENGTH</div>
+<div style="font-size:12px; font-weight:800; color:${scorecard.strengthCount >= 3 ? '#34d399' : '#fff'}; margin-top:1px;">${scorecard.strengthCount} / 3</div>
+</div>
+<div style="background:rgba(0,0,0,0.28); padding:5px 4px; border-radius:7px; border:1px solid rgba(255,255,255,0.06);">
+<div style="font-size:9px; color:var(--text-muted); font-weight:700;">CONDITIONING</div>
+<div style="font-size:12px; font-weight:800; color:${scorecard.conditioningCount >= 2 ? '#34d399' : '#fff'}; margin-top:1px;">${scorecard.conditioningCount} / 2</div>
+</div>
+<div style="background:rgba(0,0,0,0.28); padding:5px 4px; border-radius:7px; border:1px solid rgba(255,255,255,0.06);">
+<div style="font-size:9px; color:var(--text-muted); font-weight:700;">7D PROTEIN</div>
+<div style="font-size:12px; font-weight:800; color:var(--cyan); margin-top:1px;">${scorecard.avgProtein7d != null ? `${scorecard.avgProtein7d}g` : '--'}</div>
+</div>
+</div>
+<div style="margin-top:7px; display:flex; flex-wrap:wrap; gap:5px; align-items:center; font-size:10.5px; color:var(--text-secondary);">
+<span style="font-weight:700; color:var(--text-muted);">Lookahead:</span>
+${scorecard.lookahead.map(d => `<span style="padding:2px 6px; border-radius:5px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); color:#e2e8f0;"><strong>${escapeHtml(d.day)}:</strong> ${escapeHtml(d.plan)}</span>`).join('')}
+</div>
+</div>
+      `;
 
       const stepBarHtml = `
 <div style="margin-top:10px; padding:9px 11px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:9px;">
@@ -3137,6 +3490,7 @@ function generateWorkoutFromGearAndGoal() {
 
             ${restrictionBannerHtml}
             ${stepBarHtml}
+            ${weeklyScorecardHtml}
             ${intradayEveningHtml}
             ${plateauDualHtml}
 
@@ -3205,6 +3559,7 @@ function generateWorkoutFromGearAndGoal() {
 </div>
 
             ${stepBarHtml}
+            ${weeklyScorecardHtml}
             ${intradayEveningHtml}
             ${plateauDualHtml}
 
@@ -3272,6 +3627,7 @@ function generateWorkoutFromGearAndGoal() {
 
             ${restrictionBannerHtml}
             ${stepBarHtml}
+            ${weeklyScorecardHtml}
             ${intradayEveningHtml}
             ${plateauDualHtml}
             ${ctaButtonsHtml}

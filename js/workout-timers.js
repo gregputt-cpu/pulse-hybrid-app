@@ -172,6 +172,7 @@
       syncSessionToBackend(summary);
       localStorage.removeItem('pulse_active_session');
       sessionLoggedSets = {};
+      if (typeof sessionExerciseEfforts !== 'undefined') sessionExerciseEfforts = {};
 
       showToast(`🏆 Workout logged! Autoregulation state saved. ~${sessionCalories} kcal added to today's fuel budget!`);
       try {

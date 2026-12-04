@@ -1064,6 +1064,7 @@
     function resetActiveSession() {
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
       sessionLoggedSets = {};
+      if (typeof sessionExerciseEfforts !== 'undefined') sessionExerciseEfforts = {};
       localStorage.removeItem('pulse_active_session');
       renderCurrentExercise();
       beep(450, 0.1);

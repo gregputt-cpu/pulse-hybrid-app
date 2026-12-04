@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PULSE • Hybrid Athlete OS</title>
-  <link rel="manifest" href="/manifest.json?v=6.16">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=6.16">
-  <link rel="apple-touch-icon" href="/icon-192.png?v=6.16">
+  <link rel="manifest" href="/manifest.json?v=6.17">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=6.17">
+  <link rel="apple-touch-icon" href="/icon-192.png?v=6.17">
   <meta name="theme-color" content="#06080e">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/styles.css?v=6.16">
+  <link rel="stylesheet" href="./css/styles.css?v=6.17">
 </head>
 <body>
 
@@ -45,7 +45,7 @@
       </svg>
     </div>
     <div style="font-family:'Space Grotesk',sans-serif; font-size:24px; font-weight:700; letter-spacing:0.22em; color:#fff; margin-top:16px; text-shadow:0 0 18px rgba(0,229,255,0.45);">PULSE</div>
-    <div style="font-size:10.5px; font-weight:700; letter-spacing:0.24em; color:#00e5ff; margin-top:4px;">HYBRID ATHLETE OS • v6.16</div>
+    <div style="font-size:10.5px; font-weight:700; letter-spacing:0.24em; color:#00e5ff; margin-top:4px;">HYBRID ATHLETE OS • v6.17</div>
   </div>
 
   <div class="app-screen">
@@ -409,6 +409,7 @@
               <span style="color:var(--lime);font-weight:800;" id="exRestTarget">Rest: 90s</span>
             </div>
             <div id="exPlateCalcRow" class="plate-calc-pill" style="display:none;"></div>
+            <div id="exLastPerfRow" style="display:none; margin:4px 0; font-size:11px; color:var(--text-secondary); font-family:var(--font-mono);"></div>
             <div id="exProgressionBadge" style="display:none; margin:5px 0; padding:6px 10px; border-radius:8px; font-size:11px; font-weight:800; line-height:1.35;"></div>
             <div id="exJointSwapBanner" style="display:none; margin:6px 0; padding:7px 10px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.38); color:#fcd34d; font-size:11px; font-weight:700; line-height:1.35;"></div>
 
@@ -427,6 +428,7 @@
 
             <div id="setWarmupToolbar" style="display:none; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;"></div>
             <div class="set-rows-container" id="setRows"></div>
+            <div id="exEffortRow" style="display:none; margin:6px 0; padding:6px 9px; border-radius:8px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;"></div>
 
             <div class="autoreg-banner" id="autoregBanner">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -743,6 +745,7 @@
 
           <!-- 4. EVENING MACRO & PROTEIN GAP CLOSER -->
           <div id="macroGapCloserCard"></div>
+          <div id="eveningMndCloseoutCard"></div>
 
         </div>
 
@@ -994,6 +997,7 @@
         <div id="postRefeedScaleShield"></div>
         <div id="biometricSparklinesCard" class="card" style="padding:12px 14px;"></div>
         <div id="recompSprintCard" class="card" style="display:none;"></div>
+        <div id="weeklyCoachReviewCard" class="card"></div>
         <div id="adaptiveTdeeCard" class="card"></div>
         <div id="acwrDeloadCard" class="card"></div>
         <div id="autonomicBodySummaryCard" class="card" style="display:none;"></div>
@@ -1372,6 +1376,28 @@
             </div>
 
           </div>
+
+          <details data-details-key="equip_plate_inventory" style="margin-top:10px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.08); border-radius:10px; overflow:hidden;">
+            <summary style="padding:8px 10px; cursor:pointer; font-size:11.5px; font-weight:800; color:#fff; display:flex; justify-content:space-between; align-items:center; list-style:none;">
+              <span>🏋️ Home Gym Plate Inventory</span>
+              <span id="plateInventorySummaryBadge" style="font-size:10.5px; color:var(--text-muted); font-weight:700;">Default Plates</span>
+            </summary>
+            <div style="padding:8px 10px; border-top:1px solid rgba(255,255,255,0.06); display:flex; flex-direction:column; gap:8px;">
+              <label style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11.5px; color:#e2e8f0; cursor:pointer;">
+                <span>Use exact owned plate pairs in plate calc</span>
+                <input type="checkbox" id="plateInventoryEnabled" onchange="togglePlateInventoryEnabled(this.checked)" style="accent-color:var(--primary); width:16px; height:16px; cursor:pointer;">
+              </label>
+              <div id="plateInventoryPairsGrid" style="display:grid; grid-template-columns:repeat(2, 1fr); gap:6px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:7px; padding:4px 7px; font-size:11px;"><span>25kg pair</span><span style="display:inline-flex; align-items:center; gap:5px;"><button type="button" onclick="stepPlateInventoryPair(25, -1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">−</button><strong id="platePairVal_25" style="min-width:14px;text-align:center;">0</strong><button type="button" onclick="stepPlateInventoryPair(25, 1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">+</button></span></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:7px; padding:4px 7px; font-size:11px;"><span>20kg pair</span><span style="display:inline-flex; align-items:center; gap:5px;"><button type="button" onclick="stepPlateInventoryPair(20, -1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">−</button><strong id="platePairVal_20" style="min-width:14px;text-align:center;">2</strong><button type="button" onclick="stepPlateInventoryPair(20, 1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">+</button></span></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:7px; padding:4px 7px; font-size:11px;"><span>15kg pair</span><span style="display:inline-flex; align-items:center; gap:5px;"><button type="button" onclick="stepPlateInventoryPair(15, -1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">−</button><strong id="platePairVal_15" style="min-width:14px;text-align:center;">1</strong><button type="button" onclick="stepPlateInventoryPair(15, 1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">+</button></span></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:7px; padding:4px 7px; font-size:11px;"><span>10kg pair</span><span style="display:inline-flex; align-items:center; gap:5px;"><button type="button" onclick="stepPlateInventoryPair(10, -1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">−</button><strong id="platePairVal_10" style="min-width:14px;text-align:center;">1</strong><button type="button" onclick="stepPlateInventoryPair(10, 1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">+</button></span></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:7px; padding:4px 7px; font-size:11px;"><span>5kg pair</span><span style="display:inline-flex; align-items:center; gap:5px;"><button type="button" onclick="stepPlateInventoryPair(5, -1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">−</button><strong id="platePairVal_5" style="min-width:14px;text-align:center;">1</strong><button type="button" onclick="stepPlateInventoryPair(5, 1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">+</button></span></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:7px; padding:4px 7px; font-size:11px;"><span>2.5kg pair</span><span style="display:inline-flex; align-items:center; gap:5px;"><button type="button" onclick="stepPlateInventoryPair(2.5, -1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">−</button><strong id="platePairVal_2.5" style="min-width:14px;text-align:center;">1</strong><button type="button" onclick="stepPlateInventoryPair(2.5, 1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">+</button></span></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:7px; padding:4px 7px; font-size:11px;"><span>1.25kg pair</span><span style="display:inline-flex; align-items:center; gap:5px;"><button type="button" onclick="stepPlateInventoryPair(1.25, -1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">−</button><strong id="platePairVal_1.25" style="min-width:14px;text-align:center;">1</strong><button type="button" onclick="stepPlateInventoryPair(1.25, 1)" style="width:20px;height:20px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:#fff;cursor:pointer;">+</button></span></div>
+              </div>
+            </div>
+          </details>
         </div>
 
         <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:6px;">
@@ -1391,7 +1417,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <div>
             <strong style="font-size:15px; font-weight:800; color:#fff;">PULSE Settings</strong>
-            <div style="font-size:11.5px; color:var(--text-muted); margin-top:1px;">Hybrid Athlete OS • v6.16</div>
+            <div style="font-size:11.5px; color:var(--text-muted); margin-top:1px;">Hybrid Athlete OS • v6.17</div>
           </div>
           <span class="btn-modal-close" onclick="closeQuickSettingsModal()" style="cursor:pointer; font-size:18px; color:var(--text-muted); padding:2px 6px;">✕</span>
         </div>
@@ -2344,15 +2370,15 @@
   </div>
 
   <!-- JAVASCRIPT LOGIC -->
-  <script src="./js/state.js?v=6.16"></script>
-  <script src="./js/workout-catalog.js?v=6.16"></script>
-  <script src="./js/workout-verdict.js?v=6.16"></script>
-  <script src="./js/workout-player.js?v=6.16"></script>
-  <script src="./js/workout-timers.js?v=6.16"></script>
-  <script src="./js/charts.js?v=6.16"></script>
-  <script src="./js/fuel-engine.js?v=6.16"></script>
-  <script src="./js/telemetry.js?v=6.16"></script>
-  <script src="./js/diagnostics.js?v=6.16"></script>
-  <script src="./js/autonomic-tracker.js?v=6.16"></script>
+  <script src="./js/state.js?v=6.17"></script>
+  <script src="./js/workout-catalog.js?v=6.17"></script>
+  <script src="./js/workout-verdict.js?v=6.17"></script>
+  <script src="./js/workout-player.js?v=6.17"></script>
+  <script src="./js/workout-timers.js?v=6.17"></script>
+  <script src="./js/charts.js?v=6.17"></script>
+  <script src="./js/fuel-engine.js?v=6.17"></script>
+  <script src="./js/telemetry.js?v=6.17"></script>
+  <script src="./js/diagnostics.js?v=6.17"></script>
+  <script src="./js/autonomic-tracker.js?v=6.17"></script>
 </body>
 </html>

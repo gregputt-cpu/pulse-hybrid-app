@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.16`), `index.html missing ./${s}?v=6.16`);
+        assert(indexHtml.includes(`./${s}?v=6.17`), `index.html missing ./${s}?v=6.17`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.16'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.16'), 'index.html boot splash must display v6.16');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.16'), 'index.html Settings modal must display v6.16');
+      assert(indexHtml.includes('./css/styles.css?v=6.17'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.17'), 'index.html boot splash must display v6.17');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.17'), 'index.html Settings modal must display v6.17');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.16-20261204');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.17-20261204');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.16-20261204');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.17-20261204');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3125,6 +3125,155 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [32] v6.16 Station Flow, 35m Mode, 7D Check-In, Recomp Sprint, Cleanup & Progression Cue');
+    }
+
+    // [33] v6.17 Plate Inventory, Landmine Math, Transition Diff, Last-Session Memory, DOMS/RPE, Scorecard, Closeout & Coach Review
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+
+      // 1. Custom Plate Inventory toggle + Landmine sleeve + Barbell transition diff
+      assert.deepStrictEqual(Array.from(app.ctx.computeBarbellPlatesPerSide(95, 20).plates), [20, 15, 2.5]);
+      app.ctx.togglePlateInventoryEnabled(true);
+      app.ctx.savePlateInventoryConfig({
+        enabled: true,
+        pairs: { '25': 0, '20': 1, '15': 0, '10': 2, '5': 1, '2.5': 1, '1.25': 1 }
+      });
+      const adaptedRes = app.ctx.computeBarbellPlatesPerSide(95, 20);
+      const adaptedPlates = Array.from(adaptedRes.plates);
+      assert(!adaptedPlates.includes(15), `Custom inventory without 15kg pairs must adapt: ${JSON.stringify(adaptedRes)}`);
+      assert.deepStrictEqual(adaptedPlates, [20, 10, 5, 2.5]);
+      app.ctx.togglePlateInventoryEnabled(false);
+      assert.deepStrictEqual(Array.from(app.ctx.computeBarbellPlatesPerSide(95, 20).plates), [20, 15, 2.5]);
+
+      const lmPlates = app.ctx.computeLandminePlates(27.5);
+      const lmList = Array.from(Array.isArray(lmPlates) ? lmPlates : (lmPlates && lmPlates.plates) || []);
+      assert.deepStrictEqual(lmList, [20, 5, 2.5]);
+
+      const diff = app.ctx.computePlateTransitionDiff([20, 10], [20, 15, 2.5]);
+      assert(diff && (Array.isArray(diff.remove) || Array.isArray(diff.removed)), 'computePlateTransitionDiff must return remove array');
+      const remArr = Array.from(diff.remove || diff.removed || []);
+      const addArr = Array.from(diff.add || diff.added || []);
+      assert(remArr.includes(10) && addArr.includes(15) && addArr.includes(2.5), `Unexpected diff: ${JSON.stringify(diff)}`);
+
+      // Exercise player last-session memory + swap transition + 1-tap effort (grinder holds weight without touching sessionLoggedSets)
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [
+          {
+            id: 'hist_bench_1',
+            date: '2026-12-01T08:15:00',
+            details: {
+              barbell_bench_press_1: { logged: true, weight: 60, reps: 8, is_warmup: false },
+              barbell_bench_press_2: { logged: true, weight: 62.5, reps: 8, effort: 'solid' }
+            }
+          }
+        ];
+        sessionLoggedSets = {};
+        sessionExerciseEfforts = {};
+      `);
+      const lastBench = app.ctx.getLastPerformanceForExercise('barbell_bench_press');
+      assert(lastBench && lastBench.topWeight === 62.5 && lastBench.setsText.includes('62.5'), `Unexpected last perf: ${JSON.stringify(lastBench)}`);
+
+      const baseCueSets = Object.keys(app.eval('sessionLoggedSets')).length;
+      app.ctx.setExerciseEffort('barbell_bench_press', 'grinder');
+      assert.strictEqual(Object.keys(app.eval('sessionLoggedSets')).length, baseCueSets, 'setExerciseEffort must not pollute sessionLoggedSets');
+      app.eval(`
+        sessionLoggedSets.barbell_bench_press_1 = { logged: true, weight: 62.5, reps: 8, is_warmup: false };
+        sessionLoggedSets.barbell_bench_press_2 = { logged: true, weight: 62.5, reps: 8, is_warmup: false };
+      `);
+      const grinderCue = app.ctx.getExerciseProgressionCue({ id: 'barbell_bench_press', setsCount: 2, targetReps: 8, targetWeight: 62.5 });
+      assert(grinderCue && grinderCue.tone === 'deload' && grinderCue.text.includes('Hold 62.5kg'), `Grinder effort must hold weight instead of bumping: ${JSON.stringify(grinderCue)}`);
+      app.ctx.setExerciseEffort('barbell_bench_press', 'smooth');
+      const smoothCue = app.ctx.getExerciseProgressionCue({ id: 'barbell_bench_press', setsCount: 2, targetReps: 8, targetWeight: 62.5 });
+      assert(smoothCue && smoothCue.tone !== 'deload' && smoothCue.text.includes('+2.5kg'), `Smooth effort should progress weight: ${JSON.stringify(smoothCue)}`);
+
+      app.eval(`
+        athleteInjuries = { lumbar: false, shoulders: false, knees: false, elbows: false, wrists: false, ankles: false };
+      `);
+      app.ctx.applyEquipmentProfile('barbell');
+      app.ctx.loadDailyArchetype('option_a');
+      app.eval('currentExIdx = Math.max(0, activeWorkoutPlan.findIndex(x => x.id === "barbell_bench_press"));');
+      app.ctx.renderCurrentExercise();
+      const exCurId = app.eval('activeWorkoutPlan[currentExIdx] && activeWorkoutPlan[currentExIdx].id');
+      const lastPerfText = app.document.getElementById('exLastPerfRow').innerText;
+      assert(exCurId === 'barbell_bench_press' && lastPerfText.includes('62.5kg') && lastPerfText.includes('8'), `Last perf row missing stats (exCur=${exCurId}): ${lastPerfText}`);
+      const plateCalcHtml = app.document.getElementById('exPlateCalcRow').innerText || app.document.getElementById('exPlateCalcRow').innerHTML;
+      assert(plateCalcHtml.length > 0, 'Plate calculator row must render for barbell bench');
+
+      // 2. Muscle-specific DOMS routing under Plan B (beat_up)
+      app.ctx.setTodayContext('feeling', 'beat_up');
+      app.ctx.toggleTodayDomsGroup('quads');
+      assert.deepStrictEqual(Array.from(app.ctx.getTodayDomsGroups()), ['quads']);
+      const domsVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(domsVerdict.mode, 'upper_push_pull', `Lower-only DOMS under beat_up should route to upper_push_pull, got ${JSON.stringify(domsVerdict)}`);
+      app.ctx.toggleTodayDomsGroup('quads'); // clear
+      assert.deepStrictEqual(Array.from(app.ctx.getTodayDomsGroups()), []);
+      const clearedVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert(clearedVerdict.mode === 'active_conditioning' || clearedVerdict.mode === 'liss_cardio' || clearedVerdict.mode === 'mobility_stretch', `Clearing DOMS restores standard Plan B recovery routing, got ${clearedVerdict.mode}`);
+
+      // 3. Zero-guilt Weekly Hybrid Scorecard & 3-day lookahead
+      const scorecard = app.ctx.computeWeeklyHybridScorecard(domsVerdict);
+      assert(scorecard && typeof scorecard.scorePct === 'number' && Array.isArray(scorecard.lookahead) && scorecard.lookahead.length === 3, `Unexpected scorecard: ${JSON.stringify(scorecard)}`);
+      app.ctx.renderTodayTrainingRecommendations();
+      const todayRecHtml = app.document.getElementById('todayTrainingDynamicSlot').innerHTML;
+      assert(todayRecHtml.includes('WEEKLY HYBRID SCORECARD') && todayRecHtml.includes('Week Score'), 'Today card must render Weekly Hybrid Scorecard & Week Score');
+
+      // 4. Personalized Evening MND Close-Out Helper (without breaking #macroGapCloserCard)
+      app.eval(`
+        window.PULSE_ANALYTICS_SUMMARY = Object.assign(window.PULSE_ANALYTICS_SUMMARY || {}, {
+          frequent_mnd_foods: [
+            { name: 'Skyr High Protein Yogurt 200g', cals: 130, p: 22, c: 8, f: 0.4, fiber: 0, sugar: 7.5, count: 6 },
+            { name: 'Whey Isolate Scoop 30g', cals: 115, p: 26, c: 1.5, f: 0.3, fiber: 0, sugar: 1.0, count: 4 }
+          ]
+        });
+      `);
+      app.ctx.renderMacroGapCloser(2500, 1900, 230, 175, 45, 5, false);
+      const beforeMacroGap = app.document.getElementById('macroGapCloserCard').innerHTML;
+      app.ctx.renderEveningMndCloseoutCard(2500, 1900, 230, 175, 42.5, { forceShow: true });
+      const afterMacroGap = app.document.getElementById('macroGapCloserCard').innerHTML;
+      assert.strictEqual(afterMacroGap, beforeMacroGap, 'Evening MND Close-Out must not alter #macroGapCloserCard');
+      const closeoutHtml = app.document.getElementById('eveningMndCloseoutCard').innerHTML;
+      assert(closeoutHtml.includes('Skyr High Protein Yogurt 200g') || closeoutHtml.includes('Whey Isolate Scoop 30g'), `Closeout card missing personal MND foods: ${closeoutHtml}`);
+
+      // 5. Weekly AI Coach Review card + refresh flow
+      const sampleReview = {
+        engine: 'gemini',
+        generated_at: '2026-12-04T08:00:00+00:00',
+        headline: 'Lean mass steady at 15.0% recomp pace',
+        highlights: ['Protein avg 239g/d across 7d', 'Strength 3/3 days hit'],
+        next_week_focus: ['Hold 2,750 kcal budget']
+      };
+      app.ctx.renderWeeklyCoachReviewCard(sampleReview);
+      const coachHtml = app.document.getElementById('weeklyCoachReviewCard').innerHTML;
+      assert(coachHtml.includes('Lean mass steady at 15.0% recomp pace') && coachHtml.includes('Next Week Focus') && coachHtml.includes('AI COACH'), `Unexpected Weekly Coach Review HTML: ${coachHtml}`);
+
+      const appFetch = createAppHarness();
+      appFetch.setFetchHandler(async (url) => {
+        if (String(url).includes('/api/coach/weekly-review')) {
+          return makeMockResponse(JSON.stringify({
+            success: true,
+            review: {
+              engine: 'deterministic',
+              generated_at: '2026-12-04T08:30:00+00:00',
+              headline: '80.9kg -> 15.0% target on track',
+              highlights: ['7 logged MND days', '2 workouts completed'],
+              next_week_focus: ['Target +1 upper session']
+            }
+          }), { status: 200 });
+        }
+        return makeMockResponse({ success: true }, { status: 200 });
+      });
+      try {
+        const fetchedReview = await appFetch.ctx.generateWeeklyCoachReview(true);
+        assert(fetchedReview && fetchedReview.headline.includes('80.9kg'), 'generateWeeklyCoachReview(true) must update from /api/coach/weekly-review');
+        assert(appFetch.document.getElementById('weeklyCoachReviewCard').innerHTML.includes('DATA BRIEF'));
+      } finally {
+        appFetch.localStorage.clear();
+        appFetch.cleanupTimers();
+      }
+
+      app.localStorage.clear();
+      console.log('PASS [33] v6.17 Plate Inventory, Landmine Math, Last-Session Memory, DOMS/RPE, Scorecard, Closeout & Coach Review');
     }
   } finally {
     app.cleanupTimers();

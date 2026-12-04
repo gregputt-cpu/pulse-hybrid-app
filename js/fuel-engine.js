@@ -471,6 +471,14 @@
 
       // 7.6. Evening Macro & Protein Gap Closer
       renderMacroGapCloser(totalBudget, cals, pTarget, prot);
+      _captureLocalMndFoods(myNetDiaryData.meals || {});
+      renderEveningMndCloseoutCard(
+        totalBudget,
+        cals,
+        pTarget,
+        prot,
+        Number(myNetDiaryData.totals.sugar_g ?? myNetDiaryData.totals.sugar ?? 0) || 0
+      );
 
       // 8. Synchronize Runway UI
       dailyLoggedCalories = cals;
@@ -2150,6 +2158,171 @@
           ${rowsHtml}
 </div>`;
     }
+
+    const MND_LOCAL_FREQ_KEY = 'pulse_mnd_recent_foods';
+    let _lastCloseoutFoodPicks = [];
+
+    function _captureLocalMndFoods(mealsObj) {
+      if (!mealsObj || typeof mealsObj !== 'object') return;
+      try {
+        const raw = localStorage.getItem(MND_LOCAL_FREQ_KEY);
+        const curArr = raw ? (JSON.parse(raw) || []) : [];
+        const byKey = new Map();
+        if (Array.isArray(curArr)) {
+          curArr.forEach(it => {
+            if (it && it.key) byKey.set(it.key, it);
+          });
+        }
+        ['breakfast', 'lunch', 'dinner', 'snacks'].forEach(cat => {
+          const items = (mealsObj[cat] && Array.isArray(mealsObj[cat].items)) ? mealsObj[cat].items : [];
+          items.forEach(it => {
+            if (!it || !it.name) return;
+            const nameStr = String(it.name).trim();
+            const normKey = nameStr.toLowerCase().replace(/\s+/g, ' ');
+            const cals = Math.round(Number(it.cals || 0));
+            const p = Math.round(Number(it.p || 0));
+            const c = Math.round(Number(it.c || 0));
+            const f = Math.round(Number(it.f || 0));
+            const sugar = Math.round((Number(it.sugar || 0)) * 10) / 10;
+            if (cals <= 0 && p <= 0) return;
+            const prev = byKey.get(normKey);
+            byKey.set(normKey, {
+              key: normKey,
+              name: nameStr.slice(0, 100),
+              cals,
+              p,
+              c,
+              f,
+              sugar,
+              count: prev ? Math.max(1, Number(prev.count || 1)) : 1
+            });
+          });
+        });
+        localStorage.setItem(MND_LOCAL_FREQ_KEY, JSON.stringify(Array.from(byKey.values()).slice(0, 40)));
+      } catch (e) {}
+    }
+
+    function getPersonalFrequentMndFoods() {
+      const merged = new Map();
+      const pushFood = (it) => {
+        if (!it || !it.name) return;
+        const nameStr = String(it.name).trim();
+        const key = (it.key || nameStr.toLowerCase().replace(/\s+/g, ' '));
+        const cals = Math.round(Number(it.cals || 0));
+        const p = Math.round(Number(it.p || 0));
+        if (cals <= 0 && p <= 0) return;
+        const prev = merged.get(key);
+        const nextCount = Number(it.count || 1);
+        if (!prev || nextCount >= (prev.count || 0)) {
+          merged.set(key, {
+            key,
+            name: nameStr,
+            cals,
+            p,
+            c: Math.round(Number(it.c || 0)),
+            f: Math.round(Number(it.f || 0)),
+            sugar: Number(it.sugar || 0) || 0,
+            count: Math.max(nextCount, prev ? (prev.count || 1) : 1)
+          });
+        }
+      };
+
+      const cloudFreq = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY && Array.isArray(window.PULSE_ANALYTICS_SUMMARY.frequent_mnd_foods))
+        ? window.PULSE_ANALYTICS_SUMMARY.frequent_mnd_foods
+        : [];
+      cloudFreq.forEach(pushFood);
+
+      try {
+        const raw = localStorage.getItem(MND_LOCAL_FREQ_KEY);
+        const localArr = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(localArr)) localArr.forEach(pushFood);
+      } catch (e) {}
+
+      const liveMeals = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.mnd_meals)
+        ? window.BAKED_LIVE_STATE.mnd_meals
+        : null;
+      if (liveMeals && typeof liveMeals === 'object') {
+        ['breakfast', 'lunch', 'dinner', 'snacks'].forEach(cat => {
+          const items = (liveMeals[cat] && Array.isArray(liveMeals[cat].items)) ? liveMeals[cat].items : [];
+          items.forEach(pushFood);
+        });
+      }
+
+      return Array.from(merged.values()).sort((a, b) => (b.count - a.count) || (b.p - a.p));
+    }
+    if (typeof window !== 'undefined') window.getPersonalFrequentMndFoods = getPersonalFrequentMndFoods;
+
+    function logPersonalCloseoutFood(idx) {
+      const item = _lastCloseoutFoodPicks[Number(idx)];
+      if (!item) return;
+      _appendSnackAndSync('snacks', item.name, item.cals, item.p, item.c, item.f);
+      if (typeof showToast === 'function') showToast(`✓ Logged "${item.name}" (+${item.p}g P, ${item.cals} kcal)`);
+      if (typeof beep === 'function') beep(780, 0.08);
+    }
+    if (typeof window !== 'undefined') window.logPersonalCloseoutFood = logPersonalCloseoutFood;
+
+    function renderEveningMndCloseoutCard(totalBudget, cals, pTarget, prot, sugarToday = 0, opts = {}) {
+      const card = document.getElementById('eveningMndCloseoutCard');
+      if (!card) return;
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+
+      const remCals = Math.round((Number(totalBudget) || 0) - (Number(cals) || 0));
+      const remProt = Math.max(0, Math.round((Number(pTarget) || 0) - (Number(prot) || 0)));
+      const sugarVal = Math.round(Number(sugarToday || 0) * 10) / 10;
+
+      let ukHour = 12;
+      try {
+        ukHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: 'numeric', hour12: false }).format(new Date()));
+      } catch (e) {}
+
+      const forceShow = Boolean(opts && opts.forceShow);
+      if (!forceShow && ukHour < 17 && remCals > 900) {
+        card.innerHTML = '';
+        return;
+      }
+
+      const personalPool = getPersonalFrequentMndFoods().filter(f => f.p >= 8 && f.cals > 0 && f.cals <= Math.max(250, remCals + 80));
+      const rankedPersonal = personalPool
+        .slice()
+        .sort((a, b) => {
+          const scoreA = (a.p / Math.max(1, a.cals)) * 100 - (a.sugar * 0.6) + Math.min(8, a.count) * 0.8;
+          const scoreB = (b.p / Math.max(1, b.cals)) * 100 - (b.sugar * 0.6) + Math.min(8, b.count) * 0.8;
+          return scoreB - scoreA;
+        })
+        .slice(0, 3);
+
+      const isUsingPersonal = rankedPersonal.length > 0;
+      const picks = isUsingPersonal
+        ? rankedPersonal
+        : MACRO_GAP_COMBOS.filter(it => it.cals <= Math.max(250, remCals + 60)).slice(0, 3).map(it => ({
+            name: it.name, cals: it.cals, p: it.p, c: it.c, f: it.f, sugar: 2, count: 0
+          }));
+      _lastCloseoutFoodPicks = picks;
+
+      const sugarTone = sugarVal > 75 ? '#fbbf24' : (sugarVal > 55 ? 'var(--cyan)' : '#34d399');
+      const sugarStatus = sugarVal > 75
+        ? `🍬 Today Sugar: ${sugarVal}g — keep final snack zero-added-sugar`
+        : `🍬 Today Sugar: ${sugarVal}g`;
+
+      card.innerHTML = `
+<div class="card" style="padding:12px 14px; border-color:rgba(139,92,246,0.32); background:rgba(15,23,42,0.85);">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+<strong style="font-size:12px; color:#c4b5fd; text-transform:uppercase; letter-spacing:0.05em;">🌙 Personal Evening Close-Out</strong>
+<span style="font-size:10.5px; font-weight:800; color:${remCals >= 0 ? 'var(--cyan)' : '#fbbf24'}; font-family:var(--font-mono);">${remCals >= 0 ? `${remCals} kcal left` : `+${Math.abs(remCals)} over`} • ${remProt}g P left</span>
+</div>
+<div style="font-size:11px; color:${sugarTone}; font-weight:700; margin-top:4px;">${esc(sugarStatus)}${isUsingPersonal ? ' • Pulled from your MND favorites' : ''}</div>
+${picks.map((it, idx) => `
+<div class="personal-closeout-row" style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 9px; background:var(--surface-elevated); border:1px solid var(--border); border-radius:8px; margin-top:6px;">
+<div style="min-width:0; flex:1;">
+<div style="font-size:12px; font-weight:700; color:#fff;">${esc(it.name)}${it.count > 1 ? ` <span style="font-size:10px; color:var(--text-muted);">(${it.count}× logged)</span>` : ''}</div>
+<div style="font-size:10.5px; color:var(--text-muted); font-family:var(--font-mono); margin-top:2px;">${it.cals} kcal • <strong style="color:var(--success);">${it.p}g P</strong> • ${it.c}g C • ${it.f}g F</div>
+</div>
+<button type="button" onclick="logPersonalCloseoutFood(${idx})" style="min-height:36px; min-width:58px; padding:0 10px; border-radius:7px; background:rgba(139,92,246,0.28); border:1px solid rgba(139,92,246,0.55); color:#fff; font-weight:800; font-size:11.5px; cursor:pointer;">+ Log</button>
+</div>
+`).join('')}
+</div>`;
+    }
+    if (typeof window !== 'undefined') window.renderEveningMndCloseoutCard = renderEveningMndCloseoutCard;
 
     function submitMndMealItem() {
       const cat = document.getElementById('mndMealCategory')?.value || 'snacks';

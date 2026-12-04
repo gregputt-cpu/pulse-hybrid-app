@@ -597,6 +597,18 @@ def build_analytics_summary(state: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             autonomic_summary = None
 
+    frequent_mnd_foods: List[Dict[str, Any]] = []
+    try:
+        raw_freq = db.get_kv("mnd_frequent_foods_v1")
+        if raw_freq:
+            parsed_freq = json.loads(raw_freq)
+            if isinstance(parsed_freq, list):
+                frequent_mnd_foods = [
+                    x for x in parsed_freq if isinstance(x, dict) and x.get("name")
+                ][:20]
+    except Exception:
+        frequent_mnd_foods = []
+
     return {
         "adaptive_tdee": adaptive_tdee,
         "overreaching": overreaching,
@@ -604,6 +616,7 @@ def build_analytics_summary(state: Dict[str, Any]) -> Dict[str, Any]:
         "strength_prs": strength_prs,
         "flex_refeed": flex_refeed,
         "autonomic": autonomic_summary,
+        "frequent_mnd_foods": frequent_mnd_foods,
     }
 
 
