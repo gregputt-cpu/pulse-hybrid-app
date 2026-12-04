@@ -1132,6 +1132,113 @@ def get_manual_activities(days: int = 35, conn: Optional[sqlite3.Connection] = N
     return results
 
 
+def _is_empty_ghost_session_payload(payload: Dict[str, Any], sets_logged_col: int = 0) -> bool:
+    if int(sets_logged_col or 0) > 0:
+        return False
+    if isinstance(payload.get("conditioningDrill"), dict) and payload.get("conditioningDrill"):
+        return False
+    if int(payload.get("setsLogged") or 0) > 0:
+        return False
+    details = payload.get("details")
+    if isinstance(details, dict) and details:
+        for v in details.values():
+            if isinstance(v, dict) and v.get("logged") is not False:
+                return False
+    return True
+
+
+def delete_workout_session(
+    session_id: Optional[str] = None,
+    session_date: Optional[str] = None,
+    conn: Optional[sqlite3.Connection] = None,
+) -> int:
+    sid = str(session_id or "").strip()
+    sdate = str(session_date or "").strip()
+    if not sid and not sdate:
+        return 0
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute("SELECT id, timestamp, payload_json FROM workout_sessions").fetchall()
+        to_delete: List[int] = []
+        for r in rows:
+            payload: Dict[str, Any] = {}
+            if r["payload_json"]:
+                try:
+                    parsed = json.loads(r["payload_json"])
+                    if isinstance(parsed, dict):
+                        payload = parsed
+                except Exception:
+                    payload = {}
+            matched = False
+            if sid:
+                if (
+                    str(r["id"]) == sid
+                    or str(payload.get("id") or "").strip() == sid
+                    or str(payload.get("client_event_id") or "").strip() == sid
+                ):
+                    matched = True
+            if not matched and sdate:
+                p_date = str(payload.get("date") or "").strip()
+                r_ts = str(r["timestamp"] or "").strip()
+                if len(sdate) <= 10:
+                    matched = p_date.startswith(sdate) or r_ts.startswith(sdate)
+                else:
+                    matched = (p_date == sdate) or (r_ts == sdate)
+            if matched:
+                to_delete.append(int(r["id"]))
+        if not to_delete:
+            return 0
+        placeholders = ",".join("?" for _ in to_delete)
+        cursor = active_conn.execute(f"DELETE FROM workout_sessions WHERE id IN ({placeholders})", to_delete)
+        return int(cursor.rowcount or 0)
+
+
+def delete_manual_activity(activity_id: str, conn: Optional[sqlite3.Connection] = None) -> int:
+    aid = str(activity_id or "").strip()
+    if not aid:
+        return 0
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        cursor = active_conn.execute("DELETE FROM manual_activities WHERE id = ?", (aid,))
+        removed = int(cursor.rowcount or 0)
+        if removed == 0:
+            rows = active_conn.execute("SELECT id, payload_json FROM manual_activities").fetchall()
+            for r in rows:
+                if not r["payload_json"]:
+                    continue
+                try:
+                    parsed = json.loads(r["payload_json"])
+                    if isinstance(parsed, dict) and str(parsed.get("client_event_id") or "").strip() == aid:
+                        cur2 = active_conn.execute("DELETE FROM manual_activities WHERE id = ?", (r["id"],))
+                        removed += int(cur2.rowcount or 0)
+                except Exception:
+                    continue
+        return removed
+
+
+def prune_empty_workout_sessions(conn: Optional[sqlite3.Connection] = None) -> int:
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute("SELECT id, sets_logged, payload_json FROM workout_sessions").fetchall()
+        to_delete: List[int] = []
+        for r in rows:
+            payload: Dict[str, Any] = {}
+            if r["payload_json"]:
+                try:
+                    parsed = json.loads(r["payload_json"])
+                    if isinstance(parsed, dict):
+                        payload = parsed
+                except Exception:
+                    continue
+            if _is_empty_ghost_session_payload(payload, int(r["sets_logged"] or 0)):
+                to_delete.append(int(r["id"]))
+        if not to_delete:
+            return 0
+        placeholders = ",".join("?" for _ in to_delete)
+        cursor = active_conn.execute(f"DELETE FROM workout_sessions WHERE id IN ({placeholders})", to_delete)
+        return int(cursor.rowcount or 0)
+
+
 def get_strength_pr_map(conn: Optional[sqlite3.Connection] = None) -> Dict[str, Dict[str, Any]]:
     _ensure_initialized()
     with _managed_conn(conn) as active_conn:

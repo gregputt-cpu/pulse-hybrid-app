@@ -1208,6 +1208,82 @@
       window.logWarmupSet = logWarmupSet;
     }
 
+    function getExerciseProgressionCue(ex) {
+      if (!ex || !ex.id) return null;
+      const exId = String(ex.id);
+      const setsCount = Number(ex.setsCount || 4);
+      const targetR = typeof ex.targetReps === 'number' ? ex.targetReps : (parseInt(String(ex.targetReps || ''), 10) || 8);
+      const rawTW = ex.targetWeight;
+      const isBw = (typeof rawTW === 'string' && /^(body|bw)/i.test(rawTW.trim())) || rawTW === 0 || rawTW === '0';
+      const targetW = typeof rawTW === 'number' ? rawTW : (_coerceSetWeightNumber(rawTW) || 0);
+
+      // 1. Check live current session completion across all 1..setsCount working sets
+      if (typeof sessionLoggedSets === 'object' && sessionLoggedSets && setsCount > 0) {
+        let allLogged = true;
+        let allClean = true;
+        let maxW = 0;
+        for (let s = 1; s <= setsCount; s++) {
+          const entry = sessionLoggedSets[`${exId}_${s}`];
+          if (!entry || !entry.logged) {
+            allLogged = false;
+            break;
+          }
+          if (entry.status === 'missed' || entry.is_warmup || Number(entry.reps || 0) < targetR) {
+            allClean = false;
+          }
+          const ew = _coerceSetWeightNumber(entry.weight);
+          if (!isNaN(ew) && ew > maxW) maxW = ew;
+        }
+        if (allLogged && allClean) {
+          if (isBw || maxW <= 0) {
+            return { tone: 'ready', text: `🏆 All ${setsCount} Sets Clean — Ready for +1 Rep (${targetR + 1} reps) Next Session!` };
+          }
+          const nextW = Math.round((maxW + 2.5) * 10) / 10;
+          return { tone: 'ready', text: `🏆 All ${setsCount} Sets Clean — Ready for +2.5kg (${nextW}kg) Next Session!` };
+        }
+      }
+
+      // 2. Check persisted strength_prescriptions
+      let rx = null;
+      try {
+        const raw = localStorage.getItem('pulse_strength_prescriptions');
+        if (raw) rx = (JSON.parse(raw) || {})[exId] || null;
+      } catch (e) {}
+      if (!rx && typeof window !== 'undefined' && window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.strength_prescriptions) {
+        rx = window.BAKED_LIVE_STATE.strength_prescriptions[exId] || null;
+      }
+      if (rx && typeof rx === 'object') {
+        const curW = _coerceSetWeightNumber(rx.weight);
+        const prevW = _coerceSetWeightNumber(rx.last_logged_weight);
+        if (rx.status === 'progressed' && !isBw && !isNaN(curW) && !isNaN(prevW) && curW > prevW) {
+          return { tone: 'progressed', text: `⬆ Progressed +${Math.round((curW - prevW) * 10) / 10}kg (${prevW}kg → ${curW}kg)` };
+        }
+        if (rx.status === 'deloaded' && !isBw && !isNaN(curW) && curW > 0) {
+          return { tone: 'deload', text: `🛡️ Deload Reset (${curW}kg) — Focus on crisp bar speed` };
+        }
+      }
+      return null;
+    }
+    if (typeof window !== 'undefined') window.getExerciseProgressionCue = getExerciseProgressionCue;
+
+    function _renderExerciseProgressionBadge(ex) {
+      const el = typeof document !== 'undefined' ? document.getElementById('exProgressionBadge') : null;
+      if (!el) return;
+      const cue = getExerciseProgressionCue(ex);
+      if (!cue) {
+        el.style.display = 'none';
+        el.innerText = '';
+        return;
+      }
+      const styles = {
+        ready: 'background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.45); color:#34d399;',
+        progressed: 'background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.38); color:var(--cyan);',
+        deload: 'background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.38); color:#fcd34d;'
+      };
+      el.style.cssText = `display:block; margin:5px 0; padding:6px 10px; border-radius:8px; font-size:11px; font-weight:800; line-height:1.35; ${styles[cue.tone] || styles.progressed}`;
+      el.innerText = cue.text;
+    }
+
     // EXERCISE STEPPER & AUTOREGULATION LOGGING
     function renderCurrentExercise() {
       if (!Array.isArray(activeWorkoutPlan) || activeWorkoutPlan.length === 0) return;
@@ -1319,6 +1395,16 @@
         core_carry: "Loaded Carry (Anti-Lateral Core)"
       };
       document.getElementById('movementFamilyTag').innerText = familyNames[ex.family] || "Functional";
+      const stationEl = document.getElementById('exStationTag');
+      if (stationEl) {
+        if (!isFlowOrCond && currentArchetypeKey === 'option_a' && typeof getHomeGymStation === 'function') {
+          stationEl.innerText = getHomeGymStation(ex).label;
+          stationEl.style.display = 'inline-block';
+        } else {
+          stationEl.style.display = 'none';
+          stationEl.innerText = '';
+        }
+      }
 
       const wLabel = typeof ex.targetWeight === 'number' ? `${ex.targetWeight}kg` : ex.targetWeight;
       document.getElementById('exTarget').innerText = fmt.isTimed
@@ -1346,7 +1432,8 @@
       if (swapBannerEl) {
         const planBanner = (typeof window !== 'undefined') ? window._activePlanRestrictionBanner : null;
         const perExSwap = ex && ex.jointSwapInfo ? ex.jointSwapInfo : null;
-        if ((planBanner && planBanner.message) || perExSwap) {
+        const retestInfo = ex && ex.lightRetestInfo ? ex.lightRetestInfo : null;
+        if ((planBanner && planBanner.message) || perExSwap || retestInfo) {
           const parts = [];
           if (planBanner && planBanner.message) {
             const switchBtn = (planBanner.type === 'flow_filtered')
@@ -1359,6 +1446,12 @@
               ? _formatJointDomainList(perExSwap.domains)
               : (Array.isArray(perExSwap.domains) ? perExSwap.domains.join(' / ') : 'Joint');
             parts.push(`<div>🛡️ Adapted for ${escapeHtml(domainText)} restriction • Replaced ${escapeHtml(perExSwap.replacedName || perExSwap.replacedId)}</div>`);
+          }
+          if (retestInfo) {
+            const domainText = (typeof _formatJointDomainList === 'function')
+              ? _formatJointDomainList(retestInfo.domains)
+              : (Array.isArray(retestInfo.domains) ? retestInfo.domains.join(' / ') : 'Joint');
+            parts.push(`<div style="color:#7dd3fc;">🧪 Graded Return-to-Load (70%): Testing ${escapeHtml(domainText)} tolerance — keep discomfort <= 2/10</div>`);
           }
           swapBannerEl.innerHTML = parts.join('');
           swapBannerEl.style.display = 'block';
@@ -1393,8 +1486,10 @@
           plateEl.style.display = 'none';
           plateEl.innerText = '';
         }
+        _renderExerciseProgressionBadge(null);
       } else {
         _updatePlateCalcForExercise(ex);
+        _renderExerciseProgressionBadge(ex);
       }
 
       const setRowsContainer = document.getElementById('setRows');
@@ -2447,6 +2542,7 @@
         currentRxMap[exId] = updatedRx;
         window.BAKED_LIVE_STATE.strength_prescriptions[exId] = updatedRx;
         localStorage.setItem('pulse_strength_prescriptions', JSON.stringify(currentRxMap));
+        _renderExerciseProgressionBadge(activeExObj || { id: exId, targetWeight: numTargetW, targetReps: targetR, setsCount: totalSetsCount });
         if (typeof renderStrengthProgressionChart === 'function') {
           renderStrengthProgressionChart({ force: true });
         }

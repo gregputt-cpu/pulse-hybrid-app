@@ -23,6 +23,7 @@ ALLOWED_PREF_KEYS = (
     "equipment_profile",
     "conditioning_progression",
     "pro_dial_macros",
+    "garmin_barbell_plate_only",
 )
 
 SCALAR_ENUM_PREF_KEYS = {

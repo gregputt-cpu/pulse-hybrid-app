@@ -1438,7 +1438,11 @@ class GarminSyncService:
                     seen_act_objs.add(id(act))
                     if act.get('source') != 'garmin_oauth' or not isinstance(act.get('exercise_sets'), list):
                         continue
-                    was_enriched = set_matcher.enrich_garmin_activity_with_pulse_sets(act, candidate_pulse_sessions)
+                    was_enriched = set_matcher.enrich_garmin_activity_with_pulse_sets(
+                        act,
+                        candidate_pulse_sessions,
+                        barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
+                    )
                     is_nat_strength = 'strength' in str(act.get('name') or '').lower()
                     cur_bio = str(((act.get('benefits') or {}).get('biomechanics')) or '').lower()
                     if is_nat_strength and (was_enriched or 'martial arts striking' in cur_bio):

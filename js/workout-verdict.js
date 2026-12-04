@@ -89,36 +89,110 @@
       return true;
     }
 
+    function _doesDomainRestrictExercise(exId, domain, inj, isKbFlow) {
+      const kbFlowJoints = isKbFlow ? KB_FLOW_CONTRAINDICATIONS[exId] : null;
+      if (isKbFlow) {
+        return kbFlowJoints ? kbFlowJoints.has(domain) : true;
+      }
+      if (JOINT_CONTRAINDICATIONS[domain] && JOINT_CONTRAINDICATIONS[domain].has(exId)) {
+        return true;
+      }
+      const constraintsMap = (inj.active_constraints && typeof inj.active_constraints === 'object') ? inj.active_constraints : null;
+      if (constraintsMap && constraintsMap[domain] && typeof constraintsMap[domain] === 'object') {
+        const c = constraintsMap[domain];
+        if (Array.isArray(c.restricted_exercise_ids) && c.restricted_exercise_ids.includes(exId)) {
+          return true;
+        }
+        if (Array.isArray(c.movement_restrictions)) {
+          for (const restr of c.movement_restrictions) {
+            const rSet = MOVEMENT_RESTRICTION_EXERCISES[restr];
+            if (rSet && rSet.has(exId)) return true;
+          }
+        }
+      }
+      return false;
+    }
+
     function getContraindicatingDomains(exOrId, injuries) {
       const inj = injuries || (typeof athleteInjuries !== 'undefined' ? athleteInjuries : null);
       if (!inj || typeof inj !== 'object') return [];
       const exId = typeof exOrId === 'string' ? exOrId : (exOrId && exOrId.id ? exOrId.id : '');
       if (!exId) return [];
       const isKbFlow = exId.startsWith('kb_flow_2h_') || exId.startsWith('kb_flow_1h_');
-      const constraintsMap = (inj.active_constraints && typeof inj.active_constraints === 'object') ? inj.active_constraints : null;
+      const isRed = Boolean(inj.last_diagnostic_summary && inj.last_diagnostic_summary.triage_level === 'red_seek_care');
+      const jointMeta = (inj.joint_meta && typeof inj.joint_meta === 'object') ? inj.joint_meta : null;
       const domains = [];
       for (const domain of Object.keys(JOINT_CONTRAINDICATIONS)) {
         if (!inj[domain]) continue;
-        const kbFlowJoints = isKbFlow ? KB_FLOW_CONTRAINDICATIONS[exId] : null;
-        const blockedByFlow = isKbFlow ? (kbFlowJoints ? kbFlowJoints.has(domain) : true) : false;
-        let blocked = blockedByFlow || JOINT_CONTRAINDICATIONS[domain].has(exId);
-        if (!blocked && constraintsMap && constraintsMap[domain] && typeof constraintsMap[domain] === 'object') {
-          const c = constraintsMap[domain];
-          if (Array.isArray(c.restricted_exercise_ids) && c.restricted_exercise_ids.includes(exId)) {
-            blocked = true;
-          } else if (Array.isArray(c.movement_restrictions)) {
-            for (const restr of c.movement_restrictions) {
-              const rSet = MOVEMENT_RESTRICTION_EXERCISES[restr];
-              if (rSet && rSet.has(exId)) {
-                blocked = true;
-                break;
-              }
-            }
-          }
+        const stage = (jointMeta && jointMeta[domain] && jointMeta[domain].stage) ? String(jointMeta[domain].stage) : 'restricted';
+        if (stage === 'light_retest' && !isRed) continue;
+        if (_doesDomainRestrictExercise(exId, domain, inj, isKbFlow)) {
+          domains.push(domain);
         }
-        if (blocked) domains.push(domain);
       }
       return domains;
+    }
+
+    function getLightRetestDomains(exOrId, injuries) {
+      const inj = injuries || (typeof athleteInjuries !== 'undefined' ? athleteInjuries : null);
+      if (!inj || typeof inj !== 'object') return [];
+      const isRed = Boolean(inj.last_diagnostic_summary && inj.last_diagnostic_summary.triage_level === 'red_seek_care');
+      if (isRed) return [];
+      const exId = typeof exOrId === 'string' ? exOrId : (exOrId && exOrId.id ? exOrId.id : '');
+      if (!exId) return [];
+      const isKbFlow = exId.startsWith('kb_flow_2h_') || exId.startsWith('kb_flow_1h_');
+      const jointMeta = (inj.joint_meta && typeof inj.joint_meta === 'object') ? inj.joint_meta : null;
+      if (!jointMeta) return [];
+      const domains = [];
+      for (const domain of Object.keys(JOINT_CONTRAINDICATIONS)) {
+        if (!inj[domain]) continue;
+        const stage = (jointMeta[domain] && jointMeta[domain].stage) ? String(jointMeta[domain].stage) : 'restricted';
+        if (stage !== 'light_retest') continue;
+        if (_doesDomainRestrictExercise(exId, domain, inj, isKbFlow)) {
+          domains.push(domain);
+        }
+      }
+      return domains;
+    }
+
+    const _RACK_BENCH_STATION_IDS = new Set([
+      'barbell_squat',
+      'barbell_bench_press',
+      'barbell_zercher_squat',
+      'barbell_z_press'
+    ]);
+    const _FLOOR_BAR_STATION_IDS = new Set([
+      'barbell_rdl',
+      'barbell_pendlay_row',
+      'barbell_floor_press',
+      'hip_thrust_weighted'
+    ]);
+    const _LANDMINE_STATION_IDS = new Set([
+      'landmine_press',
+      'landmine_row'
+    ]);
+
+    function getHomeGymStation(exOrId) {
+      const exObj = (exOrId && typeof exOrId === 'object') ? exOrId : null;
+      const exId = typeof exOrId === 'string' ? exOrId : (exObj && exObj.id ? String(exObj.id) : '');
+      if (_RACK_BENCH_STATION_IDS.has(exId)) {
+        return { order: 1, key: 'rack_bench', label: '🏋️ Rack / Bench' };
+      }
+      if (_FLOOR_BAR_STATION_IDS.has(exId)) {
+        return { order: 2, key: 'floor_bar', label: '🧱 Floor Bar' };
+      }
+      if (_LANDMINE_STATION_IDS.has(exId) || (exObj && Array.isArray(exObj.requiredGear) && exObj.requiredGear.includes('landmine'))) {
+        return { order: 3, key: 'landmine', label: '📐 Landmine' };
+      }
+      return { order: 4, key: 'zero_setup', label: '⚡ Zero Setup' };
+    }
+
+    function orderExercisesByStation(exercises) {
+      if (!Array.isArray(exercises) || exercises.length <= 1) return Array.isArray(exercises) ? exercises : [];
+      return exercises
+        .map((item, idx) => ({ item, idx, order: getHomeGymStation(item).order }))
+        .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.idx - b.idx))
+        .map((entry) => entry.item);
     }
 
     function isExerciseContraindicated(exOrId, injuries) {
@@ -264,6 +338,9 @@
       window.KB_FLOW_CONTRAINDICATIONS = KB_FLOW_CONTRAINDICATIONS;
       window._formatJointDomainList = _formatJointDomainList;
       window.getContraindicatingDomains = getContraindicatingDomains;
+      window.getLightRetestDomains = getLightRetestDomains;
+      window.getHomeGymStation = getHomeGymStation;
+      window.orderExercisesByStation = orderExercisesByStation;
       window.MOVEMENT_RESTRICTION_EXERCISES = MOVEMENT_RESTRICTION_EXERCISES;
       window.isExerciseContraindicated = isExerciseContraindicated;
       window.applyJointSafeSwaps = applyJointSafeSwaps;
@@ -341,7 +418,7 @@
       const kbSubMode = getKbSubMode();
       const verdict = (typeof computeTodayWorkoutVerdict === 'function') ? computeTodayWorkoutVerdict() : null;
       const todayTimeMode = (typeof getTodayTimeMode === 'function') ? getTodayTimeMode() : '45m';
-      const targetCount = todayTimeMode === '20m' ? 3 : 5;
+      const targetCount = todayTimeMode === '20m' ? 3 : (todayTimeMode === '35m' ? 4 : 5);
       if (typeof window !== 'undefined') {
         window._activePlanIsFallbackSequence = false;
         window._activePlanRestrictionBanner = null;
@@ -492,6 +569,10 @@
         plannedObjs = applyJointSafeSwaps(candidateObjs, targetCount, athleteInjuries, gCfg, swapOpts);
       }
 
+      if (currentArchetypeKey === 'option_a') {
+        plannedObjs = orderExercisesByStation(plannedObjs);
+      }
+
       activeWorkoutPlan = plannedObjs.map((ex) => {
         let modified = { ...ex };
         if (modified.targetWeight === undefined || modified.targetReps === undefined) {
@@ -507,6 +588,23 @@
 
         if (currentArchetypeKey === 'option_kb' && ex.format !== 'kb_flow' && Array.isArray(ex.requiredGear) && ex.requiredGear.includes('kb') && typeof gearConfig !== 'undefined' && gearConfig.kb && gearConfig.kb.weight) {
           modified.targetWeight = gearConfig.kb.weight;
+        }
+
+        const retestDomains = getLightRetestDomains(modified, (typeof athleteInjuries !== 'undefined' ? athleteInjuries : null));
+        if (retestDomains.length > 0 && modified.format !== 'kb_flow') {
+          const origW = modified.targetWeight;
+          if (typeof origW === 'number' && Number.isFinite(origW) && origW > 0) {
+            const scaledW = Math.max(2.5, Math.round((origW * 0.7) / 2.5) * 2.5);
+            modified.targetWeight = scaledW;
+            modified.lightRetestInfo = { domains: retestDomains, originalWeight: origW, scaledWeight: scaledW };
+          } else if (typeof modified.targetReps === 'number' && Number.isFinite(modified.targetReps) && modified.targetReps > 0) {
+            const origR = modified.targetReps;
+            const scaledR = Math.max(3, Math.round(origR * 0.75));
+            modified.targetReps = scaledR;
+            modified.lightRetestInfo = { domains: retestDomains, originalWeight: origW, scaledWeight: origW, originalReps: origR, scaledReps: scaledR };
+          } else {
+            modified.lightRetestInfo = { domains: retestDomains, originalWeight: origW, scaledWeight: origW };
+          }
         }
         return modified;
       });
@@ -2133,6 +2231,26 @@ function generateWorkoutFromGearAndGoal() {
       let workoutsLast4Days = 0;
       let todayLogged = false;
 
+      const _isShortPairedWarmup = (cand) => {
+        if (!cand) return false;
+        const dur = Number(cand.durationMin ?? cand.duration_min ?? 0);
+        if (!(dur > 0 && dur <= 12)) return false;
+        const nm = String(cand.name || cand.activity_type_key || '').toLowerCase();
+        if (nm.includes('strength')) return false;
+        const candDt = new Date(String(cand.rawDate || cand.date || '').replace(' ', 'T'));
+        if (isNaN(candDt.getTime())) return false;
+        const candEndMs = candDt.getTime() + dur * 60000;
+        return acts.some((other) => {
+          if (!other || other === cand || String(other.id || '') === String(cand.id || '')) return false;
+          const oDur = Number(other.durationMin ?? other.duration_min ?? 0);
+          if (oDur <= dur) return false;
+          const oDt = new Date(String(other.rawDate || other.date || '').replace(' ', 'T'));
+          if (isNaN(oDt.getTime())) return false;
+          const gapMin = (oDt.getTime() - candEndMs) / 60000;
+          return gapMin >= -2 && gapMin <= 15;
+        });
+      };
+
       acts.forEach(a => {
         if (!a) return;
         const dateStr = a.rawDate || a.date || '';
@@ -2154,11 +2272,12 @@ function generateWorkoutFromGearAndGoal() {
         const diffDays = Math.round((todayDateObj.getTime() - actDate.getTime()) / oneDayMs);
         const cal = a.calories || a.workout_calories || 0;
         const isRecoveryAct = _isLowIntensityRecoveryActivity(a);
+        const isWarmupPrecursor = _isShortPairedWarmup(a);
 
         if (diffDays >= 0 && diffDays < 3) {
           burn72h += cal;
         }
-        if (diffDays >= 0 && diffDays < 4 && !isRecoveryAct) {
+        if (diffDays >= 0 && diffDays < 4 && !isRecoveryAct && !isWarmupPrecursor) {
           workoutsLast4Days++;
         }
         if (diffDays === 0) {
@@ -2656,10 +2775,13 @@ function generateWorkoutFromGearAndGoal() {
               🤸 Bodyweight
 </button>
 <div style="width:1px; height:18px; background:rgba(255,255,255,0.15); margin:0 2px;"></div>
-<button type="button" class="header-pill-btn" onclick="setTodayContext('time', '20m')" style="min-height:30px; font-size:11px; padding:4px 10px; border-radius:6px; cursor:pointer; white-space:nowrap; ${t === '20m' ? pillActiveStyle : pillInactiveStyle}">
+<button type="button" class="header-pill-btn" onclick="setTodayContext('time', '20m')" style="min-height:30px; font-size:11px; padding:4px 8px; border-radius:6px; cursor:pointer; white-space:nowrap; ${t === '20m' ? pillActiveStyle : pillInactiveStyle}">
               ⏱ 20m
 </button>
-<button type="button" class="header-pill-btn" onclick="setTodayContext('time', '45m')" style="min-height:30px; font-size:11px; padding:4px 10px; border-radius:6px; cursor:pointer; white-space:nowrap; ${t === '45m' ? pillActiveStyle : pillInactiveStyle}">
+<button type="button" class="header-pill-btn" onclick="setTodayContext('time', '35m')" style="min-height:30px; font-size:11px; padding:4px 8px; border-radius:6px; cursor:pointer; white-space:nowrap; ${t === '35m' ? pillActiveStyle : pillInactiveStyle}">
+              ⏱ 35m
+</button>
+<button type="button" class="header-pill-btn" onclick="setTodayContext('time', '45m')" style="min-height:30px; font-size:11px; padding:4px 8px; border-radius:6px; cursor:pointer; white-space:nowrap; ${t === '45m' ? pillActiveStyle : pillInactiveStyle}">
               ⏱ 45m
 </button>
 </div>

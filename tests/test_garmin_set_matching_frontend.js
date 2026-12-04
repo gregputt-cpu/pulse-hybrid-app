@@ -507,7 +507,36 @@ async function run() {
   assert.strictEqual(alignedWu.annotatedSets[0].role, 'warmup');
   assert.strictEqual(alignedWu.annotatedSets[0].pulseSet.key, 'barbell_bench_press_wu1');
 
+  // [8] +20kg Barbell Plate-Only Offset in frontend alignGarminSetsWithPulse
+  const actPlateFe = {
+    id: 'garmin_plate_fe',
+    name: 'Strength_training',
+    rawDate: '2026-12-02 06:46:00',
+    date: '2026-12-02 06:46:00',
+    exercise_sets: [
+      { set_type: 'ACTIVE', reps: 8, weight: 32500, duration: 28 },
+      { set_type: 'REST', reps: null, weight: null, duration: 75 },
+      { set_type: 'ACTIVE', reps: 10, weight: 20000, duration: 25 }
+    ]
+  };
+  const sessPlateFe = {
+    id: 'sess_plate_fe',
+    date: '2026-12-02T07:20:00Z',
+    details: {
+      barbell_bench_press_1: { exercise_id: 'barbell_bench_press', set_num: 1, weight: 52.5, reps: 8, logged: true, time: '06:46' },
+      landmine_press_1: { exercise_id: 'landmine_press', set_num: 1, weight: 20, reps: 10, logged: true, time: '06:48' }
+    }
+  };
+  const alignedPlate = app.ctx.alignGarminSetsWithPulse(actPlateFe, sessPlateFe, { barbellPlateOnlyOffsetKg: 20 });
+  assert.strictEqual(alignedPlate.annotatedSets[0].weightKg, 52.5);
+  assert.strictEqual(alignedPlate.annotatedSets[0].barOffsetKg, 20);
+  assert.strictEqual(alignedPlate.annotatedSets[0].weightMismatch, null, 'Bench 32.5+20 should clear weightMismatch');
+  assert.strictEqual(alignedPlate.annotatedSets[1].weightKg, 20);
+  assert.strictEqual(alignedPlate.annotatedSets[1].barOffsetKg, 0, 'Landmine must not get +20kg offset');
+
+  app.eval('if (typeof skipRest === "function") skipRest(); if (restTimerInterval) { clearInterval(restTimerInterval); restTimerInterval = null; } if (typeof stopInlineTimer === "function") stopInlineTimer(); if (_appToastTimer) { clearTimeout(_appToastTimer); _appToastTimer = null; }');
   console.log('ALL GARMIN SET MATCHING FRONTEND TESTS PASSED');
+  process.exit(0);
 }
 
 run().catch((err) => {

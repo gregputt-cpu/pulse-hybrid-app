@@ -185,7 +185,8 @@
       fasting_timer_state: { lsKey: 'pulse_fasting_timer_state', json: true },
       equipment_profile: { lsKey: 'pulse_equipment_profile', json: true },
       conditioning_progression: { lsKey: 'pulse_conditioning_progression', json: true },
-      pro_dial_macros: { lsKey: 'pulse_pro_dial_macros', json: true }
+      pro_dial_macros: { lsKey: 'pulse_pro_dial_macros', json: true },
+      garmin_barbell_plate_only: { lsKey: 'pulse_garmin_barbell_plate_only', json: true }
     };
     const PULSE_PREF_TIMESTAMPS_KEY = 'pulse_pref_timestamps_v1';
 
@@ -267,6 +268,9 @@
           applyEquipmentProfile(val, callOpts);
         } else if (key === 'conditioning_progression' && typeof renderCurrentExercise === 'function') {
           renderCurrentExercise();
+        } else if (key === 'garmin_barbell_plate_only') {
+          if (typeof updateGarminPlateOnlyToggleUi === 'function') updateGarminPlateOnlyToggleUi();
+          if (typeof renderHistoryList === 'function') renderHistoryList();
         }
       } catch (e) {}
     }

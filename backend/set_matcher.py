@@ -1,3 +1,4 @@
+import json
 import math
 import re
 from datetime import datetime, timedelta
@@ -10,6 +11,40 @@ from time_utils import UK_TZ
 
 _SKIP_PULSE_PENALTY = -18.0
 _MAX_PAIR_CLOCK_DIST_SEC = 900.0
+_BARBELL_FULL_BAR_IDS = {
+    "barbell_squat",
+    "barbell_bench_press",
+    "barbell_rdl",
+    "barbell_pendlay_row",
+    "barbell_floor_press",
+    "barbell_zercher_squat",
+    "barbell_z_press",
+    "hip_thrust_weighted",
+}
+
+
+def _is_barbell_exercise_id(ex_id: Any) -> bool:
+    s = str(ex_id or "").strip().lower()
+    if not s or s.startswith(("landmine_", "kb_", "db_")):
+        return False
+    return s in _BARBELL_FULL_BAR_IDS
+
+
+def get_garmin_barbell_offset_kg(db_module: Any = None) -> float:
+    if db_module is None:
+        return 0.0
+    try:
+        raw = db_module.get_kv("client_preferences_v1")
+        if not raw:
+            return 0.0
+        parsed = json.loads(raw)
+        fields = parsed.get("fields") if isinstance(parsed, dict) else None
+        entry = fields.get("garmin_barbell_plate_only") if isinstance(fields, dict) else None
+        if isinstance(entry, dict) and entry.get("value") is True:
+            return 20.0
+    except Exception:
+        return 0.0
+    return 0.0
 
 
 def _coerce_weight_kg(raw_val: Any) -> float:
@@ -127,8 +162,22 @@ def collect_candidate_pulse_sessions(
     candidates: List[Dict[str, Any]] = []
     seen_keys = set()
 
+    def _has_logged_activity(sess: Dict[str, Any]) -> bool:
+        details = sess.get("details")
+        if isinstance(details, dict) and details:
+            for s in details.values():
+                if isinstance(s, dict) and s.get("logged") is not False:
+                    return True
+        if isinstance(sess.get("conditioningDrill"), dict):
+            return True
+        if int(sess.get("setsLogged") or 0) > 0:
+            return True
+        return False
+
     def _push(sess: Any) -> None:
         if not isinstance(sess, dict) or not sess.get("date"):
+            return
+        if not _has_logged_activity(sess):
             return
         k = str(sess.get("id") or sess.get("client_event_id") or sess.get("date") or "")
         if k and k in seen_keys:
@@ -186,9 +235,22 @@ def _select_matching_pulse_session(
     return best_sess
 
 
+def _effective_garmin_weight_kg(
+    raw_gw: float,
+    ex_id: Any,
+    offset_kg: float,
+    pulse_weight_kg: Optional[float] = None,
+) -> float:
+    if offset_kg > 0 and raw_gw > 0 and _is_barbell_exercise_id(ex_id):
+        if pulse_weight_kg is None or pulse_weight_kg >= offset_kg:
+            return round((raw_gw + offset_kg) * 10.0) / 10.0
+    return raw_gw
+
+
 def enrich_garmin_activity_with_pulse_sets(
     act: Dict[str, Any],
     sessions: List[Dict[str, Any]],
+    barbell_plate_only_offset_kg: float = 0.0,
 ) -> bool:
     if not isinstance(act, dict):
         return False
@@ -352,7 +414,12 @@ def enrich_garmin_activity_with_pulse_sets(
         else:
             score += 20.0
 
-        gw = g["weight_kg"]
+        gw = _effective_garmin_weight_kg(
+            g["weight_kg"],
+            p["exercise_id"],
+            barbell_plate_only_offset_kg,
+            p["weight_kg"],
+        )
         pw = p["weight_kg"]
         if gw == 0.0 and pw == 0.0:
             score += 30.0
@@ -463,7 +530,11 @@ def enrich_garmin_activity_with_pulse_sets(
                     grp["last_matched_idx"] = gi
 
     for grp in ordered_groups:
-        pos_w = sorted(g["weight_kg"] for _, g, _ in grp["working_sets"] if g["weight_kg"] > 0)
+        pos_w = sorted(
+            _effective_garmin_weight_kg(g["weight_kg"], grp["exercise_id"], barbell_plate_only_offset_kg, p["weight_kg"])
+            for _, g, p in grp["working_sets"]
+            if g["weight_kg"] > 0
+        )
         if pos_w:
             grp["working_weight_kg"] = pos_w[len(pos_w) // 2]
         elif grp["working_sets"]:
@@ -477,7 +548,13 @@ def enrich_garmin_activity_with_pulse_sets(
                 grp for grp in ordered_groups
                 if grp["working_sets"]
                 and grp["first_matched_idx"] < gi < grp["last_matched_idx"]
-                and (grp["working_weight_kg"] == 0.0 or abs(g["weight_kg"] - grp["working_weight_kg"]) <= 2.5)
+                and (
+                    grp["working_weight_kg"] == 0.0
+                    or abs(
+                        _effective_garmin_weight_kg(g["weight_kg"], grp["exercise_id"], barbell_plate_only_offset_kg, grp["working_weight_kg"])
+                        - grp["working_weight_kg"]
+                    ) <= 2.5
+                )
             ),
             None,
         )
@@ -492,7 +569,13 @@ def enrich_garmin_activity_with_pulse_sets(
             next_grp = next_candidates[0]
             has_intervening = any(matched_by_g[k] is not None for k in range(gi + 1, next_grp["first_matched_idx"]))
             wk_kg = next_grp["working_weight_kg"]
-            is_lighter = (g["weight_kg"] > 0 and wk_kg > 0 and g["weight_kg"] <= 0.78 * wk_kg) or (g["weight_kg"] == 0 and wk_kg > 0)
+            eff_unmatched_gw = _effective_garmin_weight_kg(
+                g["weight_kg"],
+                next_grp["exercise_id"],
+                barbell_plate_only_offset_kg,
+                wk_kg,
+            )
+            is_lighter = (g["weight_kg"] > 0 and wk_kg > 0 and eff_unmatched_gw <= 0.78 * wk_kg) or (g["weight_kg"] == 0 and wk_kg > 0)
             if not has_intervening and is_lighter:
                 roles[gi] = "warmup"
                 next_grp["warmup_sets"].append((gi, g))
@@ -514,24 +597,44 @@ def enrich_garmin_activity_with_pulse_sets(
         s["role"] = role
         p = matched_by_g[gi]
         if p is not None:
+            eff_gw = _effective_garmin_weight_kg(
+                g["weight_kg"],
+                p["exercise_id"],
+                barbell_plate_only_offset_kg,
+                p["weight_kg"],
+            )
+            applied_offset = barbell_plate_only_offset_kg if (eff_gw != g["weight_kg"]) else 0.0
             s["exercise_id"] = p["exercise_id"]
             s["exercise_name"] = p["exercise_name"]
             s["pulse_set_num"] = p["set_num"]
             s["pulse_weight_kg"] = p["weight_kg"]
             s["pulse_reps"] = p["reps"]
+            if applied_offset > 0:
+                s["garmin_bar_offset_kg"] = applied_offset
+                s["garmin_effective_weight_kg"] = eff_gw
+            else:
+                s.pop("garmin_bar_offset_kg", None)
+                s.pop("garmin_effective_weight_kg", None)
             if p["time_str"]:
                 s["pulse_time"] = p["time_str"]
             else:
                 s.pop("pulse_time", None)
-            if g["weight_kg"] > 0 and p["weight_kg"] > 0 and abs(g["weight_kg"] - p["weight_kg"]) > 2.5:
-                s["weight_mismatch"] = {"garmin_kg": g["weight_kg"], "pulse_kg": p["weight_kg"]}
+            if eff_gw > 0 and p["weight_kg"] > 0 and abs(eff_gw - p["weight_kg"]) > 2.5:
+                mismatch_obj: Dict[str, Any] = {
+                    "garmin_kg": eff_gw,
+                    "pulse_kg": p["weight_kg"],
+                }
+                if applied_offset > 0:
+                    mismatch_obj["garmin_raw_plates_kg"] = g["weight_kg"]
+                    mismatch_obj["bar_offset_kg"] = applied_offset
+                s["weight_mismatch"] = mismatch_obj
             else:
                 s.pop("weight_mismatch", None)
         elif gi in warmup_owner or gi in extra_owner:
             owner = warmup_owner.get(gi) or extra_owner[gi]
             s["exercise_id"] = owner["exercise_id"]
             s["exercise_name"] = owner["exercise_name"]
-            for stale_k in ("pulse_set_num", "pulse_weight_kg", "pulse_reps", "pulse_time", "weight_mismatch"):
+            for stale_k in ("pulse_set_num", "pulse_weight_kg", "pulse_reps", "pulse_time", "weight_mismatch", "garmin_bar_offset_kg", "garmin_effective_weight_kg"):
                 s.pop(stale_k, None)
         else:
             s.pop("exercise_id", None)
@@ -539,7 +642,7 @@ def enrich_garmin_activity_with_pulse_sets(
                 s["exercise_name"] = s["garmin_exercise_name"]
             else:
                 s.pop("exercise_name", None)
-            for stale_k in ("pulse_set_num", "pulse_weight_kg", "pulse_reps", "pulse_time", "weight_mismatch"):
+            for stale_k in ("pulse_set_num", "pulse_weight_kg", "pulse_reps", "pulse_time", "weight_mismatch", "garmin_bar_offset_kg", "garmin_effective_weight_kg"):
                 s.pop(stale_k, None)
 
     active_groups = [

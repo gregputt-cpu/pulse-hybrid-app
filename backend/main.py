@@ -1493,7 +1493,11 @@ def sync_session(payload: Dict[str, Any]):
                     continue
                 seen_act_objs.add(id(act))
                 if str(act.get("date") or "").startswith(date_str_day) and isinstance(act.get("exercise_sets"), list):
-                    if set_matcher.enrich_garmin_activity_with_pulse_sets(act, [entry]) and "strength" in str(act.get("name") or "").lower():
+                    if set_matcher.enrich_garmin_activity_with_pulse_sets(
+                    act,
+                    [entry],
+                    barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
+                ) and "strength" in str(act.get("name") or "").lower():
                         bio_title = f"{act.get('sub_title') or ''} {act.get('matched_exercises_summary') or ''}".strip()
                         act["benefits"] = benefits_engine.generate_benefits(
                             act.get("name") or "Strength_training",
@@ -1727,7 +1731,11 @@ def edit_session_set(payload: EditSessionSetPayload):
                 continue
             seen_act_objs.add(id(act))
             if str(act.get("date") or "").startswith(sess_date_str) and isinstance(act.get("exercise_sets"), list):
-                if set_matcher.enrich_garmin_activity_with_pulse_sets(act, candidate_sessions) and "strength" in str(act.get("name") or "").lower():
+                if set_matcher.enrich_garmin_activity_with_pulse_sets(
+                    act,
+                    candidate_sessions,
+                    barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
+                ) and "strength" in str(act.get("name") or "").lower():
                     bio_title = f"{act.get('sub_title') or ''} {act.get('matched_exercises_summary') or ''}".strip()
                     act["benefits"] = benefits_engine.generate_benefits(
                         act.get("name") or "Strength_training",
@@ -1749,6 +1757,137 @@ def edit_session_set(payload: EditSessionSetPayload):
         "session": target_sess,
         "updated_set": old_entry,
         "prescription": (state.get("strength_prescriptions") or {}).get(ex_id),
+        "state": state,
+    }
+
+
+class DeleteSessionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    activity_id: Optional[str] = None
+    session_id: Optional[str] = None
+    session_date: Optional[str] = None
+    prune_empty_ghosts: bool = False
+
+
+def _is_empty_ghost_session(sess: Any) -> bool:
+    if not isinstance(sess, dict):
+        return False
+    if isinstance(sess.get("conditioningDrill"), dict) and sess.get("conditioningDrill"):
+        return False
+    if int(sess.get("setsLogged") or 0) > 0:
+        return False
+    details = sess.get("details")
+    if isinstance(details, dict) and details:
+        for v in details.values():
+            if isinstance(v, dict) and v.get("logged") is not False:
+                return False
+    return True
+
+
+@app.post("/api/session/delete")
+def delete_session_or_activity(payload: DeleteSessionPayload):
+    act_id = str(payload.activity_id or "").strip() or None
+    sess_id = str(payload.session_id or "").strip() or None
+    sess_date = str(payload.session_date or "").strip() or None
+    prune_ghosts = bool(payload.prune_empty_ghosts)
+
+    if not act_id and not sess_id and not sess_date and not prune_ghosts:
+        raise HTTPException(status_code=422, detail="Provide activity_id, session_id, session_date, or prune_empty_ghosts=true")
+
+    removed_activities = 0
+    removed_sessions = 0
+    pruned_ghosts = 0
+
+    with state_store.state_lock(LIVE_STATE_PATH):
+        state = load_live_state(raise_on_corrupt=True)
+        garmin = state.setdefault("garmin", {})
+        today_uk = uk_today_str()
+        affected_today_cals = 0
+
+        if act_id:
+            for lst_key in ("today_activities", "recent_activities"):
+                orig_list = garmin.get(lst_key)
+                if not isinstance(orig_list, list):
+                    continue
+                kept = []
+                for a in orig_list:
+                    if isinstance(a, dict) and str(a.get("id") or "").strip() == act_id:
+                        if lst_key == "today_activities":
+                            affected_today_cals += int(round(float(a.get("calories") or 0)))
+                        if lst_key == "recent_activities":
+                            removed_activities += 1
+                        continue
+                    kept.append(a)
+                garmin[lst_key] = kept
+            try:
+                db.delete_manual_activity(act_id)
+            except Exception as exc:
+                logger.warning(f"Could not delete manual activity {act_id} from db: {exc}")
+            if affected_today_cals > 0:
+                garmin["active_calories"] = max(0, int(garmin.get("active_calories") or 0) - affected_today_cals)
+                analytics_service.recalculate_nutrition(state, today_uk)
+
+        history = state.get("session_history")
+        if not isinstance(history, list):
+            history = []
+
+        if sess_id or sess_date:
+            new_history = []
+            for entry in history:
+                if not isinstance(entry, dict):
+                    continue
+                e_id = str(entry.get("id") or "").strip()
+                e_cid = str(entry.get("client_event_id") or "").strip()
+                e_date = str(entry.get("date") or "").strip()
+                matched = False
+                if sess_id and (e_id == sess_id or e_cid == sess_id):
+                    matched = True
+                elif sess_date and not sess_id:
+                    matched = e_date.startswith(sess_date) if len(sess_date) <= 10 else (e_date == sess_date)
+                if matched:
+                    removed_sessions += 1
+                else:
+                    new_history.append(entry)
+            history = new_history
+            try:
+                db.delete_workout_session(session_id=sess_id, session_date=sess_date)
+            except Exception as exc:
+                logger.warning(f"Could not delete workout session from db: {exc}")
+
+        if prune_ghosts:
+            kept_history = []
+            for entry in history:
+                if _is_empty_ghost_session(entry):
+                    pruned_ghosts += 1
+                else:
+                    kept_history.append(entry)
+            history = kept_history
+            try:
+                db.prune_empty_workout_sessions()
+            except Exception as exc:
+                logger.warning(f"Could not prune empty workout sessions from db: {exc}")
+
+        state["session_history"] = history
+        last_ws = state.get("last_workout_session")
+        if isinstance(last_ws, dict):
+            last_id = str(last_ws.get("id") or "").strip()
+            last_cid = str(last_ws.get("client_event_id") or "").strip()
+            last_date = str(last_ws.get("date") or "").strip()
+            last_removed = (
+                (sess_id and (last_id == sess_id or last_cid == sess_id))
+                or (sess_date and not sess_id and (last_date.startswith(sess_date) if len(sess_date) <= 10 else last_date == sess_date))
+                or (prune_ghosts and _is_empty_ghost_session(last_ws))
+            )
+            if last_removed:
+                state["last_workout_session"] = history[0] if history else None
+
+        save_live_state(state)
+
+    return {
+        "success": True,
+        "removed_sessions": removed_sessions,
+        "removed_activities": removed_activities,
+        "pruned_ghosts": pruned_ghosts,
         "state": state,
     }
 
@@ -1844,6 +1983,7 @@ _INJURY_ALLOWED_KEYS = set(_INJURY_JOINT_KEYS) | {
     "chronic_profile",
     "active_constraints",
     "last_diagnostic_summary",
+    "joint_meta",
     "updated_at_ms",
 }
 
@@ -1911,6 +2051,31 @@ def _sanitize_injuries_payload(payload: Any) -> Dict[str, Any]:
                 "expires_hint_hours": int(exp_h) if isinstance(exp_h, (int, float)) and not isinstance(exp_h, bool) and exp_h >= 0 else 72,
             }
         cleaned["active_constraints"] = ac_clean
+
+    if isinstance(raw.get("joint_meta"), dict):
+        jm_clean: Dict[str, Dict[str, Any]] = {}
+        for j, entry in raw["joint_meta"].items():
+            if j not in _INJURY_JOINT_KEYS or not isinstance(entry, dict) or not cleaned[j]:
+                continue
+            raw_since = entry.get("since_ms")
+            since_ms = (
+                int(raw_since)
+                if isinstance(raw_since, (int, float)) and not isinstance(raw_since, bool) and math.isfinite(float(raw_since)) and raw_since >= 0
+                else int(cleaned["updated_at_ms"])
+            )
+            raw_stage = str(entry.get("stage") or "restricted").strip().lower()
+            stage = raw_stage if raw_stage in ("restricted", "light_retest") else "restricted"
+            raw_snooze = entry.get("snoozed_until_ms")
+            snoozed_until_ms = (
+                int(raw_snooze)
+                if isinstance(raw_snooze, (int, float)) and not isinstance(raw_snooze, bool) and math.isfinite(float(raw_snooze)) and raw_snooze >= 0
+                else None
+            )
+            jm_item: Dict[str, Any] = {"since_ms": since_ms, "stage": stage}
+            if snoozed_until_ms is not None:
+                jm_item["snoozed_until_ms"] = snoozed_until_ms
+            jm_clean[j] = jm_item
+        cleaned["joint_meta"] = jm_clean
 
     if "last_diagnostic_summary" in raw:
         lds = raw.get("last_diagnostic_summary")
@@ -2265,8 +2430,8 @@ class ClientPreferencesPayload(BaseModel):
     @field_validator("fields")
     @classmethod
     def _validate_fields(cls, v: Dict[str, PreferenceFieldEntry]) -> Dict[str, PreferenceFieldEntry]:
-        if len(v) > 9:
-            raise ValueError("At most 9 preference fields allowed")
+        if len(v) > 12:
+            raise ValueError("At most 12 preference fields allowed")
         for key, entry in v.items():
             if key not in analytics_service.ALLOWED_PREF_KEYS:
                 raise ValueError(f"Unsupported preference key: {key}")
@@ -2274,6 +2439,9 @@ class ClientPreferencesPayload(BaseModel):
             if key in analytics_service.SCALAR_ENUM_PREF_KEYS:
                 if not isinstance(entry.value, str) or len(entry.value) > 40:
                     raise ValueError(f"Preference field {key} must be a string <= 40 chars")
+            if key == "garmin_barbell_plate_only":
+                if not isinstance(entry.value, bool):
+                    raise ValueError("garmin_barbell_plate_only must be a boolean")
             if key == "pro_dial_macros":
                 val = entry.value
                 if not isinstance(val, dict):
@@ -2358,6 +2526,40 @@ def update_preferences_state(payload: ClientPreferencesPayload):
                 uk_today_str(),
                 pref_fields=merged_prefs.get("fields", {}),
             )
+            save_live_state(state)
+
+        if resolutions.get("garmin_barbell_plate_only") == "accepted":
+            state = load_live_state(raise_on_corrupt=True)
+            plate_only = bool((merged_prefs.get("fields") or {}).get("garmin_barbell_plate_only", {}).get("value") is True)
+            offset_kg = 20.0 if plate_only else 0.0
+            candidate_sessions = set_matcher.collect_candidate_pulse_sessions(state, db_module=db)
+            if candidate_sessions:
+                garmin_state = state.get("garmin") or {}
+                live_weight_kg = _finite_pos_weight(state)
+                seen_act_objs = set()
+                for act in list(garmin_state.get("today_activities") or []) + list((garmin_state.get("recent_activities") or [])[:15]):
+                    if not isinstance(act, dict) or id(act) in seen_act_objs:
+                        continue
+                    seen_act_objs.add(id(act))
+                    if not isinstance(act.get("exercise_sets"), list) or not act.get("exercise_sets"):
+                        continue
+                    if set_matcher.enrich_garmin_activity_with_pulse_sets(
+                        act,
+                        candidate_sessions,
+                        barbell_plate_only_offset_kg=offset_kg,
+                    ) and "strength" in str(act.get("name") or "").lower():
+                        bio_title = f"{act.get('sub_title') or ''} {act.get('matched_exercises_summary') or ''}".strip()
+                        act["benefits"] = benefits_engine.generate_benefits(
+                            act.get("name") or "Strength_training",
+                            bio_title,
+                            act.get("duration_min") or 0,
+                            act.get("calories") or 0,
+                            act.get("avg_hr") or 0,
+                            act.get("max_hr") or 0,
+                            act.get("aerobic_te") or 0.0,
+                            act.get("anaerobic_te") or 0.0,
+                            weight_kg=live_weight_kg,
+                        )
             save_live_state(state)
 
     return {

@@ -1296,6 +1296,52 @@ def test_6_routes_analytics_and_idempotency() -> None:
         st2, _, r2 = asgi_json("POST", route, json_body=body)
         assert st2 == 200 and r2.get("duplicate") is True, f"{route} replay not deduplicated: {st2} {r2}"
 
+    # 9. v6.16 garmin_barbell_plate_only preference + joint_meta injuries + /api/session/delete & ghost pruning
+    st_p20, _, r_p20 = asgi_json(
+        "POST",
+        "/api/preferences/state",
+        json_body={"fields": {"garmin_barbell_plate_only": {"value": True}}},
+    )
+    import set_matcher
+    assert st_p20 == 200 and r_p20["field_resolutions"]["garmin_barbell_plate_only"] == "accepted"
+    assert set_matcher.get_garmin_barbell_offset_kg(db) == 20.0
+
+    now_ms = int(uk_now().timestamp() * 1000)
+    st_inj_jm, _, r_inj_jm = asgi_json(
+        "POST",
+        "/api/athlete/injuries",
+        json_body={
+            "elbows": True,
+            "joint_meta": {"elbows": {"since_ms": now_ms - 8 * 86400 * 1000, "stage": "light_retest"}},
+        },
+    )
+    assert st_inj_jm == 200 and r_inj_jm["injuries"]["joint_meta"]["elbows"]["stage"] == "light_retest"
+
+    # Ghost pruning and manual activity delete
+    with state_store.state_lock(str(ISOLATED_LIVE_STATE_PATH)):
+        st_ghost_seed = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+        st_ghost_seed.setdefault("session_history", []).insert(
+            0,
+            {"id": "ghost_0_set", "date": uk_now().isoformat(), "title": "EMPTY DRAFT", "setsLogged": 0, "details": {}},
+        )
+        state_store.save_live_state(st_ghost_seed, str(ISOLATED_LIVE_STATE_PATH))
+
+    st_prune, _, r_prune = asgi_json(
+        "POST",
+        "/api/session/delete",
+        json_body={"prune_empty_ghosts": True},
+    )
+    assert st_prune == 200 and r_prune["pruned_ghosts"] >= 1
+    assert all(s.get("id") != "ghost_0_set" for s in r_prune["state"].get("session_history", []))
+
+    st_del_act, _, r_del_act = asgi_json(
+        "POST",
+        "/api/session/delete",
+        json_body={"activity_id": "shared_evt_1"},
+    )
+    assert st_del_act == 200 and r_del_act["removed_activities"] >= 1
+    assert all(str(a.get("id")) != "shared_evt_1" for a in r_del_act["state"]["garmin"].get("recent_activities", []))
+
     print("PASS [6] Routes, Analytics & Scoped Idempotency")
 
 

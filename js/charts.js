@@ -339,6 +339,32 @@ function _coerceSetWeightKg(raw) {
   return Number.isFinite(n) ? n : 0;
 }
 
+const _BARBELL_FULL_BAR_IDS = new Set([
+  'barbell_squat',
+  'barbell_bench_press',
+  'barbell_rdl',
+  'barbell_pendlay_row',
+  'barbell_floor_press',
+  'barbell_zercher_squat',
+  'barbell_z_press',
+  'hip_thrust_weighted'
+]);
+
+function _isBarbellExerciseId(exId) {
+  const s = String(exId || '').trim().toLowerCase();
+  if (!s || s.startsWith('landmine_') || s.startsWith('kb_') || s.startsWith('db_')) return false;
+  return _BARBELL_FULL_BAR_IDS.has(s);
+}
+
+function _resolveEffectiveGarminWeightKg(rawGw, exId, offsetKg, pulseWeightKg = null) {
+  if (offsetKg > 0 && rawGw > 0 && _isBarbellExerciseId(exId)) {
+    if (pulseWeightKg === null || pulseWeightKg >= offsetKg) {
+      return Math.round((rawGw + offsetKg) * 10) / 10;
+    }
+  }
+  return rawGw;
+}
+
 function _parsePulseLogWindowMs(timeStr, baseDateStr, prevMinMs) {
   if (!timeStr || typeof timeStr !== 'string') return { startMs: 0, endMs: 0 };
   const trimmed = timeStr.trim();
@@ -441,6 +467,8 @@ function decodeGarminStrengthSets(act) {
       pulseWeightKg: (s.pulse_weight_kg !== undefined && s.pulse_weight_kg !== null) ? Number(s.pulse_weight_kg) : null,
       pulseReps: (s.pulse_reps !== undefined && s.pulse_reps !== null) ? Number(s.pulse_reps) : null,
       pulseTime: s.pulse_time ? String(s.pulse_time) : '',
+      garminEffectiveWeightKg: (s.garmin_effective_weight_kg !== undefined && s.garmin_effective_weight_kg !== null) ? Number(s.garmin_effective_weight_kg) : null,
+      garminBarOffsetKg: (s.garmin_bar_offset_kg !== undefined && s.garmin_bar_offset_kg !== null) ? Number(s.garmin_bar_offset_kg) : 0,
       weightMismatch: (s.weight_mismatch && typeof s.weight_mismatch === 'object') ? s.weight_mismatch : null,
       restAfterSec,
       startMs,
@@ -497,10 +525,15 @@ function decodeGarminStrengthSets(act) {
 }
 window.decodeGarminStrengthSets = decodeGarminStrengthSets;
 
-function alignGarminSetsWithPulse(act, matchedPulse) {
+function alignGarminSetsWithPulse(act, matchedPulse, opts = {}) {
   const decoded = decodeGarminStrengthSets(act);
   if (!decoded || !decoded.activeSets.length) return null;
   if (!matchedPulse || !matchedPulse.details || typeof matchedPulse.details !== 'object') return null;
+
+  const defaultOffsetKg = (typeof isGarminBarbellPlateOnlyEnabled === 'function' && isGarminBarbellPlateOnlyEnabled()) ? 20 : 0;
+  const offsetKg = (opts && typeof opts.barbellPlateOnlyOffsetKg === 'number' && Number.isFinite(opts.barbellPlateOnlyOffsetKg))
+    ? opts.barbellPlateOnlyOffsetKg
+    : defaultOffsetKg;
 
   const allEx = (typeof getAllExercises === 'function') ? getAllExercises() : [];
   const baseDateMatch = String(act.rawDate || act.date || matchedPulse.date || '').match(/\d{4}-\d{2}-\d{2}/);
@@ -584,11 +617,12 @@ function alignGarminSetsWithPulse(act, matchedPulse) {
       score += 20;
     }
 
-    if (g.weightKg === 0 && p.weightKg === 0) {
+    const effGWeight = _resolveEffectiveGarminWeightKg(g.weightKg, p.exerciseId, offsetKg, p.weightKg);
+    if (effGWeight === 0 && p.weightKg === 0) {
       score += 30;
-    } else if (g.weightKg > 0 && p.weightKg > 0) {
-      const diff = Math.abs(g.weightKg - p.weightKg);
-      const ratio = Math.min(g.weightKg, p.weightKg) / Math.max(g.weightKg, p.weightKg);
+    } else if (effGWeight > 0 && p.weightKg > 0) {
+      const diff = Math.abs(effGWeight - p.weightKg);
+      const ratio = Math.min(effGWeight, p.weightKg) / Math.max(effGWeight, p.weightKg);
       if (diff <= 0.5) score += 40;
       else if (diff <= 2.5) score += 26;
       else if (ratio >= 0.85) score += 14;
@@ -689,12 +723,30 @@ function alignGarminSetsWithPulse(act, matchedPulse) {
     if (!p) {
       return { ...g, garminIdx: gi, role: 'unmatched', pulseSet: null, weightMismatch: null, repDelta: null };
     }
-    const weightMismatch = (g.weightKg > 0 && p.weightKg > 0 && Math.abs(g.weightKg - p.weightKg) > 2.5)
-      ? { garminKg: g.weightKg, pulseKg: p.weightKg }
+    const effWeightKg = _resolveEffectiveGarminWeightKg(g.weightKg, p.exerciseId, offsetKg, p.weightKg);
+    const appliedOffset = (effWeightKg !== g.weightKg) ? offsetKg : 0;
+    const effWeightLabel = effWeightKg > 0 ? `${effWeightKg}kg` : g.weightLabel;
+    const effShortLabel = effWeightKg > 0 ? `${effWeightKg}kg` : g.shortWeightLabel;
+    const weightMismatch = (effWeightKg > 0 && p.weightKg > 0 && Math.abs(effWeightKg - p.weightKg) > 2.5)
+      ? { garminKg: effWeightKg, rawPlatesKg: g.weightKg, barOffsetKg: appliedOffset, pulseKg: p.weightKg }
       : null;
     const repDelta = (g.reps !== null && p.reps > 0) ? (g.reps - p.reps) : null;
     const role = p.isExplicitWarmup ? 'warmup' : 'working';
-    const item = { ...g, garminIdx: gi, role, exerciseId: p.exerciseId, exerciseName: p.exerciseName, pulseSet: p, weightMismatch, repDelta };
+    const item = {
+      ...g,
+      weightKg: effWeightKg,
+      weightLabel: effWeightLabel,
+      shortWeightLabel: effShortLabel,
+      rawWatchWeightKg: g.weightKg,
+      barOffsetKg: appliedOffset,
+      garminIdx: gi,
+      role,
+      exerciseId: p.exerciseId,
+      exerciseName: p.exerciseName,
+      pulseSet: p,
+      weightMismatch,
+      repDelta
+    };
     const grp = groupByExId[p.exerciseId];
     if (grp) {
       if (p.isExplicitWarmup) {
@@ -726,9 +778,23 @@ function alignGarminSetsWithPulse(act, matchedPulse) {
       grp.workingSets.length > 0 &&
       gi > grp.firstMatchedIdx &&
       gi < grp.lastMatchedIdx &&
-      (grp.workingWeightKg === 0 || Math.abs(item.weightKg - grp.workingWeightKg) <= 2.5)
+      (
+        grp.workingWeightKg === 0 ||
+        Math.abs(
+          _resolveEffectiveGarminWeightKg(item.weightKg, grp.exerciseId, offsetKg, grp.workingWeightKg)
+          - grp.workingWeightKg
+        ) <= 2.5
+      )
     );
     if (enclosingGrp) {
+      const effExW = _resolveEffectiveGarminWeightKg(item.weightKg, enclosingGrp.exerciseId, offsetKg, enclosingGrp.workingWeightKg);
+      if (effExW !== item.weightKg) {
+        item.rawWatchWeightKg = item.weightKg;
+        item.barOffsetKg = offsetKg;
+        item.weightKg = effExW;
+        item.weightLabel = `${effExW}kg`;
+        item.shortWeightLabel = `${effExW}kg`;
+      }
       item.role = 'extra_set';
       item.exerciseId = enclosingGrp.exerciseId;
       item.exerciseName = enclosingGrp.exerciseName;
@@ -742,9 +808,17 @@ function alignGarminSetsWithPulse(act, matchedPulse) {
       .sort((a, b) => a.firstMatchedIdx - b.firstMatchedIdx)[0];
     if (nextGrp) {
       const hasInterveningMatch = annotatedSets.slice(gi + 1, nextGrp.firstMatchedIdx).some(s => Boolean(s.pulseSet));
-      const isLighterLoad = (item.weightKg > 0 && nextGrp.workingWeightKg > 0 && item.weightKg <= 0.78 * nextGrp.workingWeightKg) ||
+      const effWuW = _resolveEffectiveGarminWeightKg(item.weightKg, nextGrp.exerciseId, offsetKg, nextGrp.workingWeightKg);
+      const isLighterLoad = (item.weightKg > 0 && nextGrp.workingWeightKg > 0 && effWuW <= 0.78 * nextGrp.workingWeightKg) ||
         (item.weightKg === 0 && nextGrp.workingWeightKg > 0);
       if (!hasInterveningMatch && isLighterLoad) {
+        if (effWuW !== item.weightKg) {
+          item.rawWatchWeightKg = item.weightKg;
+          item.barOffsetKg = offsetKg;
+          item.weightKg = effWuW;
+          item.weightLabel = `${effWuW}kg`;
+          item.shortWeightLabel = `${effWuW}kg`;
+        }
         item.role = 'warmup';
         item.exerciseId = nextGrp.exerciseId;
         item.exerciseName = nextGrp.exerciseName;
@@ -845,12 +919,24 @@ function _buildAlignedFromBackendEnrichedSets(act, decoded) {
     const normMismatch = s.weightMismatch
       ? {
           garminKg: s.weightMismatch.garminKg ?? s.weightMismatch.garmin_kg,
-          pulseKg: s.weightMismatch.pulseKg ?? s.weightMismatch.pulse_kg
+          pulseKg: s.weightMismatch.pulseKg ?? s.weightMismatch.pulse_kg,
+          barOffsetKg: Number(s.weightMismatch.barOffsetKg ?? s.weightMismatch.bar_offset_kg ?? 0) || 0,
+          rawPlatesKg: s.weightMismatch.rawPlatesKg ?? s.weightMismatch.garmin_raw_plates_kg ?? null
         }
       : null;
 
+    const effKg = (s.garminEffectiveWeightKg !== null && s.garminEffectiveWeightKg > 0)
+      ? s.garminEffectiveWeightKg
+      : ((normMismatch && normMismatch.garminKg > 0) ? normMismatch.garminKg : s.weightKg);
+    const barOff = Number(s.barOffsetKg || s.garminBarOffsetKg || (normMismatch && normMismatch.barOffsetKg) || 0) || 0;
+
     const item = {
       ...s,
+      weightKg: effKg,
+      weightLabel: effKg > 0 ? `${effKg}kg` : s.weightLabel,
+      shortWeightLabel: effKg > 0 ? `${effKg}kg` : s.shortWeightLabel,
+      rawWatchWeightKg: s.weightKg,
+      barOffsetKg: barOff,
       garminIdx: gi,
       role,
       exerciseId: exId,
@@ -923,6 +1009,66 @@ function _buildAlignedFromBackendEnrichedSets(act, decoded) {
   };
 }
 
+function _isEmptyGhostSessionEntry(sess) {
+  if (!sess || typeof sess !== 'object') return false;
+  if (sess.conditioningDrill && typeof sess.conditioningDrill === 'object') return false;
+  if (Number(sess.setsLogged || 0) > 0) return false;
+  if (sess.details && typeof sess.details === 'object') {
+    const vals = Object.values(sess.details);
+    if (vals.some(v => v && typeof v === 'object' && v.logged !== false)) return false;
+  }
+  return true;
+}
+
+function groupBackToBackActivities(activities, pulseMatchMap = null) {
+  const list = Array.isArray(activities) ? activities.filter(Boolean) : [];
+  if (list.length <= 1) return list.map(a => ({ ...a }));
+
+  const meta = list.map((act, idx) => {
+    const startMs = _parseActivityTimestampMs(act.rawDate || act.date);
+    const durMin = Number(act.durationMin ?? act.duration_min ?? 0) || 0;
+    const endMs = (startMs > 0 && durMin > 0) ? (startMs + durMin * 60000) : startMs;
+    const rawName = `${act.name || ''} ${act.activity_type_key || ''}`.toLowerCase();
+    const isStrength = rawName.includes('strength');
+    const hasMatch = Boolean(pulseMatchMap && typeof pulseMatchMap.get === 'function' && act.id != null && pulseMatchMap.get(String(act.id)));
+    return { act, idx, startMs, endMs, durMin, isStrength, hasMatch };
+  });
+
+  const warmupsByMainIdx = new Map();
+  const pairedWarmupIndices = new Set();
+
+  meta.forEach((w) => {
+    if (!(w.durMin > 0 && w.durMin <= 15) || w.isStrength || w.hasMatch || !(w.startMs > 0)) return;
+    const candidates = meta
+      .filter((m) => {
+        if (m.idx === w.idx || m.startMs <= w.startMs || m.durMin <= w.durMin) return false;
+        const gapMin = (m.startMs - w.endMs) / 60000;
+        return gapMin >= -3 && gapMin <= 15;
+      })
+      .sort((a, b) => a.startMs - b.startMs);
+    if (candidates.length > 0) {
+      const targetMain = candidates[0];
+      if (!warmupsByMainIdx.has(targetMain.idx)) warmupsByMainIdx.set(targetMain.idx, []);
+      warmupsByMainIdx.get(targetMain.idx).push(w.act);
+      pairedWarmupIndices.add(w.idx);
+    }
+  });
+
+  const grouped = [];
+  meta.forEach((m) => {
+    if (pairedWarmupIndices.has(m.idx)) return;
+    const copy = { ...m.act };
+    if (warmupsByMainIdx.has(m.idx)) {
+      const wList = warmupsByMainIdx.get(m.idx)
+        .slice()
+        .sort((a, b) => _parseActivityTimestampMs(a.rawDate || a.date) - _parseActivityTimestampMs(b.rawDate || b.date));
+      copy._pairedWarmups = wList;
+    }
+    grouped.push(copy);
+  });
+  return grouped;
+}
+
 // RENDER COMPLETED WORKOUTS & PHYSIOLOGICAL BENEFITS LIST (EGM OVERHAUL WITH GARMIN CHARTS)
 function renderHistoryList() {
   const box = document.getElementById('trainViewHistory');
@@ -943,9 +1089,21 @@ function renderHistoryList() {
 
   box.innerHTML = '';
 
-  const pulseMatchMap = (typeof buildGarminPulseMatchMap === 'function') ? buildGarminPulseMatchMap(activities) : null;
+  const bakedSessHist = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history))
+    ? window.BAKED_LIVE_STATE.session_history
+    : [];
+  const ghostCount = bakedSessHist.filter(_isEmptyGhostSessionEntry).length;
+  if (ghostCount > 0) {
+    const cleanBar = document.createElement('div');
+    cleanBar.style.cssText = 'margin-bottom:8px; padding:8px 10px; border-radius:10px; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.35); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;';
+    cleanBar.innerHTML = `<span style="font-size:11px; font-weight:700; color:#fde68a;">🧹 ${ghostCount} empty 0-set session draft${ghostCount === 1 ? '' : 's'} found</span><button type="button" onclick="pruneEmptyGhostSessions()" style="padding:4px 9px; font-size:10.5px; font-weight:800; border-radius:6px; border:1px solid rgba(245,158,11,0.5); background:rgba(245,158,11,0.2); color:#fde68a; cursor:pointer;">Clean Up</button>`;
+    box.appendChild(cleanBar);
+  }
 
-  activities.forEach(act => {
+  const pulseMatchMap = (typeof buildGarminPulseMatchMap === 'function') ? buildGarminPulseMatchMap(activities) : null;
+  const groupedActivities = groupBackToBackActivities(activities, pulseMatchMap);
+
+  groupedActivities.forEach(act => {
     const formatted = typeof formatActivityDisplay === 'function' ? formatActivityDisplay(act) : { isToday: false, displayDate: act.date || '' };
     const isToday = formatted.isToday;
     const displayDate = formatted.displayDate;
@@ -1141,14 +1299,17 @@ ${clockRange ? `${esc(clockRange)} • ` : ''}${s.durationSec}s TUT${restTxt}
               : '';
             const mismatchPill = s.weightMismatch
               ? `<div style="margin-top:3px; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; color:#fbbf24; font-weight:700;">
-<span>⚠️ Watch ${esc(s.weightMismatch.garminKg)}kg vs App ${esc(s.weightMismatch.pulseKg)}kg</span>
+<span>⚠️ Watch ${esc(s.weightMismatch.garminKg)}kg${s.barOffsetKg > 0 ? ' (incl. +20kg bar)' : ''} vs App ${esc(s.weightMismatch.pulseKg)}kg</span>
 ${(matchedPulse && p.key) ? `<button type="button" data-sess-id="${esc(pulseSessId)}" data-sess-date="${esc(pulseSessDate)}" data-detail-key="${esc(p.key)}" data-watch-wt="${esc(s.weightMismatch.garminKg)}" data-reps="${esc(p.reps)}" onclick="quickApplyWatchWeightToPulseSet(this.dataset.sessId, this.dataset.sessDate, this.dataset.detailKey, Number(this.dataset.watchWt), Number(this.dataset.reps))" style="cursor:pointer; font-family:var(--font-mono); font-size:9.5px; font-weight:800; padding:2px 6px; border-radius:4px; background:rgba(245,158,11,0.22); border:1px solid rgba(245,158,11,0.55); color:#fde68a;">⚡ Use Watch ${esc(s.weightMismatch.garminKg)}kg</button>` : ''}
 </div>`
+              : '';
+            const barOffsetNote = (s.barOffsetKg > 0 && !s.weightMismatch)
+              ? `<span title="Garmin plate weight + 20kg barbell offset" style="color:var(--cyan); font-size:9px; font-weight:700;">(+20kg bar)</span>`
               : '';
             return `
 <div style="background:rgba(16,185,129,0.06); border:1px solid rgba(16,185,129,0.24); border-radius:6px; padding:5px 7px; font-size:10px; font-family:var(--font-mono);">
 <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; flex-wrap:wrap;">
-<strong style="color:#fff;">${setExName ? `${esc(setExName)} • ` : ''}Set ${esc(p.setNum)} (G${s.setNum}): ${s.weightKg === 0 ? 'BW' : esc(s.weightLabel)} × ${esc(p.reps)}r</strong>
+<strong style="color:#fff;">${setExName ? `${esc(setExName)} • ` : ''}Set ${esc(p.setNum)} (G${s.setNum}): ${s.weightKg === 0 ? 'BW' : esc(s.weightLabel)} × ${esc(p.reps)}r ${barOffsetNote}</strong>
 ${repPill}
 </div>
 <div style="color:var(--text-muted); margin-top:2px;">
@@ -1256,6 +1417,7 @@ ${alignedSets.unmatchedSets.map(renderAlignedSetCard).join('')}
 
     const rawTitle = act.subTitle || act.sub_title || act.name || 'Workout';
     const isGenericGarminTitle = /^(cardio|indoor_cardio|cardio_training|hiit|hiit_training|strength|strength_training|fitness_equipment)$/i.test(String(rawTitle).trim());
+    const hasCustomNote = Boolean((act.user_notes && String(act.user_notes).trim()) || !isGenericGarminTitle);
     const displayTitle = (isGenericGarminTitle && matchedPulse && matchedPulse.title)
       ? `${matchedPulse.title} (Garmin ${rawTitle})`
       : rawTitle;
@@ -1266,8 +1428,46 @@ ${alignedSets.unmatchedSets.map(renderAlignedSetCard).join('')}
     const linkPulseBtnHtml = unclaimedPulse.length > 0
       ? `<button type="button" class="header-pill-btn" data-act-id="${esc(act.id)}" data-session-key="${esc(unclaimedPulse[0]._matchKey)}" onclick="linkGarminPulseMatch(this.dataset.actId, this.dataset.sessionKey)" title="Link ${esc(unclaimedPulse[0].title || 'Pulse Workout')}" style="padding:3px 8px; font-size:11px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); color:#10b981; cursor:pointer;">🔗 Link Pulse</button>`
       : '';
+    const tagActivityBtnHtml = (!isManualEntry && !hasCustomNote && !matchedPulse)
+      ? `<button type="button" class="header-pill-btn" data-act-id="${esc(act.id)}" onclick="openAnnotateModal(this.dataset.actId)" style="padding:3px 8px; font-size:11px; background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.35); color:var(--primary); cursor:pointer;">🏷️ Tag Activity</button>`
+      : '';
+    const deleteManualBtnHtml = isManualEntry
+      ? `<button type="button" class="header-pill-btn" data-act-id="${esc(act.id)}" onclick="deleteHistoryActivity(this.dataset.actId)" title="Delete this logged entry" style="padding:3px 8px; font-size:11px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#fca5a5; cursor:pointer;">🗑 Delete</button>`
+      : '';
 
+    const pairedWarmups = Array.isArray(act._pairedWarmups) ? act._pairedWarmups : [];
+    const wuTotalMin = pairedWarmups.reduce((s, w) => s + (Number(w.durationMin ?? w.duration_min ?? 0) || 0), 0);
+    const wuTotalCal = pairedWarmups.reduce((s, w) => s + (Number(w.calories || 0) || 0), 0);
     const normDurationMin = act.durationMin ?? act.duration_min ?? 0;
+    const totalDurationDisplay = pairedWarmups.length > 0
+      ? `${Number((Number(normDurationMin || 0) + wuTotalMin).toFixed(1))} min (${Math.round(wuTotalMin)}m WU + ${normDurationMin}m)`
+      : `${normDurationMin} min`;
+    const totalCaloriesDisplay = (Number(act.calories || 0) || 0) + wuTotalCal;
+    const pairedWarmupPillHtml = pairedWarmups.length > 0
+      ? `<span style="font-size:10px; font-weight:800; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.38); color:#fbbf24; padding:1px 6px; border-radius:4px;">🔥 +${Math.round(wuTotalMin)}m Warm-Up Paired</span>`
+      : '';
+    const pairedWarmupDetailsHtml = pairedWarmups.length > 0
+      ? `
+<details style="margin:6px 0; background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.24); border-radius:8px; overflow:hidden;">
+<summary style="padding:6px 9px; font-size:10.5px; font-weight:700; color:#fde68a; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+<span>🔥 Paired Pre-Workout Warm-Up (${pairedWarmups.length} block • +${Math.round(wuTotalMin)}m • +${wuTotalCal} kcal)</span>
+<span>▾</span>
+</summary>
+<div style="padding:6px 9px; border-top:1px solid rgba(245,158,11,0.16); display:flex; flex-direction:column; gap:5px;">
+${pairedWarmups.map(w => {
+  const wTitle = w.subTitle || w.sub_title || w.name || 'Warm-Up';
+  const wDur = w.durationMin ?? w.duration_min ?? 0;
+  const wCal = w.calories || 0;
+  const wHr = w.avgHr ?? w.avg_hr ?? null;
+  return `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10.5px; color:#e2e8f0; flex-wrap:wrap;">
+<span><strong>${esc(wTitle)}</strong> • ${wDur} min • ${wCal} kcal${wHr ? ` • ${wHr} bpm` : ''}</span>
+<button type="button" class="header-pill-btn" data-act-id="${esc(w.id)}" onclick="openAnnotateModal(this.dataset.actId)" style="padding:2px 6px; font-size:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:var(--text-secondary);">Annotate ✎</button>
+</div>`;
+}).join('')}
+</div>
+</details>
+      `
+      : '';
     const normAvgHr = act.avgHr ?? act.avg_hr ?? null;
     const normMaxHr = act.maxHr ?? act.max_hr ?? null;
     const normAeroTe = Number(act.aerobicTe ?? act.aerobic_te ?? 0);
@@ -1290,15 +1490,16 @@ ${alignedSets.unmatchedSets.map(renderAlignedSetCard).join('')}
       
 <div class="history-top-row" style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:6px;">
 <div>
-<div class="history-title" style="font-size:14px; font-weight:800; color:#fff; display:flex; align-items:center; gap:6px;">
+<div class="history-title" style="font-size:14px; font-weight:800; color:#fff; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             ${esc(displayTitle)}
+            ${pairedWarmupPillHtml}
 </div>
 <div class="history-meta-row" style="font-size:11.5px; color:var(--text-muted); margin-top:2px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
 <span>${esc(displayDate)}</span>
 <span>•</span>
-<span>⏱ ${normDurationMin} min</span>
+<span>⏱ ${esc(totalDurationDisplay)}</span>
 <span>•</span>
-<span style="color:var(--primary); font-weight:800;">🔥 ${act.calories || 0} kcal</span>
+<span style="color:var(--primary); font-weight:800;">🔥 ${totalCaloriesDisplay} kcal</span>
             ${actStepPillHtml}
 </div>
 </div>
@@ -1308,6 +1509,7 @@ ${alignedSets.unmatchedSets.map(renderAlignedSetCard).join('')}
 </div>
 </div>
 
+      ${pairedWarmupDetailsHtml}
       ${pulseDetailsHtml}
       ${garminStrengthSetsHtml}
 
@@ -1422,8 +1624,10 @@ ${alignedSets.unmatchedSets.map(renderAlignedSetCard).join('')}
 
 <div style="margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
 <span style="font-size:10.5px; color:var(--text-muted);">${isManualEntry ? 'Pulse Logged Entry' : 'Garmin Telemetry'} • ID: ${esc(act.id)}</span>
-<div style="display:flex; align-items:center; gap:6px;">
+<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
 ${linkPulseBtnHtml}
+${tagActivityBtnHtml}
+${deleteManualBtnHtml}
 <button class="header-pill-btn" style="padding:3px 8px; font-size:11px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); color:var(--text-secondary);" data-act-id="${esc(act.id)}" onclick="openAnnotateModal(this.dataset.actId)">
           Annotate Notes ✎
 </button>
@@ -2226,13 +2430,97 @@ async function quickApplyWatchWeightToPulseSet(sessionId, sessionDate, detailKey
   );
 }
 
+async function deleteHistoryActivity(actId) {
+  const aid = String(actId || '').trim();
+  if (!aid) return false;
+  const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
+  try {
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      const res = await fetcher('/api/session/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activity_id: aid }),
+        timeoutMs: 8000,
+        promptAuthOn401: true
+      });
+      if (res && res.ok) {
+        const data = await res.json();
+        if (data && data.state) {
+          window.BAKED_LIVE_STATE = data.state;
+        }
+      }
+    }
+  } catch (e) {}
+
+  if (typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData)) {
+    recentActivitiesData = recentActivitiesData.filter(a => !a || String(a.id || '') !== aid);
+    try { localStorage.setItem('pulse_recent_activities', JSON.stringify(recentActivitiesData.slice(0, 60))); } catch (e) {}
+  }
+  if (window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.garmin) {
+    ['today_activities', 'recent_activities'].forEach((k) => {
+      if (Array.isArray(window.BAKED_LIVE_STATE.garmin[k])) {
+        window.BAKED_LIVE_STATE.garmin[k] = window.BAKED_LIVE_STATE.garmin[k].filter(a => !a || String(a.id || '') !== aid);
+      }
+    });
+  }
+  if (typeof renderHistoryList === 'function') renderHistoryList();
+  if (typeof renderTodayTrainingRecommendations === 'function') {
+    try { renderTodayTrainingRecommendations(); } catch (e) {}
+  }
+  if (typeof fetchAnalyticsSummary === 'function') fetchAnalyticsSummary(true);
+  if (typeof showToast === 'function') showToast('🗑 Entry deleted from History');
+  if (typeof beep === 'function') beep(640, 0.06);
+  return true;
+}
+
+async function pruneEmptyGhostSessions() {
+  const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
+  let pruned = 0;
+  try {
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      const res = await fetcher('/api/session/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prune_empty_ghosts: true }),
+        timeoutMs: 8000,
+        promptAuthOn401: true
+      });
+      if (res && res.ok) {
+        const data = await res.json();
+        pruned = Number(data.pruned_ghosts || 0);
+        if (data && data.state) window.BAKED_LIVE_STATE = data.state;
+      }
+    }
+  } catch (e) {}
+
+  if (window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history)) {
+    window.BAKED_LIVE_STATE.session_history = window.BAKED_LIVE_STATE.session_history.filter(s => !_isEmptyGhostSessionEntry(s));
+  }
+  try {
+    const raw = localStorage.getItem('pulse_session_history');
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        localStorage.setItem('pulse_session_history', JSON.stringify(arr.filter(s => !_isEmptyGhostSessionEntry(s))));
+      }
+    }
+  } catch (e) {}
+  if (typeof renderHistoryList === 'function') renderHistoryList();
+  if (typeof showToast === 'function') showToast(`🧹 Cleaned up empty 0-set session drafts${pruned > 0 ? ` (${pruned})` : ''}`);
+  if (typeof beep === 'function') beep(760, 0.07);
+  return true;
+}
+
 // ==================== GLOBAL ASSIGNMENTS & AUTO-INIT ====================
 if (typeof window !== 'undefined') {
   window.getGarminHrZoneBreakdown = getGarminHrZoneBreakdown;
   window.generateHrSvgChart = generateHrSvgChart;
   window.generateZoneBarsHtml = generateZoneBarsHtml;
   window.generateTeDualGaugesHtml = generateTeDualGaugesHtml;
+  window.groupBackToBackActivities = groupBackToBackActivities;
   window.renderHistoryList = renderHistoryList;
+  window.deleteHistoryActivity = deleteHistoryActivity;
+  window.pruneEmptyGhostSessions = pruneEmptyGhostSessions;
   window.renderRenphoTrendChart = renderRenphoTrendChart;
   window.renderStrengthProgressionChart = renderStrengthProgressionChart;
   window.openEditHistorySetModal = openEditHistorySetModal;

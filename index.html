@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PULSE • Hybrid Athlete OS</title>
-  <link rel="manifest" href="/manifest.json?v=6.15">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=6.15">
-  <link rel="apple-touch-icon" href="/icon-192.png?v=6.15">
+  <link rel="manifest" href="/manifest.json?v=6.16">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=6.16">
+  <link rel="apple-touch-icon" href="/icon-192.png?v=6.16">
   <meta name="theme-color" content="#06080e">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/styles.css?v=6.15">
+  <link rel="stylesheet" href="./css/styles.css?v=6.16">
 </head>
 <body>
 
@@ -45,7 +45,7 @@
       </svg>
     </div>
     <div style="font-family:'Space Grotesk',sans-serif; font-size:24px; font-weight:700; letter-spacing:0.22em; color:#fff; margin-top:16px; text-shadow:0 0 18px rgba(0,229,255,0.45);">PULSE</div>
-    <div style="font-size:10.5px; font-weight:700; letter-spacing:0.24em; color:#00e5ff; margin-top:4px;">HYBRID ATHLETE OS • v6.15</div>
+    <div style="font-size:10.5px; font-weight:700; letter-spacing:0.24em; color:#00e5ff; margin-top:4px;">HYBRID ATHLETE OS • v6.16</div>
   </div>
 
   <div class="app-screen">
@@ -398,7 +398,10 @@
           <div class="exercise-box">
             <div class="ex-name-row">
               <div class="ex-name" id="exName">Barbell Romanian Deadlift (RDL)</div>
-              <div class="ex-family-badge" id="movementFamilyTag">Hip Hinge</div>
+              <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+                <span id="exStationTag" style="display:none; font-size:10px; font-weight:800; padding:2px 6px; border-radius:5px; background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.3); color:var(--cyan);"></span>
+                <div class="ex-family-badge" id="movementFamilyTag">Hip Hinge</div>
+              </div>
             </div>
 
             <div class="ex-target-pill">
@@ -406,6 +409,7 @@
               <span style="color:var(--lime);font-weight:800;" id="exRestTarget">Rest: 90s</span>
             </div>
             <div id="exPlateCalcRow" class="plate-calc-pill" style="display:none;"></div>
+            <div id="exProgressionBadge" style="display:none; margin:5px 0; padding:6px 10px; border-radius:8px; font-size:11px; font-weight:800; line-height:1.35;"></div>
             <div id="exJointSwapBanner" style="display:none; margin:6px 0; padding:7px 10px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.38); color:#fcd34d; font-size:11px; font-weight:700; line-height:1.35;"></div>
 
             <div id="exActionBtnsRow" style="display:flex; gap:8px; margin:8px 0;">
@@ -989,6 +993,7 @@
 
         <div id="postRefeedScaleShield"></div>
         <div id="biometricSparklinesCard" class="card" style="padding:12px 14px;"></div>
+        <div id="recompSprintCard" class="card" style="display:none;"></div>
         <div id="adaptiveTdeeCard" class="card"></div>
         <div id="acwrDeloadCard" class="card"></div>
         <div id="autonomicBodySummaryCard" class="card" style="display:none;"></div>
@@ -1386,7 +1391,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <div>
             <strong style="font-size:15px; font-weight:800; color:#fff;">PULSE Settings</strong>
-            <div style="font-size:11.5px; color:var(--text-muted); margin-top:1px;">Hybrid Athlete OS • v6.15</div>
+            <div style="font-size:11.5px; color:var(--text-muted); margin-top:1px;">Hybrid Athlete OS • v6.16</div>
           </div>
           <span class="btn-modal-close" onclick="closeQuickSettingsModal()" style="cursor:pointer; font-size:18px; color:var(--text-muted); padding:2px 6px;">✕</span>
         </div>
@@ -1422,6 +1427,17 @@
             </div>
             <button class="header-pill-btn" onclick="closeQuickSettingsModal(); openInjuryModal();" style="font-size:12px; padding:4px 10px;">
               Manage Joints
+            </button>
+          </div>
+
+          <!-- Garmin Barbell Plate-Only Offset -->
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--surface-elevated); padding:10px 12px; border-radius:10px; border:1px solid var(--border);">
+            <div>
+              <div style="font-size:13px; font-weight:700; color:#fff;">Garmin Barbell Plate-Only</div>
+              <div style="font-size:11px; color:var(--text-muted);">Add +20kg bar when matching watch barbell sets</div>
+            </div>
+            <button type="button" class="header-pill-btn" id="btnGarminPlateOnlyToggle" onclick="toggleGarminBarbellPlateOnly()" style="font-size:11.5px; padding:4px 10px; white-space:nowrap;">
+              <span id="hdrGarminPlateOnlyTxt">OFF</span>
             </button>
           </div>
 
@@ -1914,10 +1930,13 @@
 
         <!-- QUICK SUGGESTIONS PILLS -->
         <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">
-          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('Barbell RDL + Floor Press')">⚡ Barbell RDL + Floor Press</span>
+          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('Skipping / Speed Rope')">🪢 Skipping / Speed Rope</span>
+          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('Body Combat Warm-Up (2 Tracks)')">🥊 Body Combat Warm-Up</span>
+          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('HIIT Circuit Conditioning')">🔥 HIIT Circuit</span>
+          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('Kettlebell Swings & Conditioning')">🔔 Kettlebell Conditioning</span>
+          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('Home Gym Barbell Strength')">🏋️ Home Gym Barbell Strength</span>
           <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('Outdoor Aerobic Recovery Walk')">🚶 Outdoor Recovery Walk</span>
-          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('5km Incline Ruck with 15kg Pack')">🎒 5km Ruck with 15kg</span>
-          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('Heavy Barbell Squats 4x8 @ 100kg + Floor Press')">🏋️ Barbell Squats + Floor Press</span>
+          <span class="badge-chip" style="font-size:11.5px; cursor:pointer;" onclick="setAnnotateQuick('5km Incline Ruck with 15kg Pack')">🎒 Incline Ruck (15kg)</span>
         </div>
 
         <button class="btn-action-primary" style="height:36px; margin-top:10px;" onclick="submitWorkoutAnnotation()">
@@ -2325,15 +2344,15 @@
   </div>
 
   <!-- JAVASCRIPT LOGIC -->
-  <script src="./js/state.js?v=6.15"></script>
-  <script src="./js/workout-catalog.js?v=6.15"></script>
-  <script src="./js/workout-verdict.js?v=6.15"></script>
-  <script src="./js/workout-player.js?v=6.15"></script>
-  <script src="./js/workout-timers.js?v=6.15"></script>
-  <script src="./js/charts.js?v=6.15"></script>
-  <script src="./js/fuel-engine.js?v=6.15"></script>
-  <script src="./js/telemetry.js?v=6.15"></script>
-  <script src="./js/diagnostics.js?v=6.15"></script>
-  <script src="./js/autonomic-tracker.js?v=6.15"></script>
+  <script src="./js/state.js?v=6.16"></script>
+  <script src="./js/workout-catalog.js?v=6.16"></script>
+  <script src="./js/workout-verdict.js?v=6.16"></script>
+  <script src="./js/workout-player.js?v=6.16"></script>
+  <script src="./js/workout-timers.js?v=6.16"></script>
+  <script src="./js/charts.js?v=6.16"></script>
+  <script src="./js/fuel-engine.js?v=6.16"></script>
+  <script src="./js/telemetry.js?v=6.16"></script>
+  <script src="./js/diagnostics.js?v=6.16"></script>
+  <script src="./js/autonomic-tracker.js?v=6.16"></script>
 </body>
 </html>

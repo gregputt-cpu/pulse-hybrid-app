@@ -531,6 +531,38 @@ def test_edit_session_set_and_explicit_warmup_matching() -> None:
     assert wu_active[1]["role"] == "working" and wu_active[1]["pulse_reps"] == 8
     print("PASS [5] /api/session/edit_set & explicit _wu1 matching")
 
+    # 6. +20kg Barbell Plate-Only Offset in backend set_matcher (barbell gets +20kg, landmine/kb unchanged)
+    act_plate = {
+        "id": 999002,
+        "name": "Strength_training",
+        "date": f"{today_str} 06:45:00",
+        "duration_min": 18.0,
+        "source": "garmin_oauth",
+        "exercise_sets": [
+            {"set_type": "ACTIVE", "reps": 8, "weight": 32500.0, "duration": 28.0, "start_time": f"{today_str}T06:45:00.0"},
+            {"set_type": "REST", "reps": None, "weight": None, "duration": 75.0},
+            {"set_type": "ACTIVE", "reps": 10, "weight": 20000.0, "duration": 26.0, "start_time": f"{today_str}T06:47:00.0"},
+        ],
+    }
+    sess_plate = {
+        "id": "sess_plate_1",
+        "date": f"{today_str}T06:50:00+00:00",
+        "details": {
+            "barbell_bench_press_1": {"exercise_id": "barbell_bench_press", "set_num": 1, "weight": 52.5, "reps": 8, "logged": True, "time": "06:45"},
+            "landmine_press_1": {"exercise_id": "landmine_press", "set_num": 1, "weight": 20, "reps": 10, "logged": True, "time": "06:47"},
+        },
+    }
+    assert set_matcher.enrich_garmin_activity_with_pulse_sets(act_plate, [sess_plate], barbell_plate_only_offset_kg=20.0) is True
+    plate_active = [s for s in act_plate["exercise_sets"] if s.get("set_type") == "ACTIVE"]
+    assert plate_active[0]["exercise_id"] == "barbell_bench_press"
+    assert plate_active[0]["garmin_bar_offset_kg"] == 20.0
+    assert plate_active[0]["garmin_effective_weight_kg"] == 52.5
+    assert "weight_mismatch" not in plate_active[0], f"Barbell 32.5+20=52.5 should clear mismatch, got {plate_active[0]}"
+    assert plate_active[1]["exercise_id"] == "landmine_press"
+    assert "garmin_bar_offset_kg" not in plate_active[1], "Landmine must NOT receive +20kg full-bar offset"
+    assert "weight_mismatch" not in plate_active[1]
+    print("PASS [6] Barbell +20kg plate-only offset matching")
+
 
 if __name__ == "__main__":
     test_backend_set_matcher_and_benefits_and_migration()

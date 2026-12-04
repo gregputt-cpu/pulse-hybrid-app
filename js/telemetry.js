@@ -189,6 +189,10 @@
               .filter(([, v]) => v && (v.logged === undefined || v.logged !== false))
               .map(([k, v]) => String((v && v.exercise_id) || String(k || '').replace(/_\d+$/, '') || ''))
               .filter(Boolean);
+            const hasCondDrill = Boolean(s.conditioningDrill && typeof s.conditioningDrill === 'object');
+            if (exIds.length === 0 && !hasCondDrill && !(Number(s.setsLogged || 0) > 0)) {
+              return;
+            }
             const hasKbFlowDetail = exIds.some((id) => id.startsWith('kb_flow_')) ||
               detailEntries.some(([, d]) => d && d.format === 'kb_flow') ||
               /kb\s*flow|rotational\s*combat|kettlebell\s*flow/i.test(String(s.title || ''));
@@ -1754,6 +1758,23 @@
           out.active_constraints[k] = { ...acIn[k] };
         }
       });
+      const jmIn = (src.joint_meta && typeof src.joint_meta === 'object' && !Array.isArray(src.joint_meta)) ? src.joint_meta : {};
+      const jmOut = {};
+      _INJURY_JOINT_KEYS.forEach((k) => {
+        if (!out[k]) return;
+        const entry = (jmIn[k] && typeof jmIn[k] === 'object') ? jmIn[k] : null;
+        const fallbackSince = out.updated_at_ms > 0 ? out.updated_at_ms : 0;
+        const sinceMs = (entry && typeof entry.since_ms === 'number' && Number.isFinite(entry.since_ms) && entry.since_ms >= 0)
+          ? Math.round(entry.since_ms)
+          : fallbackSince;
+        const stage = (entry && entry.stage === 'light_retest') ? 'light_retest' : 'restricted';
+        const jmItem = { since_ms: sinceMs, stage };
+        if (entry && typeof entry.snoozed_until_ms === 'number' && Number.isFinite(entry.snoozed_until_ms) && entry.snoozed_until_ms > 0) {
+          jmItem.snoozed_until_ms = Math.round(entry.snoozed_until_ms);
+        }
+        jmOut[k] = jmItem;
+      });
+      out.joint_meta = jmOut;
       return out;
     }
     if (typeof window !== 'undefined') {
@@ -1813,8 +1834,9 @@
         nextInj[k] = isPerm;
         if (isPerm) {
           preserved.push(k);
-        } else if (nextInj.active_constraints) {
-          delete nextInj.active_constraints[k];
+        } else {
+          if (nextInj.active_constraints) delete nextInj.active_constraints[k];
+          if (nextInj.joint_meta) delete nextInj.joint_meta[k];
         }
         const btn = document.getElementById('inj_btn_' + k);
         if (btn) {
@@ -1881,8 +1903,15 @@
         return;
       }
       athleteInjuries[key] = !athleteInjuries[key];
-      if (!athleteInjuries[key] && athleteInjuries.active_constraints) {
-        delete athleteInjuries.active_constraints[key];
+      athleteInjuries.joint_meta = athleteInjuries.joint_meta || {};
+      if (!athleteInjuries[key]) {
+        if (athleteInjuries.active_constraints) delete athleteInjuries.active_constraints[key];
+        delete athleteInjuries.joint_meta[key];
+      } else {
+        athleteInjuries.joint_meta[key] = {
+          since_ms: Date.now(),
+          stage: 'restricted'
+        };
       }
       athleteInjuries.updated_at_ms = Date.now();
       const btn = document.getElementById('inj_btn_' + key);
@@ -1908,25 +1937,42 @@
 </div>
         `;
       } else {
+        const jm = (athleteInjuries && athleteInjuries.joint_meta) || {};
         list.innerHTML = activeKeys.map(k => {
           const isPerm = Boolean(chronicMap[k] && chronicMap[k].permanent);
           const ac = constraintsMap[k] || null;
+          const jMeta = jm[k] || { stage: 'restricted', since_ms: 0 };
+          const isRetest = jMeta.stage === 'light_retest';
+          const daysActive = jMeta.since_ms > 0 ? Math.max(0, Math.floor((Date.now() - jMeta.since_ms) / 86400000)) : 0;
           const tags = [];
           if (isPerm) tags.push('<span class="injury-source-tag chronic">CHRONIC</span>');
           if (ac && ac.source === 'diagnostic') {
             tags.push('<span class="injury-source-tag triage">AI TRIAGE · ' + esc(String(ac.severity || 'moderate').toUpperCase()) + '</span>');
           }
+          if (isRetest) {
+            tags.push('<span class="injury-source-tag" style="background:rgba(56,189,248,0.16); color:#7dd3fc; border:1px solid rgba(56,189,248,0.4);">🧪 70% RE-TEST</span>');
+          } else if (daysActive >= 1) {
+            tags.push('<span class="injury-source-tag" style="background:rgba(255,255,255,0.06); color:var(--text-secondary);">Day ' + daysActive + '</span>');
+          }
           const restrHtml = (ac && Array.isArray(ac.movement_restrictions) && ac.movement_restrictions.length > 0)
             ? '<div class="injury-rule-meta">Filtered patterns: ' + ac.movement_restrictions.map(r => esc(String(r).replace(/_/g, ' '))).join(', ') + '</div>'
             : '';
+          const stageCtrlHtml = `
+<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
+<button type="button" onclick="toggleJointRetestStage('${esc(k)}')" style="padding:3px 8px; font-size:10.5px; font-weight:700; border-radius:6px; cursor:pointer; border:1px solid ${isRetest ? 'rgba(245,158,11,0.45)' : 'rgba(56,189,248,0.45)'}; background:${isRetest ? 'rgba(245,158,11,0.14)' : 'rgba(56,189,248,0.12)'}; color:${isRetest ? '#fcd34d' : '#7dd3fc'};">
+              ${isRetest ? '🛡️ Restore Full Guardrail' : '🧪 Test 70% Light Load'}
+</button>
+            ${!isPerm ? `<button type="button" onclick="handleInjuryCheckIn('${esc(k)}', 'clear')" style="padding:3px 8px; font-size:10.5px; font-weight:700; border-radius:6px; cursor:pointer; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.12); color:#34d399;">Cleared ✓</button>` : ''}
+</div>
+          `;
           return `
 <div class="injury-rule-card">
 <div class="injury-rule-title">
 <span>` + injuryRules[k].icon + `</span> <span>` + esc(injuryRules[k].title) + `</span> ` + tags.join(' ') + `
 </div>
 <div class="injury-rule-body">
-              ` + esc(injuryRules[k].swap) + `
-</div>` + restrHtml + `
+              ` + (isRetest ? 'Graded Return-to-Load active: restricted movements unlocked at ~70% load. Keep discomfort <= 2/10.' : esc(injuryRules[k].swap)) + `
+</div>` + restrHtml + stageCtrlHtml + `
 </div>
           `;
         }).join('');
@@ -2029,20 +2075,15 @@ Expected recovery to full compound tolerance: <strong>24–48 hours</strong> wit
       }
     }
 
-    async function saveInjuries() {
-      const notesEl = document.getElementById('injuryNotesInput');
+    async function _persistAthleteInjuries(opts = {}) {
       athleteInjuries = normalizeAthleteInjuries(athleteInjuries);
-      if (notesEl) athleteInjuries.notes = notesEl.value;
-      athleteInjuries.updated_at_ms = Date.now();
-      athleteInjuries = normalizeAthleteInjuries(athleteInjuries);
-
       updateInjuryBadge();
+      renderInjuryRules();
 
       try {
         localStorage.setItem('pulse_athlete_injuries', JSON.stringify(athleteInjuries));
       } catch(e) {}
 
-      // Persist to server with offline queue fallback
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         if (typeof enqueueOfflineWrite === 'function') {
           enqueueOfflineWrite('/api/athlete/injuries', athleteInjuries, 'POST');
@@ -2072,11 +2113,95 @@ Expected recovery to full compound tolerance: <strong>24–48 hours</strong> wit
         }
       }
 
-      closeInjuryModal();
-      loadDailyArchetype(currentArchetypeKey || 'option_a');
+      if (!opts.silentClose && typeof closeInjuryModal === 'function') {
+        closeInjuryModal();
+      }
+      if (typeof loadDailyArchetype === 'function') loadDailyArchetype(currentArchetypeKey || 'option_a');
+      if (typeof renderTodayTrainingRecommendations === 'function') {
+        try { renderTodayTrainingRecommendations(); } catch(e) {}
+      }
       if (typeof renderCurrentExercise === 'function') renderCurrentExercise();
+    }
+
+    async function saveInjuries(opts = {}) {
+      const notesEl = document.getElementById('injuryNotesInput');
+      athleteInjuries = normalizeAthleteInjuries(athleteInjuries);
+      if (notesEl) athleteInjuries.notes = notesEl.value;
+      athleteInjuries.updated_at_ms = Date.now();
+      await _persistAthleteInjuries(opts);
       beep(880, 0.15);
       showToast('🛡️ Injury profile updated & workouts autoregulated');
+    }
+
+    async function handleInjuryCheckIn(jointKey, action) {
+      if (!_INJURY_JOINT_KEYS.includes(jointKey)) return;
+      athleteInjuries = normalizeAthleteInjuries(athleteInjuries);
+      if (!athleteInjuries[jointKey]) return;
+      athleteInjuries.joint_meta = athleteInjuries.joint_meta || {};
+      const nowMs = Date.now();
+
+      if (action === 'clear') {
+        if (athleteInjuries.chronic_profile && athleteInjuries.chronic_profile[jointKey] && athleteInjuries.chronic_profile[jointKey].permanent) {
+          if (typeof showToast === 'function') showToast('ℹ️ Chronic restriction active — clear under Chronic Sensitivities in Joint Modal');
+          return;
+        }
+        athleteInjuries[jointKey] = false;
+        if (athleteInjuries.active_constraints) delete athleteInjuries.active_constraints[jointKey];
+        delete athleteInjuries.joint_meta[jointKey];
+        const btn = typeof document !== 'undefined' ? document.getElementById('inj_btn_' + jointKey) : null;
+        if (btn) btn.classList.remove('active');
+        athleteInjuries.updated_at_ms = nowMs;
+        await _persistAthleteInjuries({ silentClose: true });
+        if (typeof showToast === 'function') showToast(`✅ ${jointKey.charAt(0).toUpperCase() + jointKey.slice(1)} restriction cleared — full load restored`);
+      } else if (action === 'retest') {
+        const prev = athleteInjuries.joint_meta[jointKey] || { since_ms: nowMs };
+        athleteInjuries.joint_meta[jointKey] = {
+          since_ms: prev.since_ms || nowMs,
+          stage: 'light_retest',
+          snoozed_until_ms: nowMs + 3 * 86400000
+        };
+        athleteInjuries.updated_at_ms = nowMs;
+        await _persistAthleteInjuries({ silentClose: true });
+        if (typeof showToast === 'function') showToast(`🧪 Light Re-Test enabled (70% load) for ${jointKey}`);
+      } else {
+        const prev = athleteInjuries.joint_meta[jointKey] || { since_ms: nowMs };
+        athleteInjuries.joint_meta[jointKey] = {
+          since_ms: prev.since_ms || nowMs,
+          stage: 'restricted',
+          snoozed_until_ms: nowMs + 3 * 86400000
+        };
+        athleteInjuries.updated_at_ms = nowMs;
+        await _persistAthleteInjuries({ silentClose: true });
+        if (typeof showToast === 'function') showToast(`🛡️ Guardrail kept for ${jointKey} — will check in again in 3 days`);
+      }
+      beep(action === 'clear' ? 880 : 660, 0.08);
+    }
+
+    async function toggleJointRetestStage(jointKey) {
+      if (!_INJURY_JOINT_KEYS.includes(jointKey)) return;
+      athleteInjuries = normalizeAthleteInjuries(athleteInjuries);
+      if (!athleteInjuries[jointKey]) return;
+      athleteInjuries.joint_meta = athleteInjuries.joint_meta || {};
+      const nowMs = Date.now();
+      const prev = athleteInjuries.joint_meta[jointKey] || { since_ms: nowMs, stage: 'restricted' };
+      const nextStage = prev.stage === 'light_retest' ? 'restricted' : 'light_retest';
+      athleteInjuries.joint_meta[jointKey] = {
+        since_ms: prev.since_ms || nowMs,
+        stage: nextStage,
+        ...(prev.snoozed_until_ms ? { snoozed_until_ms: prev.snoozed_until_ms } : {})
+      };
+      athleteInjuries.updated_at_ms = nowMs;
+      await _persistAthleteInjuries({ silentClose: true });
+      if (typeof showToast === 'function') {
+        showToast(nextStage === 'light_retest'
+          ? `🧪 Switched ${jointKey} to 70% Light Re-Test`
+          : `🛡️ Restored full ${jointKey} guardrail`);
+      }
+      beep(700, 0.06);
+    }
+    if (typeof window !== 'undefined') {
+      window.handleInjuryCheckIn = handleInjuryCheckIn;
+      window.toggleJointRetestStage = toggleJointRetestStage;
     }
 
     function updateInjuryBadge() {
@@ -2113,6 +2238,55 @@ Expected recovery to full compound tolerance: <strong>24–48 hours</strong> wit
             .join(', ');
           const lds = athleteInjuries && athleteInjuries.last_diagnostic_summary;
           const isRed = Boolean(lds && lds.triage_level === 'red_seek_care');
+          const jm = (athleteInjuries && athleteInjuries.joint_meta) || {};
+          const cm = (athleteInjuries && athleteInjuries.chronic_profile) || {};
+          const nowMs = Date.now();
+          let checkInHtml = '';
+          if (!isRed) {
+            const retestJoints = _INJURY_JOINT_KEYS.filter(k => athleteInjuries[k] && jm[k] && jm[k].stage === 'light_retest');
+            if (retestJoints.length > 0) {
+              checkInHtml += retestJoints.map(k => {
+                const jTitle = k.charAt(0).toUpperCase() + k.slice(1);
+                return `
+<div onclick="event.stopPropagation()" style="margin-top:8px; padding:7px 9px; border-radius:8px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35); display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; font-size:11px;">
+<span style="color:#7dd3fc; font-weight:700;">🧪 ${esc(jTitle)} Light Re-Test (70% load)</span>
+<span style="display:inline-flex; gap:5px;">
+<button type="button" onclick="event.stopPropagation(); toggleJointRetestStage('${esc(k)}')" style="padding:3px 7px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.14); color:#fcd34d; cursor:pointer;">Restore Guardrail</button>
+<button type="button" onclick="event.stopPropagation(); handleInjuryCheckIn('${esc(k)}', 'clear')" style="padding:3px 7px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#34d399; cursor:pointer;">Cleared ✓</button>
+</span>
+</div>
+                `;
+              }).join('');
+            }
+            const dueCheckIns = _INJURY_JOINT_KEYS.filter(k => {
+              if (!athleteInjuries[k]) return false;
+              if (cm[k] && cm[k].permanent) return false;
+              const meta = jm[k] || {};
+              if (meta.stage === 'light_retest') return false;
+              if (meta.snoozed_until_ms && nowMs < meta.snoozed_until_ms) return false;
+              const sinceMs = meta.since_ms > 0 ? meta.since_ms : (athleteInjuries.updated_at_ms || 0);
+              const daysActive = sinceMs > 0 ? Math.floor((nowMs - sinceMs) / 86400000) : 0;
+              return daysActive >= 7;
+            });
+            if (dueCheckIns.length > 0) {
+              checkInHtml += dueCheckIns.map(k => {
+                const jTitle = k.charAt(0).toUpperCase() + k.slice(1);
+                const meta = jm[k] || {};
+                const sinceMs = meta.since_ms > 0 ? meta.since_ms : (athleteInjuries.updated_at_ms || 0);
+                const daysActive = Math.max(7, Math.floor((nowMs - sinceMs) / 86400000));
+                return `
+<div onclick="event.stopPropagation()" style="margin-top:8px; padding:8px 9px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.38); display:flex; flex-direction:column; gap:6px; font-size:11px;">
+<div style="color:#fde68a; font-weight:700;">⏱ ${esc(jTitle)} guardrail active ${daysActive} days — still sore, ready to test 70% load, or cleared?</div>
+<div style="display:flex; gap:5px; flex-wrap:wrap;">
+<button type="button" onclick="event.stopPropagation(); handleInjuryCheckIn('${esc(k)}', 'keep')" style="padding:3px 8px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(255,255,255,0.2); background:rgba(255,255,255,0.06); color:#fff; cursor:pointer;">Still Sore</button>
+<button type="button" onclick="event.stopPropagation(); handleInjuryCheckIn('${esc(k)}', 'retest')" style="padding:3px 8px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(56,189,248,0.45); background:rgba(56,189,248,0.16); color:#7dd3fc; cursor:pointer;">Test 70% Load</button>
+<button type="button" onclick="event.stopPropagation(); handleInjuryCheckIn('${esc(k)}', 'clear')" style="padding:3px 8px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.16); color:#34d399; cursor:pointer;">Cleared ✓</button>
+</div>
+</div>
+                `;
+              }).join('');
+            }
+          }
           bannerToday.style.display = 'block';
           bannerToday.innerHTML = `
 <div class="card injury-banner-card${isRed ? ' is-red-flag' : ''}" onclick="openInjuryModal()">
@@ -2126,6 +2300,7 @@ Expected recovery to full compound tolerance: <strong>24–48 hours</strong> wit
 <div class="injury-banner-body">
 ${isRed && lds && lds.summary_headline ? esc(lds.summary_headline) : 'Workouts automatically autoregulated to protect vulnerable joints. High-impact ballistic forces and contraindicated angles swapped for joint-safe volume.'}
 </div>
+${checkInHtml}
 </div>
           `;
         }
@@ -2616,7 +2791,95 @@ ${isRed && lds && lds.summary_headline ? esc(lds.summary_headline) : 'Workouts a
       `;
     }
 
+    function renderRecompSprintCard(summary) {
+      const card = document.getElementById('recompSprintCard');
+      if (!card) return;
+      const live = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
+      const r = live.renpho || {};
+      const a = live.athlete || {};
+      const ap = (typeof window !== 'undefined' && window.athleteProfile) ? window.athleteProfile : {};
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+
+      const weightKg = Number(r.weight_kg ?? a.weight_kg ?? ap.weightKg ?? 0) || 0;
+      const bfPct = Number(r.body_fat_pct ?? a.body_fat_pct ?? ap.bodyFatPct ?? 0) || 0;
+      const targetBf = Number(a.target_body_fat_pct ?? ap.targetBfPct ?? 15.0) || 15.0;
+      const leanKg = Number(r.lean_mass_kg ?? a.lean_mass_kg ?? ap.leanMassKg ?? 0) || 0;
+      let fatToLose = (r.fat_to_lose_kg != null && Number.isFinite(Number(r.fat_to_lose_kg)))
+        ? Number(r.fat_to_lose_kg)
+        : ((a.fat_to_lose_kg != null && Number.isFinite(Number(a.fat_to_lose_kg))) ? Number(a.fat_to_lose_kg) : null);
+      if (fatToLose === null && weightKg > 0 && leanKg > 0) {
+        const targetW = leanKg / (1 - targetBf / 100);
+        fatToLose = Number(Math.max(0, weightKg - targetW).toFixed(2));
+      }
+
+      if (fatToLose === null && !weightKg) {
+        card.style.display = 'none';
+        card.innerHTML = '';
+        return;
+      }
+
+      const mndDays = (live.mnd_history && Array.isArray(live.mnd_history.days))
+        ? live.mnd_history.days.filter(d => d && Number(d.calories || 0) > 0).slice(0, 7)
+        : [];
+      const dayCount = mndDays.length;
+      const avgIntake = dayCount > 0 ? Math.round(mndDays.reduce((s, d) => s + Number(d.calories || 0), 0) / dayCount) : null;
+      const avgProt = dayCount > 0 ? Math.round(mndDays.reduce((s, d) => s + Number(d.protein_g ?? d.protein ?? 0), 0) / dayCount) : null;
+      const avgFiber = dayCount > 0 ? Math.round(mndDays.reduce((s, d) => s + Number(d.fiber_g ?? d.fiber ?? 0), 0) / dayCount) : null;
+      const avgSugar = dayCount > 0 ? Math.round(mndDays.reduce((s, d) => s + Number(d.sugar_g ?? d.sugar ?? 0), 0) / dayCount) : null;
+
+      const tdeeObj = summary && summary.adaptive_tdee ? summary.adaptive_tdee : null;
+      const estTdee = (tdeeObj && Number(tdeeObj.estimated_tdee) > 0)
+        ? Math.round(Number(tdeeObj.estimated_tdee))
+        : null;
+      const dailyDeficit = (estTdee && avgIntake) ? (estTdee - avgIntake) : null;
+      const trendRateLoss = (tdeeObj && tdeeObj.weight_trend_kg_per_week != null && Number(tdeeObj.weight_trend_kg_per_week) < 0)
+        ? Math.abs(Number(tdeeObj.weight_trend_kg_per_week))
+        : (dailyDeficit != null && dailyDeficit > 0 ? Number(((dailyDeficit * 7) / 7700).toFixed(2)) : null);
+      const etaWeeks = (fatToLose != null && fatToLose > 0 && trendRateLoss != null && trendRateLoss > 0.05)
+        ? Number((fatToLose / trendRateLoss).toFixed(1))
+        : null;
+
+      const headlineBadge = (fatToLose != null && fatToLose <= 0.1)
+        ? 'Goal Reached!'
+        : (fatToLose != null ? `${fatToLose.toFixed(2)} kg to ${targetBf.toFixed(1)}%` : `${bfPct.toFixed(1)}% BF`);
+
+      const pills = [];
+      if (leanKg > 0) pills.push(`<span style="background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); color:#34d399; padding:2px 7px; border-radius:5px; font-size:10.5px; font-weight:700;">💪 ${leanKg.toFixed(1)}kg Lean</span>`);
+      if (avgProt != null) pills.push(`<span style="background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.3); color:var(--cyan); padding:2px 7px; border-radius:5px; font-size:10.5px; font-weight:700;">🥩 ${avgProt}g/d Protein</span>`);
+      if (avgFiber != null) pills.push(`<span style="background:rgba(167,139,250,0.12); border:1px solid rgba(167,139,250,0.3); color:#c4b5fd; padding:2px 7px; border-radius:5px; font-size:10.5px; font-weight:700;">🌾 ${avgFiber}g/d Fiber</span>`);
+
+      let sugarNudgeHtml = '';
+      if (avgSugar != null && avgSugar > 65) {
+        sugarNudgeHtml = `<div style="margin-top:6px; padding:6px 8px; border-radius:7px; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3); font-size:11px; color:#fde68a;">🍬 7d sugar avg is ${avgSugar}g/d — swapping ~25g evening sugar frees ~100 kcal/d toward your final ${fatToLose != null ? `${fatToLose.toFixed(1)}kg` : 'cut'} sprint.</div>`;
+      }
+
+      card.style.display = 'block';
+      card.innerHTML = `
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+<strong style="font-size:12.5px; color:#fff;">🏁 Final Sprint to ${esc(targetBf.toFixed(1))}% Body Fat</strong>
+<span style="font-size:10.5px; font-weight:800; color:var(--primary); background:rgba(0,229,255,0.14); border:1px solid rgba(0,229,255,0.35); padding:2px 8px; border-radius:5px;">${esc(headlineBadge)}</span>
+</div>
+<div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-top:8px; text-align:center;">
+<div style="background:var(--surface-elevated); padding:7px 4px; border-radius:8px; border:1px solid var(--border);">
+<div style="font-size:9.5px; color:var(--text-muted); font-weight:700;">7D INTAKE / TDEE</div>
+<div style="font-size:12.5px; font-weight:800; color:#fff; font-family:var(--font-mono); margin-top:2px;">${avgIntake != null ? avgIntake.toLocaleString() : '--'} / ${estTdee != null ? estTdee.toLocaleString() : '--'}</div>
+</div>
+<div style="background:var(--surface-elevated); padding:7px 4px; border-radius:8px; border:1px solid var(--border);">
+<div style="font-size:9.5px; color:var(--text-muted); font-weight:700;">DAILY BALANCE</div>
+<div style="font-size:13px; font-weight:800; color:${dailyDeficit != null && dailyDeficit > 0 ? 'var(--lime)' : '#fbbf24'}; font-family:var(--font-mono); margin-top:2px;">${dailyDeficit != null ? (dailyDeficit > 0 ? `-${dailyDeficit} kcal` : `+${Math.abs(dailyDeficit)} kcal`) : (trendRateLoss != null ? `-${trendRateLoss.toFixed(2)}kg/wk` : '--')}</div>
+</div>
+<div style="background:var(--surface-elevated); padding:7px 4px; border-radius:8px; border:1px solid var(--border);">
+<div style="font-size:9.5px; color:var(--text-muted); font-weight:700;">PROJECTED ETA</div>
+<div style="font-size:13px; font-weight:800; color:var(--primary); font-family:var(--font-mono); margin-top:2px;">${etaWeeks != null ? `~${etaWeeks} wks` : (fatToLose != null ? `${fatToLose.toFixed(2)} kg left` : '--')}</div>
+</div>
+</div>
+${pills.length ? `<div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:7px;">${pills.join('')}</div>` : ''}
+${sugarNudgeHtml}
+      `;
+    }
+
     function renderAdaptiveTdeeCard(summary) {
+      renderRecompSprintCard(summary);
       const card = document.getElementById('adaptiveTdeeCard');
       if (!card) return;
       const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
@@ -2829,6 +3092,7 @@ ${isRed && lds && lds.summary_headline ? esc(lds.summary_headline) : 'Workouts a
     if (typeof window !== 'undefined') {
       window.fetchAnalyticsSummary = fetchAnalyticsSummary;
       window.renderSyncFreshnessStrip = renderSyncFreshnessStrip;
+      window.renderRecompSprintCard = renderRecompSprintCard;
       window.renderAdaptiveTdeeCard = renderAdaptiveTdeeCard;
       window.renderAcwrDeloadCard = renderAcwrDeloadCard;
     }
@@ -3452,6 +3716,9 @@ ${isRed && lds && lds.summary_headline ? esc(lds.summary_headline) : 'Workouts a
       if (typeof renderPostRefeedScaleShield === 'function') {
         try { renderPostRefeedScaleShield(window.PULSE_ANALYTICS_SUMMARY); } catch (e) { console.warn('[Telemetry] renderPostRefeedScaleShield notice:', e); }
       }
+      if (typeof renderRecompSprintCard === 'function') {
+        try { renderRecompSprintCard(window.PULSE_ANALYTICS_SUMMARY); } catch (e) {}
+      }
       try { fetchAnalyticsSummary(false); } catch (e) { console.warn('[Telemetry] fetchAnalyticsSummary notice:', e); }
       if (typeof renderRenphoTrendChart === 'function') {
         try { renderRenphoTrendChart({ force: false }); } catch (e) { console.warn('[Telemetry] renderRenphoTrendChart notice:', e); }
@@ -3953,7 +4220,47 @@ ${isRed && lds && lds.summary_headline ? esc(lds.summary_headline) : 'Workouts a
 
 
 
+    function isGarminBarbellPlateOnlyEnabled() {
+      try {
+        const raw = localStorage.getItem('pulse_garmin_barbell_plate_only');
+        if (raw === null || raw === undefined) return false;
+        return raw === 'true' || JSON.parse(raw) === true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function updateGarminPlateOnlyToggleUi() {
+      const enabled = isGarminBarbellPlateOnlyEnabled();
+      const btn = typeof document !== 'undefined' ? document.getElementById('btnGarminPlateOnlyToggle') : null;
+      const txt = typeof document !== 'undefined' ? document.getElementById('hdrGarminPlateOnlyTxt') : null;
+      if (txt) txt.innerText = enabled ? 'ON (+20kg)' : 'OFF';
+      if (btn) {
+        btn.style.borderColor = enabled ? 'var(--primary)' : '';
+        btn.style.color = enabled ? 'var(--primary)' : '';
+      }
+    }
+
+    function toggleGarminBarbellPlateOnly() {
+      const next = !isGarminBarbellPlateOnlyEnabled();
+      try {
+        localStorage.setItem('pulse_garmin_barbell_plate_only', JSON.stringify(next));
+      } catch (e) {}
+      updateGarminPlateOnlyToggleUi();
+      if (typeof syncClientPreferencesToCloud === 'function') {
+        syncClientPreferencesToCloud({ garmin_barbell_plate_only: next }, true);
+      }
+      if (typeof renderHistoryList === 'function') renderHistoryList();
+      if (typeof showToast === 'function') {
+        showToast(next
+          ? '🏋️ Garmin +20kg barbell bar offset enabled'
+          : '⌚ Garmin barbell offset disabled (using watch weight directly)');
+      }
+      if (typeof beep === 'function') beep(next ? 780 : 540, 0.06);
+    }
+
     function openQuickSettingsModal() {
+      updateGarminPlateOnlyToggleUi();
       const modal = document.getElementById('quickSettingsModal');
       if (modal) modal.classList.add('open');
       beep(720, 0.05);
@@ -4215,6 +4522,9 @@ ${isRed && lds && lds.summary_headline ? esc(lds.summary_headline) : 'Workouts a
       window.openWeightModal = openWeightModal;
       window.closeWeightModal = closeWeightModal;
       window.saveManualWeight = saveManualWeight;
+      window.isGarminBarbellPlateOnlyEnabled = isGarminBarbellPlateOnlyEnabled;
+      window.updateGarminPlateOnlyToggleUi = updateGarminPlateOnlyToggleUi;
+      window.toggleGarminBarbellPlateOnly = toggleGarminBarbellPlateOnly;
       window.openQuickSettingsModal = openQuickSettingsModal;
       window.closeQuickSettingsModal = closeQuickSettingsModal;
     }

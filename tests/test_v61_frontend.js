@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.15`), `index.html missing ./${s}?v=6.15`);
+        assert(indexHtml.includes(`./${s}?v=6.16`), `index.html missing ./${s}?v=6.16`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.15'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.15'), 'index.html boot splash must display v6.15');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.15'), 'index.html Settings modal must display v6.15');
+      assert(indexHtml.includes('./css/styles.css?v=6.16'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.16'), 'index.html boot splash must display v6.16');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.16'), 'index.html Settings modal must display v6.16');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.15-20261203');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.16-20261204');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.15-20261203');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.16-20261204');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -2110,18 +2110,19 @@ async function runAllTests() {
         ];
       `);
 
+      const preMatchMap1 = app.ctx.buildGarminPulseMatchMap(app.eval('recentActivitiesData'));
+      assert.strictEqual(preMatchMap1.has('garmin_warmup_1'), false, 'Warm-up Cardio card must NOT be matched with KB Flow');
+      assert.strictEqual(preMatchMap1.has('garmin_hiit_2'), true, 'Garmin HIIT card must receive MATCHED WITH PULSE');
+
       app.ctx.renderHistoryList();
       const histBox1 = app.document.getElementById('trainViewHistory');
-      assert.strictEqual(histBox1.children.length, 2, 'Expected 2 rendered workout cards');
-      const cardWarmupHtml = histBox1.children[0].innerHTML;
-      const cardHiitHtml = histBox1.children[1].innerHTML;
-      const allCardsHtml1 = `${cardWarmupHtml}\n${cardHiitHtml}`;
-      const matchBadgeCount1 = (allCardsHtml1.match(/MATCHED WITH PULSE/g) || []).length;
+      assert.strictEqual(histBox1.children.length, 1, 'Back-to-back 12m warm-up + 30m HIIT should group into 1 combined card');
+      const cardCombinedHtml1 = histBox1.children[0].innerHTML;
+      const matchBadgeCount1 = (cardCombinedHtml1.match(/MATCHED WITH PULSE/g) || []).length;
       assert.strictEqual(matchBadgeCount1, 1, `MATCHED WITH PULSE must appear exactly once, got ${matchBadgeCount1}`);
-      assert.strictEqual(cardWarmupHtml.includes('MATCHED WITH PULSE'), false, 'Warm-up Cardio card must NOT be matched with KB Flow');
-      assert(cardHiitHtml.includes('MATCHED WITH PULSE'), 'Garmin HIIT card must receive MATCHED WITH PULSE');
-      assert(cardHiitHtml.includes('1H Rotational Combat &amp; Core') || cardHiitHtml.includes('1H Rotational Combat & Core'), 'HIIT title should reflect 1H Rotational Combat & Core');
-      assert(cardHiitHtml.includes('(Garmin HIIT)'), 'HIIT generic title should promote matched Pulse title with (Garmin HIIT)');
+      assert(cardCombinedHtml1.includes('Warm-Up Paired'), 'Combined card must display paired warm-up badge');
+      assert(cardCombinedHtml1.includes('1H Rotational Combat &amp; Core') || cardCombinedHtml1.includes('1H Rotational Combat & Core'), 'HIIT title should reflect 1H Rotational Combat & Core');
+      assert(cardCombinedHtml1.includes('(Garmin HIIT)'), 'HIIT generic title should promote matched Pulse title with (Garmin HIIT)');
 
       // 2. Annotated warm-up isolation (even when HIIT card is absent)
       const isolatedWarmup = {
@@ -2161,10 +2162,13 @@ async function runAllTests() {
           }
         }
       ]));
+      const preMatchMap3 = app.ctx.buildGarminPulseMatchMap(app.eval('recentActivitiesData'));
+      assert.strictEqual(preMatchMap3.has('garmin_warmup_1'), false, 'Warm-up must remain unmatched when both conditioning and session history exist for same workout');
+      assert.strictEqual(preMatchMap3.has('garmin_hiit_2'), true, 'HIIT card must still be the sole matched card');
       app.ctx.renderHistoryList();
       const histBox3 = app.document.getElementById('trainViewHistory');
-      assert.strictEqual(histBox3.children[0].innerHTML.includes('MATCHED WITH PULSE'), false, 'Warm-up must remain unmatched when both conditioning and session history exist for same workout');
-      assert.strictEqual(histBox3.children[1].innerHTML.includes('MATCHED WITH PULSE'), true, 'HIIT card must still be the sole matched card');
+      assert.strictEqual(histBox3.children.length, 1, 'Paired warm-up and HIIT must render as 1 grouped card');
+      assert.strictEqual(histBox3.children[0].innerHTML.includes('MATCHED WITH PULSE'), true, 'Combined card must retain HIIT pulse match');
 
       // 4. Time-window enforcement (> 2h separation must never match)
       app.localStorage.setItem('pulse_session_history', '[]');
@@ -2250,16 +2254,20 @@ async function runAllTests() {
         ];
       `);
       app.ctx.unlinkGarminPulseMatch('garmin_hiit_2');
+      const unlinkedMap = app.ctx.buildGarminPulseMatchMap(app.eval('recentActivitiesData'));
+      assert.strictEqual(unlinkedMap.size, 0, 'Unlinking HIIT card must yield 0 matches (must not cascade to Cardio card)');
       const unlinkedBox = app.document.getElementById('trainViewHistory');
       const unlinkedHtmlAll = unlinkedBox.children.map((c) => c.innerHTML).join('\n');
       assert.strictEqual((unlinkedHtmlAll.match(/MATCHED WITH PULSE/g) || []).length, 0, 'Unlinking HIIT card must yield 0 matches (must not cascade to Cardio card)');
-      assert(unlinkedBox.children[1].innerHTML.includes('Link Pulse'), 'Unlinked HIIT card must render Link Pulse button when unclaimed same-day Pulse workout exists');
+      assert(unlinkedBox.children[0].innerHTML.includes('Link Pulse'), 'Unlinked grouped HIIT card must render Link Pulse button when unclaimed same-day Pulse workout exists');
 
       const linkKey = `cond:kb_flow_1h_combat_core:${kbFinishIso}`;
       app.ctx.linkGarminPulseMatch('garmin_hiit_2', linkKey);
+      const relinkedMap = app.ctx.buildGarminPulseMatchMap(app.eval('recentActivitiesData'));
+      assert.strictEqual(relinkedMap.has('garmin_cardio_1'), false, 'Cardio card must stay unmatched after re-linking HIIT');
+      assert.strictEqual(relinkedMap.has('garmin_hiit_2'), true, 'HIIT card must be matched again after linkGarminPulseMatch');
       const relinkedBox = app.document.getElementById('trainViewHistory');
-      assert.strictEqual(relinkedBox.children[0].innerHTML.includes('MATCHED WITH PULSE'), false, 'Cardio card must stay unmatched after re-linking HIIT');
-      assert.strictEqual(relinkedBox.children[1].innerHTML.includes('MATCHED WITH PULSE'), true, 'HIIT card must be matched again after linkGarminPulseMatch');
+      assert.strictEqual(relinkedBox.children[0].innerHTML.includes('MATCHED WITH PULSE'), true, 'Grouped HIIT card must be matched again after linkGarminPulseMatch');
 
       app.localStorage.clear();
       app.eval('recentActivitiesData = [];');
@@ -3023,6 +3031,100 @@ async function runAllTests() {
       app.eval('window.BAKED_LIVE_STATE.session_history = []; window._userManualArchetype = false;');
       app.localStorage.clear();
       console.log('PASS [31] Full-Body 48h DOMS Autoregulation, Smart Plan B & 0-Set Session Guard');
+    }
+
+    // [32] v6.16 Small Gym Station Flow, 35m Mode, 7-Day Injury Re-Test, Recomp Sprint, Ghost Cleanup & Progression Cue
+    {
+      app.localStorage.clear();
+      app.eval(`
+        athleteInjuries = normalizeAthleteInjuries({});
+        window._userManualArchetype = false;
+        recentActivitiesData = [];
+        window.BAKED_LIVE_STATE = window.BAKED_LIVE_STATE || {};
+        window.BAKED_LIVE_STATE.session_history = [];
+      `);
+      app.ctx.setTodayContext('feeling', 'fresh');
+      app.ctx.setTodayContext('gear', 'gym');
+      app.ctx.setTodayContext('time', '35m');
+      app.ctx.loadDailyArchetype('option_a');
+      const plan35 = app.eval('activeWorkoutPlan');
+      assert.strictEqual(plan35.length, 4, '35m Home Gym mode must select 4 exercises');
+      const stationOrders = plan35.map(ex => app.ctx.getHomeGymStation(ex).order);
+      for (let i = 1; i < stationOrders.length; i++) {
+        assert(stationOrders[i] >= stationOrders[i - 1], `Option A station orders must be monotonic, got ${stationOrders.join(',')}`);
+      }
+      assert(app.document.getElementById('exStationTag').innerText.length > 0, '#exStationTag must render for Option A');
+
+      // 7-day injury check-in banner & 70% Light Re-Test
+      const nineDaysAgo = Date.now() - 9 * 86400 * 1000;
+      app.eval(`
+        athleteInjuries = normalizeAthleteInjuries({
+          elbows: true,
+          updated_at_ms: ${nineDaysAgo},
+          joint_meta: { elbows: { since_ms: ${nineDaysAgo}, stage: 'restricted' } }
+        });
+      `);
+      app.ctx.updateInjuryBadge();
+      const bannerHtml = app.document.getElementById('activeInjuryBannerToday').innerHTML;
+      assert(bannerHtml.includes('Test 70% Load') && bannerHtml.includes('Cleared'), 'Banner must show 7-day check-in options');
+
+      app.clearFetchCalls();
+      await app.ctx.handleInjuryCheckIn('elbows', 'retest');
+      assert.strictEqual(app.eval("athleteInjuries.joint_meta.elbows.stage"), 'light_retest');
+      const retestPlan = app.eval('activeWorkoutPlan');
+      assert(app.ctx.getContraindicatingDomains('pull_ups', app.eval('athleteInjuries')).length === 0, 'light_retest unlocks pull_ups');
+      assert(app.ctx.getLightRetestDomains('pull_ups', app.eval('athleteInjuries')).length === 1, 'pull_ups flagged as light_retest');
+
+      // Progression cue badge after all sets hit clean
+      app.eval(`
+        athleteInjuries = normalizeAthleteInjuries({});
+        activeWorkoutPlan = [{ id: 'barbell_bench_press', name: 'Barbell Flat Bench Press', targetWeight: 52.5, targetReps: 8, setsCount: 4, rest: '90s', family: 'horizontal_push', requiredGear: ['barbell'] }];
+        currentExIdx = 0;
+        sessionLoggedSets = {
+          barbell_bench_press_1: { logged: true, weight: 52.5, reps: 8 },
+          barbell_bench_press_2: { logged: true, weight: 52.5, reps: 8 },
+          barbell_bench_press_3: { logged: true, weight: 52.5, reps: 8 },
+          barbell_bench_press_4: { logged: true, weight: 52.5, reps: 8 }
+        };
+      `);
+      app.ctx.renderCurrentExercise();
+      const progBadge = app.document.getElementById('exProgressionBadge').innerText;
+      assert(progBadge.includes('Ready for +2.5kg (55kg)'), `Expected +2.5kg progression cue, got "${progBadge}"`);
+
+      // Final 2 kg Recomp Sprint card
+      app.eval(`
+        window.BAKED_LIVE_STATE.renpho = { weight_kg: 95.9, body_fat_pct: 16.8, lean_mass_kg: 79.79, fat_to_lose_kg: 2.03 };
+        window.BAKED_LIVE_STATE.mnd_history = { days: [
+          { calories: 2700, protein_g: 238, fiber_g: 50, sugar_g: 86 },
+          { calories: 2800, protein_g: 240, fiber_g: 51, sugar_g: 82 }
+        ] };
+      `);
+      app.ctx.renderRecompSprintCard({ adaptive_tdee: { estimated_tdee: 3250, weight_trend_kg_per_week: -0.5 } });
+      const sprintHtml = app.document.getElementById('recompSprintCard').innerHTML;
+      assert(sprintHtml.includes('2.03 kg to 15.0%') && sprintHtml.includes('239g/d Protein') && sprintHtml.includes('sugar avg'), `Unexpected sprint card HTML: ${sprintHtml}`);
+
+      // Ghost cleanup banner & generic HIIT tag button (never assuming HIIT=Skipping)
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [{ id: 'ghost_1', date: '2026-12-03T06:47:00', setsLogged: 0, details: {} }];
+        recentActivitiesData = [
+          { id: 'raw_hiit_1', name: 'HIIT', sub_title: 'HIIT', subTitle: 'HIIT', durationMin: 22, duration_min: 22, calories: 260, avg_hr: 148, max_hr: 175, rawDate: '2026-12-03 07:00:00', source: 'garmin_oauth' },
+          { id: 'man_del_1', name: 'Walk', sub_title: 'Recovery Walk', subTitle: 'Recovery Walk', durationMin: 20, duration_min: 20, calories: 110, avg_hr: 98, max_hr: 112, rawDate: '2026-12-02 12:00:00', source: 'manual_app_entry' }
+        ];
+      `);
+      app.ctx.renderHistoryList();
+      const histAllHtml = app.document.getElementById('trainViewHistory').children.map(c => c.innerHTML).join('\n');
+      assert(histAllHtml.includes('empty 0-set session draft') && histAllHtml.includes('pruneEmptyGhostSessions()'), 'Ghost cleanup banner must render');
+      assert(histAllHtml.includes('Tag Activity'), 'Generic HIIT card must offer Tag Activity');
+      assert(histAllHtml.includes('Delete'), 'Manual entry card must offer Delete');
+      assert(!histAllHtml.includes('Skipping (Garmin HIIT)'), 'HIIT card must NOT auto-assume Skipping');
+
+      // Garmin +20kg Barbell Toggle
+      app.ctx.toggleGarminBarbellPlateOnly();
+      assert.strictEqual(app.ctx.isGarminBarbellPlateOnlyEnabled(), true);
+      assert(app.document.getElementById('hdrGarminPlateOnlyTxt').innerText.includes('+20kg'));
+
+      app.localStorage.clear();
+      console.log('PASS [32] v6.16 Station Flow, 35m Mode, 7D Check-In, Recomp Sprint, Cleanup & Progression Cue');
     }
   } finally {
     app.cleanupTimers();
