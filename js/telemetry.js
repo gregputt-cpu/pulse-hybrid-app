@@ -1235,19 +1235,43 @@
       return { target, logged, achieved, remaining };
     }
 
-    function getEgmWorkoutBreakdown(act, isToday) {
-      const rawText = `${act.name || ''} ${act.subTitle || act.sub_title || ''}`;
+    function getEgmWorkoutBreakdown(act, isToday, matchedPulse = null) {
+      const pulsePatterns = (matchedPulse && typeof classifyPulseSessionPatterns === 'function')
+        ? classifyPulseSessionPatterns(matchedPulse)
+        : null;
+      const pulseExtraText = matchedPulse
+        ? ` ${matchedPulse.title || ''} ${(pulsePatterns && pulsePatterns.exerciseNames) ? pulsePatterns.exerciseNames.join(' ') : ''}`
+        : '';
+      const rawText = `${act.name || ''} ${act.subTitle || act.sub_title || ''} ${act.matched_exercises_summary || ''}${pulseExtraText}`;
       const text = rawText.toLowerCase();
       const parsed = parseWorkoutNoteDetails(rawText, act);
-      const isHybridPlyoStrength = parsed.hasJumpRope && (parsed.hasKbSwing || parsed.hasHinge || parsed.hasSquat || parsed.hasPush || parsed.hasPull);
+      const isKbFlowSession = Boolean(
+        (pulsePatterns && pulsePatterns.isKbFlow)
+        || /kb_flow_|kettlebell\s+flow|\bkb\s+flow\b/i.test(rawText)
+      );
+      const isHybridPlyoStrength = !isKbFlowSession && parsed.hasJumpRope && (parsed.hasKbSwing || parsed.hasHinge || parsed.hasSquat || parsed.hasPush || parsed.hasPull);
       const isNativeStrengthAct = /strength/i.test(`${act.activity_type_key || ''} ${act.name || ''}`) || (Array.isArray(act.exercise_sets) && act.exercise_sets.length > 0);
-      const isBodyCombat = parsed.hasBodyCombat && !isNativeStrengthAct;
-      const isStrength = text.includes('strength') || text.includes('barbell') || text.includes('lift') || text.includes('weight') || text.includes('gym') || text.includes('option_a') || text.includes('option a') || text.includes('hypertrophy') || text.includes('rdl') || text.includes('press') || parsed.hasHinge || parsed.hasSquat || parsed.hasPush || parsed.hasPull;
-      const isJump = text.includes('jump') || text.includes('plyo') || text.includes('tuck') || text.includes('hop') || parsed.hasJumpRope;
-      const isWalk = text.includes('walk') || text.includes('stroll');
+      const isBodyCombat = parsed.hasBodyCombat && !isNativeStrengthAct && !isKbFlowSession;
+      const isStrength = isKbFlowSession
+        || Boolean(pulsePatterns && pulsePatterns.isStrength)
+        || text.includes('strength') || text.includes('barbell') || text.includes('lift') || text.includes('weight') || text.includes('gym') || text.includes('option_a') || text.includes('option a') || text.includes('hypertrophy') || text.includes('rdl') || text.includes('press') || parsed.hasHinge || parsed.hasSquat || parsed.hasPush || parsed.hasPull;
+      const isJump = !isKbFlowSession && (text.includes('jump') || text.includes('plyo') || text.includes('tuck') || text.includes('hop') || parsed.hasJumpRope);
+      const isWalk = !isKbFlowSession && (text.includes('walk') || text.includes('stroll'));
       const isRuck = text.includes('ruck') || text.includes('pack');
-      const isRun = text.includes('run') || text.includes('sprint') || text.includes('jog');
+      const isRun = !isKbFlowSession && !isStrength && !isBodyCombat && /\b(run|running|sprint|jog|jogging|treadmill)\b/i.test(text);
       const isCardio = text.includes('cardio') || isRun;
+
+      const flowChainsLoaded = [];
+      if (pulsePatterns) {
+        if (pulsePatterns.v_push || pulsePatterns.h_push) flowChainsLoaded.push('Upper Push / Overhead Shoulders');
+        if (pulsePatterns.h_pull) flowChainsLoaded.push('Upper Pull / Lats & Grip');
+        if (pulsePatterns.hinge) flowChainsLoaded.push('Posterior Chain Hinge');
+        if (pulsePatterns.knee_dom) flowChainsLoaded.push('Quads & Glutes');
+      }
+      if (isKbFlowSession && flowChainsLoaded.length === 0) {
+        flowChainsLoaded.push('Upper Push / Overhead', 'Upper Pull / Grip', 'Posterior Hinge', 'Legs & Core');
+      }
+      const flowUpperHit = Boolean(!pulsePatterns || pulsePatterns.h_push || pulsePatterns.v_push || pulsePatterns.h_pull);
 
       const skipCountStr = act.total_reps ? `${Number(act.total_reps).toLocaleString()} skips` : (text.includes('300') ? '300 jumps' : 'high-cadence plyo');
       const customNoteSummary = (parsed.sets && parsed.reps)
@@ -1262,6 +1286,9 @@
         if (isBodyCombat) {
           recoveryPill = '<span style="background:rgba(0,229,255,0.14); border:1px solid rgba(245,158,11,0.45); color:#38bdf8; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">🥊 Body Combat Conditioning • 12–18h Rotational &amp; Guard Recovery</span>';
           primaryTakeaway = `${act.calories} kcal active burn • High-velocity martial arts striking, rotational core torque &amp; dynamic guard/footwork conditioning (${esc(act.subTitle || act.sub_title || '')}).`;
+        } else if (isKbFlowSession) {
+          recoveryPill = '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Full-Body KB Flow Recovery • In Progress</span>';
+          primaryTakeaway = `${act.calories || 300} kcal active burn • ${esc((pulsePatterns && pulsePatterns.flowName) || safeSubTitle || 'Kettlebell Flow')} loaded ${esc(flowChainsLoaded.join(', '))}. Allow 24–48h before repeating heavy upper push/pull or overhead work.`;
         } else if (isHybridPlyoStrength) {
           recoveryPill = '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Posterior & Calf Recovery • Upper Body Fresh</span>';
           primaryTakeaway = `${act.calories} kcal active burn • ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' Jump Rope skips + ' : ''}${parsed.sets && parsed.reps ? `${parsed.sets}×${parsed.reps}` : 'Ballistic'} ${parsed.weightKg ? `@ ${parsed.weightKg}kg ` : ''}KB Swings${parsed.totalReps ? ` (${parsed.totalReps} ballistic hinges${parsed.tonnageKg ? ` • ${parsed.tonnageKg.toLocaleString()} kg volume` : ''})` : ''}. Combines elastic Achilles/calf plyometrics with explosive posterior-chain hip power.`;
@@ -1284,6 +1311,8 @@
           : '<span style="background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1); color:#a1a1aa; font-size:10px; font-weight:700; padding:2px 7px; border-radius:5px;">✓ Fully Recovered</span>';
         primaryTakeaway = isBodyCombat
           ? `${act.calories} kcal active burn • High-velocity martial arts striking, rotational core torque &amp; dynamic guard/footwork conditioning (${esc(act.subTitle || act.sub_title || '')}).`
+          : isKbFlowSession
+          ? `${act.calories || 300} kcal active burn • ${esc((pulsePatterns && pulsePatterns.flowName) || 'Kettlebell Flow')} (${esc(flowChainsLoaded.join(', '))}) recovery complete.`
           : isHybridPlyoStrength
           ? `${act.calories} kcal active burn • ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' skips + ' : ''}${customNoteSummary || 'KB Swings'} fully remodeled; primed for high force output.`
           : isStrength
@@ -1306,6 +1335,13 @@
         achievements.push(`<strong>High-Velocity Striking &amp; Rotational Core Power:</strong> Rapid kinetic-chain force transfer from rear-foot pivot through pelvic rotation to anterior deltoid/serratus punch extension and hip-flexor kick chambers.`);
         achievements.push(`<strong>Cardiovascular &amp; Glycolytic Conditioning:</strong> Avg HR ${esc(act.avgHr || '--')} bpm (Peak ${esc(act.maxHr || '--')} bpm). Repeated striking combinations drive VO2 stroke volume and lactate clearance without axial spinal compression.`);
         achievements.push(`<strong>Target Muscular Activation:</strong> Anterior/Lateral Deltoids (Boxer Guard), Serratus Anterior, External/Internal Obliques, Iliopsoas (Hip Flexors), Gastrocnemius/Soleus (Dynamic Footwork).`);
+      } else if (isKbFlowSession) {
+        const flowTitleDisp = (pulsePatterns && pulsePatterns.flowName) ? pulsePatterns.flowName : (safeSubTitle || 'Kettlebell Flow');
+        const maxHrVal = Number(act.maxHr || 0);
+        const hrMaxStr = maxHrVal > 0 ? ` (${Math.round((maxHrVal / 190) * 100)}% HRmax)` : '';
+        achievements.push(`<strong>Continuous Kettlebell Density (${esc(flowTitleDisp)}):</strong> Combined unbroken ballistic &amp; grind complexes across ${esc(flowChainsLoaded.join(', '))} rather than isolated steady-state cardio.`);
+        achievements.push(`<strong>Upper, Core &amp; Grip Work Capacity:</strong> ${flowUpperHit ? 'Pressing/overhead holds, rows, cleans, and halos placed sustained time-under-tension on deltoids, triceps, lats, forearms, and spinal stabilizers.' : 'Sustained posterior hinge, squat, and anti-rotation bracing under kettlebell load.'}`);
+        achievements.push(`<strong>Cardiovascular &amp; Metabolic Expansion:</strong> Avg HR ${esc(act.avgHr || '--')} bpm (Peak ${esc(act.maxHr || '--')} bpm${hrMaxStr}) with ${esc(act.calories || 0)} kcal active burn driven by muscular work.`);
       } else if (isHybridPlyoStrength) {
         const setsN = Number(parsed.sets || 5);
         const repsN = Number(parsed.reps || 12);
@@ -1334,7 +1370,12 @@
         achievements.push(`<strong>Metabolic Fat Loss Runway:</strong> ${esc(act.calories || 0)} kcal active expenditure dynamically expanded your daily calorie runway while protecting your ${(liveState.nutrition && Number(liveState.nutrition.deficit)) || 350} kcal deficit towards 15.0% body fat. Stimulates excess post-exercise oxygen consumption (EPOC) for 4–8 hours.`);
       }
       if (!isBodyCombat) {
-        const musclesRaw = (act.benefits && (act.benefits.muscles || act.benefits.muscles_worked)) || (isHybridPlyoStrength ? "Gluteus Maximus, Biceps Femoris & Semitendinosus (Hamstrings), Calves & Achilles Tendon Complex, Latissimus Dorsi, Core Brace" : (isStrength ? "Pectoralis Major, Triceps Brachii, Latissimus Dorsi, Posterior Hamstring Chain, Gluteus Complex" : "Cardiovascular Myocardium, Core Stabilizers, Lower Extremity Postural Chain"));
+        const defaultMuscles = isKbFlowSession
+          ? flowChainsLoaded.join(', ') + ', Forearms & Core Bracing'
+          : (isHybridPlyoStrength
+            ? "Gluteus Maximus, Biceps Femoris & Semitendinosus (Hamstrings), Calves & Achilles Tendon Complex, Latissimus Dorsi, Core Brace"
+            : (isStrength ? "Pectoralis Major, Triceps Brachii, Latissimus Dorsi, Posterior Hamstring Chain, Gluteus Complex" : "Cardiovascular Myocardium, Core Stabilizers, Working Slow/Fast Oxidative Fibers"));
+        const musclesRaw = (act.benefits && (act.benefits.muscles || act.benefits.muscles_worked)) || defaultMuscles;
         achievements.push(`<strong>Target Muscular Activation:</strong> Recruited ${esc(musclesRaw)}.`);
       }
 
@@ -1343,6 +1384,9 @@
       if (isBodyCombat) {
         stressors.push(`<strong>Shoulder Guard &amp; Rotational Oblique Endurance:</strong> Sustained isometric guard elevation and high-speed punch retraction create localized anterior deltoid and scapular stabilizer fatigue.`);
         stressors.push(`<strong>Dynamic Footwork &amp; Hip-Flexor Load:</strong> High-cadence directional agility and kick deceleration load the calves and iliopsoas with low-to-moderate joint shear.`);
+      } else if (isKbFlowSession) {
+        stressors.push(`<strong>Multi-Pattern Kettlebell Fatigue:</strong> Continuous kettlebell complexes created cumulative local fatigue across ${esc(flowChainsLoaded.join(', '))} along with forearm/grip endurance.`);
+        stressors.push(`<strong>Connective Tissue &amp; Metabolic Load:</strong> Repeated shoulder stabilization, elbow/wrist bracing, and hip-hinge deceleration alongside glycogen depletion &amp; electrolyte sweat loss (~500–800mg sodium).`);
       } else if (isHybridPlyoStrength) {
         const grfLabel = athleteWt ? ` (~${Math.round(athleteWt * 3.5)}–${Math.round(athleteWt * 4.5)} kg peak ground force)` : '';
         const repsLabel = parsed.totalReps || (parsed.sets && parsed.reps ? parsed.sets * parsed.reps : 'ballistic');
@@ -1360,10 +1404,13 @@
         const walkForce = athleteWt ? ` (~1.2× bodyweight, ~${Math.round(athleteWt * 1.2)} kg per stride)` : ' (~1.2× bodyweight)';
         stressors.push(`<strong>Joint & Spinal Stress:</strong> Negligible ground reaction forces${walkForce}. Promoted knee/hip synovial fluid circulation and axial lumbar decompression with zero joint trauma.`);
         stressors.push(`<strong>Systemic Stress:</strong> Zero CNS or metabolic debt; promotes parasympathetic relaxation.`);
-      } else {
+      } else if (isRun) {
         const modForce = athleteWt ? ` (~2.0–2.5× bodyweight, ~${Math.round(athleteWt * 2.0)}–${Math.round(athleteWt * 2.5)} kg per stride)` : ' (~2.0–2.5× bodyweight)';
         stressors.push(`<strong>Biomechanical Load:</strong> Rhythmic ground impacts${modForce} created moderate lower extremity fatigue and temporary synovial friction.`);
         stressors.push(`<strong>Metabolic & Electrolyte Loss:</strong> Moderate glycogen depletion in working muscles and perspiration sodium loss (~600–800mg). Temporary sympathetic nervous system elevation.`);
+      } else {
+        stressors.push(`<strong>Cardiovascular &amp; Metabolic Conditioning Load:</strong> Sustained elevated heart rate drove aerobic/glycolytic turnover and glycogen/electrolyte use without heavy axial joint impact.`);
+        stressors.push(`<strong>Note on Unlinked Garmin HR Sessions:</strong> Garmin logged generic "${esc(act.name || 'Cardio')}" without movement breakdown — link or tag this session to track exact upper/lower muscle fatigue.`);
       }
 
       let recoveryProtocol = [];
@@ -1387,6 +1434,13 @@
       if (isBodyCombat) {
         recoveryProtocol.push(`<strong>Optimal Strength Pairing:</strong> Because Body Combat uses high-velocity unloaded striking, it pairs ideally as a warm-up or metabolic bookend around heavy low-rep Barbell Strength (` + (isToday ? `like your ${esc(benchPrescribed)} Bench &amp; ${esc(rowPrescribed)} Row block today` : `Bench/Squat/Row`) + `).`);
         recoveryProtocol.push(`<strong>Nutritional &amp; Guard Recovery:</strong> Hit your ${protStatus.target}g daily protein target (${protStr}) and replenish electrolytes to restore deltoid/oblique endurance.`);
+      } else if (isKbFlowSession) {
+        const upperMsg = flowUpperHit
+          ? 'Upper body push/pull, shoulders, and grip were directly loaded in this flow — allow 24–48 hours before heavy barbell bench press, overhead pressing, or heavy rows.'
+          : 'Posterior hinge and legs absorbed primary flow volume — keep upper push/pull crisp only if shoulders/grip feel fresh.';
+        recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> ${upperMsg}`);
+        recoveryProtocol.push(`<strong>Nutritional Action:</strong> Rehydrate with 500–750ml electrolytes and hit your ${protStatus.target}g daily protein target (${protStr}) to support connective tissue and muscle recovery.`);
+        recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Tomorrow: Easy Zone 1 / Zone 2 Recovery Walk or Mobility Flush — save heavy Barbell Strength for after a full 24–48h recovery window.`);
       } else if (isHybridPlyoStrength) {
         recoveryProtocol.push(`<strong>Kinetic Chain Recovery Status:</strong> Calves/Achilles and posterior hip hinge (hamstrings/glutes) were loaded today (allow 24–36h before high-volume ballistic hinging), while <strong>Upper Push (Bench/Overhead)</strong> and <strong>Upper Pull (Rows)</strong> remain <strong>100% fresh for tomorrow</strong>.`);
         recoveryProtocol.push(`<strong>Nutritional Action:</strong> Hit your ${protStatus.target}g daily protein target (${protStr}) and replenish electrolytes to support tendon collagen synthesis and hamstring remodeling.`);
@@ -1403,13 +1457,20 @@
         recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> 0 hours — walking actively flushes cellular waste and accelerates recovery for subsequent lifting.`);
         recoveryProtocol.push(`<strong>Nutritional Action:</strong> Maintain normal hydration.`);
         recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Full clearance for heavy barbell strength or high-intensity conditioning.`);
-      } else {
-        recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> 12–18 hours before another hard cardiovascular running session. Upper body push and posterior chain hinges are 100% clear immediately.`);
+      } else if (isRun) {
+        recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> 12–18 hours before another hard cardiovascular running session. Upper body push and posterior chain hinges are clear if your upper body wasn't loaded.`);
         const _lbmVal = (window.athleteProfile && Number.isFinite(Number(window.athleteProfile.leanMassKg)) && Number(window.athleteProfile.leanMassKg) > 0)
           ? `${Number(window.athleteProfile.leanMassKg).toFixed(2)} kg `
           : '';
         recoveryProtocol.push(`<strong>Nutritional Action:</strong> Hydrate with 500ml water and ensure 30–40g post-workout protein to preserve that ${_lbmVal}lean muscle anchor (${protStr}).`);
-        recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Heavy Barbell Strength (Option A) to stimulate muscle retention while taking impact off lower legs.`);
+        recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Heavy Barbell Strength (Option A) once lower-leg fatigue settles.`);
+      } else {
+        recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> 12–24 hours based on exertion — use 🔗 Link Pulse or 🏷️ Tag Activity above if this watch HR recording accompanied resistance/kettlebell work so upper-body recovery updates accurately.`);
+        const _lbmVal = (window.athleteProfile && Number.isFinite(Number(window.athleteProfile.leanMassKg)) && Number(window.athleteProfile.leanMassKg) > 0)
+          ? `${Number(window.athleteProfile.leanMassKg).toFixed(2)} kg `
+          : '';
+        recoveryProtocol.push(`<strong>Nutritional Action:</strong> Hydrate with 500ml water and hit your ${protStatus.target}g daily protein target to preserve your ${_lbmVal}lean muscle anchor (${protStr}).`);
+        recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Judge morning HRV/readiness and local soreness before scheduling heavy Barbell Strength.`);
       }
 
       return {

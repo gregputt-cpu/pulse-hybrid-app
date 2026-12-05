@@ -1065,6 +1065,91 @@ ${list.map((t, idx) => `
       window._isLowIntensityRecoveryActivity = _isLowIntensityRecoveryActivity;
     }
 
+    function classifyPulseSessionPatterns(session) {
+      const res = {
+        h_push: false,
+        v_push: false,
+        h_pull: false,
+        hinge: false,
+        knee_dom: false,
+        isKbFlow: false,
+        isStrength: false,
+        flowName: '',
+        exerciseNames: []
+      };
+      if (!session || typeof session !== 'object') return res;
+
+      const allEx = (typeof getAllExercises === 'function') ? getAllExercises() : [];
+      const textChunks = [];
+      const seenExIds = new Set();
+
+      const inspectEx = (exIdRaw, fallbackName = '', extraSteps = null) => {
+        const exId = String(exIdRaw || '').trim();
+        const me = exId ? allEx.find(e => e && e.id === exId) : null;
+        if (exId) seenExIds.add(exId.toLowerCase());
+        const nm = (me && me.name) || fallbackName || '';
+        if (nm && !res.exerciseNames.includes(nm)) res.exerciseNames.push(nm);
+        const stepsArr = Array.isArray(extraSteps) && extraSteps.length
+          ? extraSteps
+          : (me && Array.isArray(me.flowSteps) ? me.flowSteps : []);
+        const fam = me && me.family ? String(me.family).toLowerCase() : '';
+        const formatStr = me && me.format ? String(me.format).toLowerCase() : '';
+
+        if (exId.toLowerCase().startsWith('kb_flow_') || formatStr === 'kb_flow') {
+          res.isKbFlow = true;
+          if (!res.flowName && nm) res.flowName = nm;
+        }
+        if (['horizontal_push', 'vertical_push', 'pull', 'hip_hinge', 'squat'].includes(fam)) {
+          res.isStrength = true;
+        }
+        if (fam === 'horizontal_push') res.h_push = true;
+        if (fam === 'vertical_push') res.v_push = true;
+        if (fam === 'pull') res.h_pull = true;
+        if (fam === 'hip_hinge') res.hinge = true;
+        if (fam === 'squat') res.knee_dom = true;
+
+        textChunks.push(`${exId} ${nm} ${fam} ${stepsArr.join(' ')}`);
+      };
+
+      if (session.details && typeof session.details === 'object') {
+        Object.entries(session.details).forEach(([k, set]) => {
+          if (!set || typeof set !== 'object') return;
+          if (set.logged === false) return;
+          const exId = String(set.exercise_id || k.replace(/_(?:wu)?\d+$/, '') || '').trim();
+          if (exId) inspectEx(exId, set.exercise_name || '');
+        });
+      }
+
+      if (session.conditioningDrill && typeof session.conditioningDrill === 'object') {
+        const cd = session.conditioningDrill;
+        const cdId = cd.exerciseId || cd.exercise_id || cd.id || '';
+        if (String(cd.format || '').toLowerCase() === 'kb_flow' || String(cdId).toLowerCase().startsWith('kb_flow_')) {
+          res.isKbFlow = true;
+          if (!res.flowName && cd.name) res.flowName = cd.name;
+        }
+        inspectEx(cdId, cd.name || '', cd.flowSteps || cd.steps || null);
+      }
+
+      if (session.title) textChunks.push(String(session.title));
+      const combined = textChunks.join(' ').toLowerCase();
+
+      if (/kb_flow_|kettlebell\s+flow|\bkb\s+flow\b/i.test(combined)) {
+        res.isKbFlow = true;
+      }
+      if (/barbell|option[\s_]*(a|kb)|heavy\s*kb|kb\s*grind|floor\s*press|bench\s*press|pendlay|z[-_\s]?press|rdl/i.test(combined) || session.preset === 'gym' || session.preset === 'kb_heavy') {
+        res.isStrength = true;
+      }
+
+      if (/bench|floor\s*press|crush\s*floor\s*press|push[-_\s]?up|\bdips?\b|chest/i.test(combined)) res.h_push = true;
+      if (/z[-_\s]?press|landmine[\s_]*press|overhead|\boh\b|strict\s*press|push\s*press|thruster|snatch|waiter|get[-_\s]?up|tricep|shoulder\s*press/i.test(combined)) res.v_push = true;
+      if (/\brows?\b|pull[-_\s]?up|chin[-_\s]?up|high\s*pull|pullover|\bhalos?\b|\bcurls?\b|\bcleans?\b|renegade/i.test(combined)) res.h_pull = true;
+      if (/\brdl\b|swing|deadlift|hinge|snatch|\bclean\b|glute|hip[\s_]*thrust|kang/i.test(combined)) res.hinge = true;
+      if (/squat|lunge|thruster|step[-_\s]?up|goblet\s*squat/i.test(combined)) res.knee_dom = true;
+
+      return res;
+    }
+    if (typeof window !== 'undefined') window.classifyPulseSessionPatterns = classifyPulseSessionPatterns;
+
     function getFatiguedPatterns48h() {
       const fatigued = {
         hinge: false,
@@ -1094,22 +1179,17 @@ ${list.map((t, idx) => `
           if (!s || !s.date) return;
           const sTime = new Date(s.date).getTime();
           if (isNaN(sTime) || sTime < cutoff48h) return;
-          const hasLoggedWork = Number(s.setsLogged || 0) > 0 || (s.details && typeof s.details === 'object' && Object.keys(s.details).length > 0);
+          const cd = (s.conditioningDrill && typeof s.conditioningDrill === 'object') ? s.conditioningDrill : null;
+          const hasCdWork = Boolean(cd && (Number(cd.roundsCompleted || cd.rounds || 0) > 0 || Number(cd.totalSeconds || 0) >= 180));
+          const hasLoggedWork = Number(s.setsLogged || 0) > 0 || (s.details && typeof s.details === 'object' && Object.keys(s.details).length > 0) || hasCdWork;
           if (!hasLoggedWork) return;
 
-          // Inspect details (sessionLoggedSets)
-          if (s.details && typeof s.details === 'object') {
-            Object.entries(s.details).forEach(([k, set]) => {
-              const exId = String((set && set.exercise_id) || k.replace(/_(?:wu)?\d+$/, ''));
-              const me = getAllExercises().find(e => e.id === exId);
-              const fam = me ? me.family : '';
-              if (exId.includes('rdl') || exId.includes('swing') || fam === 'hip_hinge') fatigued.hinge = true;
-              if (exId.includes('press') || exId.includes('dip') || fam === 'horizontal_push') fatigued.h_push = true;
-              if (exId.includes('row') || exId.includes('pull_up') || fam === 'pull') fatigued.h_pull = true;
-              if (exId.includes('z_press') || fam === 'vertical_push') fatigued.v_push = true;
-              if (exId.includes('squat') || exId.includes('lunge') || fam === 'squat') fatigued.knee_dom = true;
-            });
-          }
+          const pat = classifyPulseSessionPatterns(s);
+          if (pat.hinge) fatigued.hinge = true;
+          if (pat.h_push) fatigued.h_push = true;
+          if (pat.h_pull) fatigued.h_pull = true;
+          if (pat.v_push) fatigued.v_push = true;
+          if (pat.knee_dom) fatigued.knee_dom = true;
 
           // Check preset fallback (only when actual work was logged)
           if (s.preset === 'gym') {
@@ -2917,7 +2997,7 @@ function generateWorkoutFromGearAndGoal() {
 
       // Priority order for mode
       const streakNeedsDeload = consecutiveDays >= 3 && todayFeeling !== 'fresh' && (effectiveReadiness < 80 || effectiveBodyBattery < 75);
-      const upperFatigued = Boolean(fatigued.h_push || fatigued.h_pull);
+      const upperFatigued = Boolean(fatigued.h_push || fatigued.h_pull || fatigued.v_push);
       const lowerFatigued = Boolean(fatigued.hinge || fatigued.knee_dom);
       const fullBodyFatigued48h = upperFatigued && lowerFatigued;
       const domsGroups = todayFeeling === 'beat_up' ? getTodayDomsGroups() : [];
@@ -2984,7 +3064,7 @@ function generateWorkoutFromGearAndGoal() {
       }
 
       const muscleStatus = {
-        upperPush: fatigued.h_push ? 'Fatigued (48h volume)' : 'Fresh & Primed',
+        upperPush: (fatigued.h_push || fatigued.v_push) ? 'Fatigued (48h volume)' : 'Fresh & Primed',
         upperPull: fatigued.h_pull ? 'Fatigued (48h volume)' : 'Fresh & Primed',
         lowerHinge: (fatigued.hinge || fatigued.knee_dom) ? 'Fatigued (48h volume)' : 'Fresh & Primed',
         cns: (effectiveReadiness < 65 || effectiveBodyBattery < 50 || streakNeedsDeload) ? 'Autonomic Debt' : 'Fully Recovered'

@@ -1107,15 +1107,15 @@ function renderHistoryList() {
     const formatted = typeof formatActivityDisplay === 'function' ? formatActivityDisplay(act) : { isToday: false, displayDate: act.date || '' };
     const isToday = formatted.isToday;
     const displayDate = formatted.displayDate;
-    const egm = typeof getEgmWorkoutBreakdown === 'function' ? getEgmWorkoutBreakdown(act, isToday) : { recoveryPill: '', primaryTakeaway: '', achievements: [], stressors: [], recoveryProtocol: [] };
+    const matchedPulse = pulseMatchMap
+      ? (pulseMatchMap.get(String(act.id)) || null)
+      : ((typeof getMatchedPulseSessionForGarmin === 'function') ? getMatchedPulseSessionForGarmin(act, activities) : null);
+    const egm = typeof getEgmWorkoutBreakdown === 'function' ? getEgmWorkoutBreakdown(act, isToday, matchedPulse) : { recoveryPill: '', primaryTakeaway: '', achievements: [], stressors: [], recoveryProtocol: [] };
     const hrZonesData = getGarminHrZoneBreakdown(act);
 
     const hasRealSamples = Array.isArray(act.hr_samples) && act.hr_samples.length >= 5;
     const sensorHeaderLabel = hasRealSamples ? 'OPTICAL SENSOR STREAM (GARMIN)' : 'OPTICAL SENSOR MODEL';
 
-    const matchedPulse = pulseMatchMap
-      ? (pulseMatchMap.get(String(act.id)) || null)
-      : ((typeof getMatchedPulseSessionForGarmin === 'function') ? getMatchedPulseSessionForGarmin(act, activities) : null);
     const decodedSets = decodeGarminStrengthSets(act);
     const alignedSets = (decodedSets && matchedPulse)
       ? alignGarminSetsWithPulse(act, matchedPulse)

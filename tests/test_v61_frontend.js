@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.20`), `index.html missing ./${s}?v=6.20`);
+        assert(indexHtml.includes(`./${s}?v=6.21`), `index.html missing ./${s}?v=6.21`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.20'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.20'), 'index.html boot splash must display v6.20');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.20'), 'index.html Settings modal must display v6.20');
+      assert(indexHtml.includes('./css/styles.css?v=6.21'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.21'), 'index.html boot splash must display v6.21');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.21'), 'index.html Settings modal must display v6.21');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.20-20261204');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.21-20261204');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.20-20261204');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.21-20261204');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3506,6 +3506,95 @@ async function runAllTests() {
       app.eval(`athleteInjuries = normalizeAthleteInjuries({}); window._allowAllKbFlowsOverride = false;`);
       app.localStorage.clear();
       console.log('PASS [36] v6.20 Wrapped KB Flow Grid, Card Swipe & 1-Tap Show All Flows Override');
+    }
+
+    // [37] v6.21 Authoritative PULSE Pattern Recovery & Matched KB Flow History Breakdown
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const nowIso = new Date().toISOString();
+
+      // Seed a Garmin generic Cardio HR recording + matched PULSE KB Flow session (2H Atlas OH Press & Hold)
+      const kbFlowSession = {
+        id: 'pulse_kb_flow_21',
+        date: nowIso,
+        preset: 'kb_heavy',
+        title: '2H Atlas Overhead Press & Hold Flow (30m AMRAP)',
+        setsLogged: 1,
+        details: {
+          kb_flow_2h_overhead_atlas_1: {
+            exercise_id: 'kb_flow_2h_overhead_atlas',
+            logged: true,
+            weight: '20kg',
+            reps: 160
+          }
+        },
+        conditioningDrill: {
+          exerciseId: 'kb_flow_2h_overhead_atlas',
+          name: '2H Atlas Overhead Press & Hold Flow (30m AMRAP)',
+          format: 'kb_flow',
+          roundsCompleted: 4,
+          totalSeconds: 1800
+        }
+      };
+
+      const pat = app.ctx.classifyPulseSessionPatterns(kbFlowSession);
+      assert(pat && pat.isKbFlow && pat.v_push && pat.h_pull && pat.hinge && pat.knee_dom, `Unexpected KB flow pattern flags: ${JSON.stringify(pat)}`);
+
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [${JSON.stringify(kbFlowSession)}];
+        recentActivitiesData = [
+          {
+            id: 'garmin_cardio_21',
+            name: 'Cardio',
+            sub_title: 'Cardio',
+            subTitle: 'Cardio',
+            durationMin: 30,
+            duration_min: 30,
+            calories: 320,
+            avgHr: 142,
+            avg_hr: 142,
+            maxHr: 168,
+            max_hr: 168,
+            rawDate: ${JSON.stringify(nowIso)},
+            isToday: true,
+            source: 'garmin_oauth'
+          }
+        ];
+      `);
+
+      const fat48 = app.ctx.getFatiguedPatterns48h();
+      assert(fat48.v_push && fat48.h_pull && fat48.hinge && fat48.knee_dom, `KB Flow must propagate upper/lower 48h fatigue: ${JSON.stringify(fat48)}`);
+      const verdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(verdict.muscleStatus.upperPush, 'Fatigued (48h volume)');
+      assert.strictEqual(verdict.muscleStatus.upperPull, 'Fatigued (48h volume)');
+      assert.strictEqual(verdict.muscleStatus.lowerHinge, 'Fatigued (48h volume)');
+
+      // EGM Breakdown with matched PULSE KB Flow must NOT emit running stride/100% clear copy
+      const egmFlow = app.ctx.getEgmWorkoutBreakdown(
+        { id: 'garmin_cardio_21', name: 'Cardio', subTitle: 'Cardio', calories: 320, avgHr: 142, maxHr: 168 },
+        true,
+        kbFlowSession
+      );
+      const egmFlowStr = `${egmFlow.recoveryPill} ${egmFlow.primaryTakeaway} ${egmFlow.stressors.join(' ')} ${egmFlow.recoveryProtocol.join(' ')}`;
+      assert(egmFlowStr.includes('24–48 hours') && egmFlowStr.includes('Upper body push/pull'), `Expected KB Flow upper recovery guidance, got: ${egmFlowStr}`);
+      assert.strictEqual(egmFlowStr.includes('per stride'), false, 'KB Flow breakdown must NOT mention running per stride impacts');
+      assert.strictEqual(egmFlowStr.includes('100% clear immediately'), false, 'KB Flow breakdown must NOT falsely clear upper push/pull');
+
+      // Unmatched generic Garmin Cardio must not fabricate running stride copy; real Running still uses running copy
+      const egmCardioUnmatched = app.ctx.getEgmWorkoutBreakdown({ id: 'g_c', name: 'Cardio', subTitle: 'Cardio', calories: 280 }, true, null);
+      assert.strictEqual(egmCardioUnmatched.stressors.join(' ').includes('per stride'), false);
+      assert.strictEqual(egmCardioUnmatched.recoveryProtocol.join(' ').includes('100% clear immediately'), false);
+      const egmRealRun = app.ctx.getEgmWorkoutBreakdown({ id: 'g_r', name: 'Running', subTitle: 'Tempo Run', calories: 420 }, true, null);
+      assert(egmRealRun.stressors.join(' ').includes('Rhythmic ground impacts'), 'Actual Running activity should preserve stride impact copy');
+
+      // renderHistoryList passes matchedPulse into breakdown for matched Cardio + KB Flow
+      app.ctx.renderHistoryList();
+      const histText = app.document.getElementById('trainViewHistory').children.map(c => c.innerHTML).join('\n');
+      assert(histText.includes('24–48h Full-Body KB Flow Recovery') && !histText.includes('per stride'), 'History card must render matched PULSE KB Flow recovery');
+
+      app.localStorage.clear();
+      console.log('PASS [37] v6.21 Authoritative PULSE Pattern Recovery & Matched KB Flow History Breakdown');
     }
   } finally {
     app.cleanupTimers();
