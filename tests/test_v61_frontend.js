@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.19`), `index.html missing ./${s}?v=6.19`);
+        assert(indexHtml.includes(`./${s}?v=6.20`), `index.html missing ./${s}?v=6.20`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.19'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.19'), 'index.html boot splash must display v6.19');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.19'), 'index.html Settings modal must display v6.19');
+      assert(indexHtml.includes('./css/styles.css?v=6.20'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.20'), 'index.html boot splash must display v6.20');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.20'), 'index.html Settings modal must display v6.20');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.19-20261204');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.20-20261204');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.19-20261204');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.20-20261204');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3445,8 +3445,9 @@ async function runAllTests() {
       assert.strictEqual(plan2hIds.length, 7, `Expected 7 2H KB flows, got ${JSON.stringify(plan2hIds)}`);
       assert(plan2hIds.includes('kb_flow_2h_overhead_atlas') && plan2hIds.includes('kb_flow_2h_thruster_engine') && plan2hIds.includes('kb_flow_2h_skyline_ladder'));
       const hdr2h = app.document.getElementById('exerciseStepperHeader');
-      assert.strictEqual(hdr2h.style.display, 'block');
-      assert(hdr2h.innerText.includes('7 Options') && hdr2h.innerText.includes('2H KB Flow'), `Unexpected 2H stepper header: ${hdr2h.innerText}`);
+      assert.strictEqual(hdr2h.style.display, 'flex');
+      const hdr2hTxt = hdr2h.innerHTML || hdr2h.innerText;
+      assert(hdr2hTxt.includes('7 Options') && hdr2hTxt.includes('2H KB Flow'), `Unexpected 2H stepper header: ${hdr2hTxt}`);
 
       // 1H KB Flow mode includes all 7 flows (including 3 new single-arm overhead flows)
       app.ctx.setKbSubMode('flow_1h');
@@ -3454,8 +3455,9 @@ async function runAllTests() {
       assert.strictEqual(plan1hIds.length, 7, `Expected 7 1H KB flows, got ${JSON.stringify(plan1hIds)}`);
       assert(plan1hIds.includes('kb_flow_1h_waiter_iron') && plan1hIds.includes('kb_flow_1h_snatch_lockout') && plan1hIds.includes('kb_flow_1h_turkish_titan'));
       const hdr1h = app.document.getElementById('exerciseStepperHeader');
-      assert.strictEqual(hdr1h.style.display, 'block');
-      assert(hdr1h.innerText.includes('7 Options') && hdr1h.innerText.includes('1H KB Flow'), `Unexpected 1H stepper header: ${hdr1h.innerText}`);
+      assert.strictEqual(hdr1h.style.display, 'flex');
+      const hdr1hTxt = hdr1h.innerHTML || hdr1h.innerText;
+      assert(hdr1hTxt.includes('7 Options') && hdr1hTxt.includes('1H KB Flow'), `Unexpected 1H stepper header: ${hdr1hTxt}`);
 
       // Selecting Iron Waiter Press renders its overhead press & Waiter walk steps cleanly
       const waiterIdx = plan1hIds.indexOf('kb_flow_1h_waiter_iron');
@@ -3466,6 +3468,44 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [35] v6.19 Overhead KB Flows (2H & 1H) + Picker Header Visibility');
+    }
+
+    // [36] v6.20 Wrapped Tappable KB Flow Grid, Real Card Swipe & 1-Tap Show All Flows Override
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      app.eval(`athleteInjuries = normalizeAthleteInjuries({}); window._allowAllKbFlowsOverride = false;`);
+      app.ctx.applyEquipmentProfile('kb_only');
+
+      // Wrapped pill container & real horizontal card swipe left/right
+      app.ctx.setKbSubMode('flow_2h');
+      const pillsEl = app.document.getElementById('exerciseStepperPills');
+      assert.strictEqual(pillsEl.style.flexWrap, 'wrap', 'KB Flow pills must wrap into a multi-row grid');
+      assert.strictEqual(app.eval('currentExIdx'), 0);
+      assert.strictEqual(app.ctx.handleExerciseBoxSwipeDelta(-85, 5), true);
+      assert.strictEqual(app.eval('currentExIdx'), 1, 'Swipe left on exercise-box must advance to next flow');
+      assert.strictEqual(app.ctx.handleExerciseBoxSwipeDelta(85, 5), true);
+      assert.strictEqual(app.eval('currentExIdx'), 0, 'Swipe right on exercise-box must go back to previous flow');
+
+      // With elbow restriction active, 1-tap Show All 7 Flows unlocks all 7 1H & 2H overhead flows
+      app.eval(`athleteInjuries = normalizeAthleteInjuries({ elbows: true });`);
+      app.ctx.setKbSubMode('flow_2h');
+      assert.strictEqual(app.eval('activeWorkoutPlan.length'), 1, 'Default joint filter leaves 1 elbow-safe 2H flow');
+      assert(app.document.getElementById('exJointSwapBanner').innerHTML.includes('Show All 7 Flows'));
+
+      app.ctx.toggleAllowAllKbFlows(true);
+      assert.strictEqual(app.eval('activeWorkoutPlan.length'), 7, 'Show All 7 Flows must unlock all 7 2H KB flows');
+      assert(app.document.getElementById('exJointSwapBanner').innerHTML.includes('Re-Enable Filter'));
+
+      app.ctx.setKbSubMode('flow_1h');
+      assert.strictEqual(app.eval('activeWorkoutPlan.length'), 7, 'Show All 7 Flows must unlock all 7 1H KB flows');
+
+      app.ctx.toggleAllowAllKbFlows(false);
+      assert.strictEqual(app.eval('activeWorkoutPlan.every(ex => ex.format !== "kb_flow")'), true, 'Re-enabling filter restores joint-safe 1H fallback');
+
+      app.eval(`athleteInjuries = normalizeAthleteInjuries({}); window._allowAllKbFlowsOverride = false;`);
+      app.localStorage.clear();
+      console.log('PASS [36] v6.20 Wrapped KB Flow Grid, Card Swipe & 1-Tap Show All Flows Override');
     }
   } finally {
     app.cleanupTimers();

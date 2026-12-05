@@ -541,6 +541,7 @@
 
       let plannedObjs = [];
       if (isKbFlowRequest) {
+        const allowAllOverride = (typeof window !== 'undefined' && Boolean(window._allowAllKbFlowsOverride));
         const safeFlowIds = [];
         const blockedDomains = [];
         preferredIds.forEach((fid) => {
@@ -552,7 +553,25 @@
           }
         });
 
-        if (safeFlowIds.length > 0) {
+        if (allowAllOverride) {
+          plannedObjs = preferredIds.map((fid) => {
+            const ex = resolveExObj(fid);
+            const rx = (typeof getPrescribedLoad === 'function') ? getPrescribedLoad(ex.id, ex) : null;
+            return {
+              ...ex,
+              targetWeight: rx ? rx.weight : (typeof ex.getBaseWeight === 'function' ? ex.getBaseWeight() : (ex.targetWeight ?? 'Body')),
+              targetReps: rx ? rx.reps : (typeof ex.getBaseReps === 'function' ? ex.getBaseReps() : (ex.targetReps ?? 8))
+            };
+          });
+          if (blockedDomains.length > 0 && typeof window !== 'undefined') {
+            window._activePlanRestrictionBanner = {
+              type: 'flow_override',
+              domains: blockedDomains,
+              subMode: kbSubMode,
+              message: `⚠️ All ${plannedObjs.length} ${kbSubMode === 'flow_1h' ? '1H' : '2H'} KB Flows unlocked (${_formatJointDomainList(blockedDomains)} override active — stop if sharp pain)`
+            };
+          }
+        } else if (safeFlowIds.length > 0) {
           plannedObjs = safeFlowIds.map((fid) => {
             const ex = resolveExObj(fid);
             const rx = (typeof getPrescribedLoad === 'function') ? getPrescribedLoad(ex.id, ex) : null;
@@ -688,6 +707,21 @@
       renderSavedTemplatesBar();
       renderCurrentExercise();
     }
+
+    function toggleAllowAllKbFlows(forceVal = null) {
+      if (typeof window !== 'undefined') {
+        const next = (forceVal === null || forceVal === undefined) ? !Boolean(window._allowAllKbFlowsOverride) : Boolean(forceVal);
+        window._allowAllKbFlowsOverride = next;
+      }
+      if (typeof showToast === 'function') {
+        const isAll = typeof window !== 'undefined' && Boolean(window._allowAllKbFlowsOverride);
+        showToast(isAll ? '🔓 All 7 KB Flows unlocked for today' : '🛡️ Joint-safe KB Flow filter re-enabled');
+      }
+      if (typeof beep === 'function') beep(660, 0.05);
+      loadDailyArchetype('option_kb');
+      return typeof window !== 'undefined' ? Boolean(window._allowAllKbFlowsOverride) : false;
+    }
+    if (typeof window !== 'undefined') window.toggleAllowAllKbFlows = toggleAllowAllKbFlows;
 
     const DELOAD_LS_KEY = 'pulse_deload_week_active';
     const SAVED_TEMPLATES_LS_KEY = 'pulse_saved_workout_templates';

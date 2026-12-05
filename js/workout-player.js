@@ -1859,15 +1859,23 @@ ${opts.map(o => {
       const stepperHdr = document.getElementById('exerciseStepperHeader');
       if (stepperHdr) {
         if (isPickOneMenu) {
-          stepperHdr.style.display = 'block';
+          stepperHdr.style.display = 'flex';
+          stepperHdr.style.alignItems = 'center';
+          stepperHdr.style.justifyContent = 'space-between';
+          stepperHdr.style.gap = '6px';
           const flowHandLabel = (currentArchetypeKey === 'option_kb' && typeof getKbSubMode === 'function' && getKbSubMode() === 'flow_1h')
             ? '1H KB Flow'
             : '2H KB Flow';
-          stepperHdr.innerText = currentArchetypeKey === 'option_b'
-            ? `🎯 Pick 1 Conditioning / Aerobic Session (${activeWorkoutPlan.length} Options):`
-            : `🎯 Pick 1 Standalone 30-Min ${flowHandLabel} (${activeWorkoutPlan.length} Options — Swipe →):`;
+          const hdrTxt = currentArchetypeKey === 'option_b'
+            ? `🎯 Tap Conditioning Session (${activeWorkoutPlan.length} Options):`
+            : `🎯 Tap Any ${flowHandLabel} (${activeWorkoutPlan.length} Options) — or Swipe Card:`;
+          const navBtnsHtml = activeWorkoutPlan.length > 1
+            ? `<span style="display:inline-flex; gap:4px; flex-shrink:0;"><button type="button" onclick="prevExercise()" style="padding:2px 8px; font-size:11px; font-weight:800; border-radius:6px; border:1px solid rgba(0,229,255,0.35); background:rgba(0,229,255,0.1); color:var(--primary); cursor:pointer;">←</button><button type="button" onclick="nextExercise()" style="padding:2px 8px; font-size:11px; font-weight:800; border-radius:6px; border:1px solid rgba(0,229,255,0.35); background:rgba(0,229,255,0.1); color:var(--primary); cursor:pointer;">→</button></span>`
+            : '';
+          stepperHdr.innerHTML = `<span>${escapeHtml(hdrTxt)}</span>${navBtnsHtml}`;
         } else {
           stepperHdr.style.display = 'none';
+          stepperHdr.innerHTML = '';
         }
       }
 
@@ -1895,7 +1903,9 @@ ${opts.map(o => {
 
       const stepperEl = document.getElementById('exerciseStepperPills');
       if (stepperEl) {
-        stepperEl.style.padding = isFlowOrCond ? '1px 0 4px' : '2px 0 6px';
+        stepperEl.style.padding = isFlowOrCond ? '2px 0 6px' : '2px 0 6px';
+        stepperEl.style.flexWrap = isPickOneMenu ? 'wrap' : 'nowrap';
+        stepperEl.style.overflowX = isPickOneMenu ? 'visible' : 'auto';
         stepperEl.innerHTML = activeWorkoutPlan.map((exItem, idx) => {
           if (!exItem || typeof exItem !== 'object') return '';
           const isActive = idx === currentExIdx;
@@ -1991,6 +2001,11 @@ ${opts.map(o => {
           const parts = [];
           if (planBanner && planBanner.message) {
             const actionBtns = [];
+            if (planBanner.type === 'flow_filtered' || planBanner.type === 'flow_fallback') {
+              actionBtns.push(`<button type="button" id="btnShowAllKbFlows" onclick="toggleAllowAllKbFlows(true)" style="padding:3px 8px; font-size:10.5px; font-weight:800; border-radius:6px; border:1px solid rgba(0,229,255,0.5); background:rgba(0,229,255,0.18); color:#00e5ff; cursor:pointer; white-space:nowrap;">🔓 Show All 7 Flows</button>`);
+            } else if (planBanner.type === 'flow_override') {
+              actionBtns.push(`<button type="button" id="btnReenableKbFilter" onclick="toggleAllowAllKbFlows(false)" style="padding:3px 8px; font-size:10.5px; font-weight:800; border-radius:6px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#34d399; cursor:pointer; white-space:nowrap;">🛡️ Re-Enable Filter</button>`);
+            }
             if (planBanner.type === 'flow_filtered') {
               actionBtns.push(`<button type="button" onclick="setKbSubMode('grinds')" style="padding:3px 8px; font-size:10.5px; font-weight:800; border-radius:6px; border:1px solid rgba(0,229,255,0.4); background:rgba(0,229,255,0.14); color:#00e5ff; cursor:pointer; white-space:nowrap;">🏋️ Switch to Heavy Grinds</button>`);
             }
@@ -2809,6 +2824,48 @@ ${opts.map(o => {
         beep(500, 0.05);
       }
     }
+
+    function handleExerciseBoxSwipeDelta(dx, dy) {
+      if (Math.abs(dx) < 55 || Math.abs(dx) <= Math.abs(dy) * 1.4) return false;
+      if (dx < 0) {
+        nextExercise();
+        return true;
+      }
+      prevExercise();
+      return true;
+    }
+    if (typeof window !== 'undefined') window.handleExerciseBoxSwipeDelta = handleExerciseBoxSwipeDelta;
+
+    (function _bindExerciseBoxSwipe() {
+      if (typeof document === 'undefined' || typeof window === 'undefined' || window._pulseSwipeBound) return;
+      window._pulseSwipeBound = true;
+      let startX = null;
+      let startY = null;
+      let ignoreTouch = false;
+      document.addEventListener('touchstart', (ev) => {
+        try {
+          const t = ev.touches && ev.touches[0];
+          const box = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('.exercise-box') : null;
+          if (!t || !box) { startX = null; return; }
+          const tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toUpperCase() : '';
+          ignoreTouch = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT');
+          startX = t.clientX;
+          startY = t.clientY;
+        } catch (e) { startX = null; }
+      }, { passive: true });
+      document.addEventListener('touchend', (ev) => {
+        try {
+          if (startX === null || ignoreTouch) { startX = null; return; }
+          const t = ev.changedTouches && ev.changedTouches[0];
+          if (!t) { startX = null; return; }
+          const dx = t.clientX - startX;
+          const dy = t.clientY - startY;
+          startX = null;
+          startY = null;
+          handleExerciseBoxSwipeDelta(dx, dy);
+        } catch (e) { startX = null; }
+      }, { passive: true });
+    })();
 
     function calcE1RM(w, r) {
       if (isNaN(w) || isNaN(r) || r <= 0) return 0;
