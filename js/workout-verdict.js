@@ -33,10 +33,16 @@
       kb_flow_2h_tactical_upper: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_2h_gladiator_post: new Set(['lumbar', 'shoulders', 'knees', 'wrists', 'ankles']),
       kb_flow_2h_pyramid_1_5: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
+      kb_flow_2h_overhead_atlas: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
+      kb_flow_2h_thruster_engine: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
+      kb_flow_2h_skyline_ladder: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_1h_armor_chain: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_1h_viking_warrior: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_1h_dan_john_grind: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
-      kb_flow_1h_combat_core: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles'])
+      kb_flow_1h_combat_core: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
+      kb_flow_1h_waiter_iron: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
+      kb_flow_1h_snatch_lockout: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
+      kb_flow_1h_turkish_titan: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles'])
     };
 
     const _JOINT_DOMAIN_LABELS = {
@@ -482,10 +488,26 @@
 
       if (currentArchetypeKey === 'option_kb') {
         if (kbSubMode === 'flow_2h') {
-          rawExIds = ['kb_flow_2h_out_about', 'kb_flow_2h_tactical_upper', 'kb_flow_2h_gladiator_post', 'kb_flow_2h_pyramid_1_5'];
+          rawExIds = [
+            'kb_flow_2h_out_about',
+            'kb_flow_2h_tactical_upper',
+            'kb_flow_2h_gladiator_post',
+            'kb_flow_2h_pyramid_1_5',
+            'kb_flow_2h_overhead_atlas',
+            'kb_flow_2h_thruster_engine',
+            'kb_flow_2h_skyline_ladder'
+          ];
           isKbFlowRequest = true;
         } else if (kbSubMode === 'flow_1h') {
-          rawExIds = ['kb_flow_1h_armor_chain', 'kb_flow_1h_viking_warrior', 'kb_flow_1h_dan_john_grind', 'kb_flow_1h_combat_core'];
+          rawExIds = [
+            'kb_flow_1h_armor_chain',
+            'kb_flow_1h_viking_warrior',
+            'kb_flow_1h_dan_john_grind',
+            'kb_flow_1h_combat_core',
+            'kb_flow_1h_waiter_iron',
+            'kb_flow_1h_snatch_lockout',
+            'kb_flow_1h_turkish_titan'
+          ];
           isKbFlowRequest = true;
         }
       } else if (currentArchetypeKey === 'option_b') {

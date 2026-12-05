@@ -1858,13 +1858,14 @@ ${opts.map(o => {
 
       const stepperHdr = document.getElementById('exerciseStepperHeader');
       if (stepperHdr) {
-        if (isFlowOrCond) {
-          stepperHdr.style.display = 'none';
-        } else if (isPickOneMenu) {
+        if (isPickOneMenu) {
           stepperHdr.style.display = 'block';
+          const flowHandLabel = (currentArchetypeKey === 'option_kb' && typeof getKbSubMode === 'function' && getKbSubMode() === 'flow_1h')
+            ? '1H KB Flow'
+            : '2H KB Flow';
           stepperHdr.innerText = currentArchetypeKey === 'option_b'
             ? `🎯 Pick 1 Conditioning / Aerobic Session (${activeWorkoutPlan.length} Options):`
-            : `🎯 Pick 1 Standalone 30-Min KB Flow (${activeWorkoutPlan.length} Options):`;
+            : `🎯 Pick 1 Standalone 30-Min ${flowHandLabel} (${activeWorkoutPlan.length} Options — Swipe →):`;
         } else {
           stepperHdr.style.display = 'none';
         }
@@ -1880,10 +1881,16 @@ ${opts.map(o => {
         kb_flow_2h_tactical_upper: '💪 Tactical Upper',
         kb_flow_2h_gladiator_post: '🛡️ Gladiator Hinge',
         kb_flow_2h_pyramid_1_5: '📐 1-to-5 Pyramid',
+        kb_flow_2h_overhead_atlas: '🏛️ Atlas OH Hold',
+        kb_flow_2h_thruster_engine: '🚀 OH Thruster',
+        kb_flow_2h_skyline_ladder: '⛰️ Skyline OH 2-4-6',
         kb_flow_1h_armor_chain: '⚡ Armor Chain',
         kb_flow_1h_viking_warrior: '⚔️ Viking Warrior',
         kb_flow_1h_dan_john_grind: '🏋️ Dan John Grind',
-        kb_flow_1h_combat_core: '🥊 Combat Core'
+        kb_flow_1h_combat_core: '🥊 Combat Core',
+        kb_flow_1h_waiter_iron: '🗽 Iron Waiter OH',
+        kb_flow_1h_snatch_lockout: '⚡ Snatch & OH Hold',
+        kb_flow_1h_turkish_titan: '👑 Titan OH Complex'
       };
 
       const stepperEl = document.getElementById('exerciseStepperPills');
@@ -1983,9 +1990,14 @@ ${opts.map(o => {
         if ((planBanner && planBanner.message) || perExSwap || retestInfo) {
           const parts = [];
           if (planBanner && planBanner.message) {
-            const switchBtn = (planBanner.type === 'flow_filtered')
-              ? `<button type="button" onclick="setKbSubMode('grinds')" style="padding:3px 8px; font-size:10.5px; font-weight:800; border-radius:6px; border:1px solid rgba(0,229,255,0.4); background:rgba(0,229,255,0.14); color:#00e5ff; cursor:pointer; white-space:nowrap;">🏋️ Switch to Heavy Grinds</button>`
-              : '';
+            const actionBtns = [];
+            if (planBanner.type === 'flow_filtered') {
+              actionBtns.push(`<button type="button" onclick="setKbSubMode('grinds')" style="padding:3px 8px; font-size:10.5px; font-weight:800; border-radius:6px; border:1px solid rgba(0,229,255,0.4); background:rgba(0,229,255,0.14); color:#00e5ff; cursor:pointer; white-space:nowrap;">🏋️ Switch to Heavy Grinds</button>`);
+            }
+            if (planBanner.type === 'flow_filtered' || planBanner.type === 'flow_fallback') {
+              actionBtns.push(`<button type="button" onclick="openInjuryModal()" style="padding:3px 8px; font-size:10.5px; font-weight:800; border-radius:6px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.14); color:#fcd34d; cursor:pointer; white-space:nowrap;">⚙ Manage Joints</button>`);
+            }
+            const switchBtn = actionBtns.length ? `<span style="display:inline-flex; gap:5px; flex-wrap:wrap;">${actionBtns.join('')}</span>` : '';
             parts.push(`<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;"><span>${escapeHtml(planBanner.message)}</span>${switchBtn}</div>`);
           }
           if (perExSwap) {

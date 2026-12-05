@@ -187,7 +187,7 @@ def test_1_exercise_biomechanics_parity():
         check=True,
     )
     js_catalog = json.loads(proc.stdout.strip())
-    assert len(js_catalog) == 57, f"Expected 57 exercises in JS catalog, got {len(js_catalog)}"
+    assert len(js_catalog) == 63, f"Expected 63 exercises in JS catalog, got {len(js_catalog)}"
     js_map = {item["id"]: item["family"] for item in js_catalog}
     py_map = {eid: meta["family"] for eid, meta in exercise_biomechanics.EXERCISE_BIOMECHANICS.items()}
     assert set(py_map.keys()) == set(js_map.keys()), "Python & JS exercise ID sets diverged"
@@ -197,11 +197,15 @@ def test_1_exercise_biomechanics_parity():
     assert exercise_biomechanics.normalize_exercise_id("barbell_rdl_1") == "barbell_rdl"
     assert exercise_biomechanics.normalize_exercise_id("emom_hybrid_10") == "emom_hybrid_10"
     assert exercise_biomechanics.normalize_exercise_id("kb_flow_2h_pyramid_1_5") == "kb_flow_2h_pyramid_1_5"
+    assert exercise_biomechanics.normalize_exercise_id("kb_flow_2h_overhead_atlas") == "kb_flow_2h_overhead_atlas"
+    assert exercise_biomechanics.normalize_exercise_id("kb_flow_1h_waiter_iron") == "kb_flow_1h_waiter_iron"
     assert "kb_goblet_lunge" in exercise_biomechanics.LEGACY_EXERCISE_ALIASES
     assert exercise_biomechanics.is_exercise_contraindicated_py("kb_flow_2h_gladiator_post", ["elbows"]) is False
     for j in exercise_biomechanics.ALL_ADAPTOR_JOINTS:
         assert exercise_biomechanics.is_exercise_contraindicated_py("kb_flow_2h_out_about", [j]) is True
+        assert exercise_biomechanics.is_exercise_contraindicated_py("kb_flow_2h_overhead_atlas", [j]) is True
         assert exercise_biomechanics.is_exercise_contraindicated_py("kb_flow_1h_armor_chain", [j]) is True
+        assert exercise_biomechanics.is_exercise_contraindicated_py("kb_flow_1h_waiter_iron", [j]) is True
     print("PASS [1] 54-Exercise Catalog Parity & ID Normalization")
 
 

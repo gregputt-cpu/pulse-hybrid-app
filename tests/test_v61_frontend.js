@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.18`), `index.html missing ./${s}?v=6.18`);
+        assert(indexHtml.includes(`./${s}?v=6.19`), `index.html missing ./${s}?v=6.19`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.18'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.18'), 'index.html boot splash must display v6.18');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.18'), 'index.html Settings modal must display v6.18');
+      assert(indexHtml.includes('./css/styles.css?v=6.19'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.19'), 'index.html boot splash must display v6.19');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.19'), 'index.html Settings modal must display v6.19');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.18-20261204');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.19-20261204');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.18-20261204');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.19-20261204');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3430,6 +3430,42 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [34] v6.18 Staging Brief, Auto Ramp, Deload Week, Supersets, Templates, 14d Adherence, Milestones, Diff Review, Habits & Backup');
+    }
+
+    // [35] v6.19 Open-Ceiling Overhead Pressing & Holding KB Flows (2H & 1H) + Picker Header Visibility
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      app.eval(`athleteInjuries = normalizeAthleteInjuries({});`);
+      app.ctx.applyEquipmentProfile('kb_only');
+
+      // 2H KB Flow mode includes all 7 flows (including 3 new overhead flows) and shows Pick 1 header
+      app.ctx.setKbSubMode('flow_2h');
+      const plan2hIds = Array.from(app.eval('activeWorkoutPlan.map(x => x.id)'));
+      assert.strictEqual(plan2hIds.length, 7, `Expected 7 2H KB flows, got ${JSON.stringify(plan2hIds)}`);
+      assert(plan2hIds.includes('kb_flow_2h_overhead_atlas') && plan2hIds.includes('kb_flow_2h_thruster_engine') && plan2hIds.includes('kb_flow_2h_skyline_ladder'));
+      const hdr2h = app.document.getElementById('exerciseStepperHeader');
+      assert.strictEqual(hdr2h.style.display, 'block');
+      assert(hdr2h.innerText.includes('7 Options') && hdr2h.innerText.includes('2H KB Flow'), `Unexpected 2H stepper header: ${hdr2h.innerText}`);
+
+      // 1H KB Flow mode includes all 7 flows (including 3 new single-arm overhead flows)
+      app.ctx.setKbSubMode('flow_1h');
+      const plan1hIds = Array.from(app.eval('activeWorkoutPlan.map(x => x.id)'));
+      assert.strictEqual(plan1hIds.length, 7, `Expected 7 1H KB flows, got ${JSON.stringify(plan1hIds)}`);
+      assert(plan1hIds.includes('kb_flow_1h_waiter_iron') && plan1hIds.includes('kb_flow_1h_snatch_lockout') && plan1hIds.includes('kb_flow_1h_turkish_titan'));
+      const hdr1h = app.document.getElementById('exerciseStepperHeader');
+      assert.strictEqual(hdr1h.style.display, 'block');
+      assert(hdr1h.innerText.includes('7 Options') && hdr1h.innerText.includes('1H KB Flow'), `Unexpected 1H stepper header: ${hdr1h.innerText}`);
+
+      // Selecting Iron Waiter Press renders its overhead press & Waiter walk steps cleanly
+      const waiterIdx = plan1hIds.indexOf('kb_flow_1h_waiter_iron');
+      assert(waiterIdx >= 0);
+      app.ctx.jumpToExercise(waiterIdx);
+      const setRowsHtml = app.document.getElementById('setRows').innerHTML;
+      assert(setRowsHtml.includes('Waiter Overhead Walk') && setRowsHtml.includes('Strict Overhead Press'), 'Iron Waiter OH flow steps must render in player');
+
+      app.localStorage.clear();
+      console.log('PASS [35] v6.19 Overhead KB Flows (2H & 1H) + Picker Header Visibility');
     }
   } finally {
     app.cleanupTimers();
