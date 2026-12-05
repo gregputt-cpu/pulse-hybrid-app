@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.22`), `index.html missing ./${s}?v=6.22`);
+        assert(indexHtml.includes(`./${s}?v=6.23`), `index.html missing ./${s}?v=6.23`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.22'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.22'), 'index.html boot splash must display v6.22');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.22'), 'index.html Settings modal must display v6.22');
+      assert(indexHtml.includes('./css/styles.css?v=6.23'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.23'), 'index.html boot splash must display v6.23');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.23'), 'index.html Settings modal must display v6.23');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.22-20261205');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.23-20261205');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.22-20261205');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.23-20261205');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3754,6 +3754,153 @@ async function runAllTests() {
 
       resetForecastState();
       console.log('PASS [38] v6.22 Tomorrow Training Forecast Fatigue, Upper-Body Rotation & High-Load Protection');
+    }
+
+    // [39] v6.23 Inline KB Flow Conditioning History, Garmin Notes & Extreme-Load HIIT Forecast
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const nowIso = new Date().toISOString();
+      const todayIsoLocal = app.ctx.getLocalDateStr();
+
+      const resetState39 = () => {
+        app.localStorage.clear();
+        app.eval(`
+          window.BAKED_LIVE_STATE.session_history = [];
+          window.BAKED_LIVE_STATE.last_workout_session = null;
+          if (window.BAKED_LIVE_STATE.garmin) window.BAKED_LIVE_STATE.garmin.today_activities = [];
+          recentActivitiesData = [];
+          window.tomorrowSleepScenario = 'good';
+        `);
+      };
+
+      // 1. Inline KB Flow saved in pulse_conditioning_history + progression + active_session ONLY (empty pulse_session_history & empty BAKED_LIVE_STATE.session_history)
+      resetState39();
+      app.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+      app.localStorage.setItem('pulse_conditioning_history', JSON.stringify([
+        {
+          exId: 'kb_flow_2h_overhead_atlas',
+          name: '2H Atlas Overhead Press & Hold Flow (30m AMRAP)',
+          date: nowIso,
+          mode: 'kb_flow',
+          format: 'kb_flow',
+          rounds: 5,
+          amrapRounds: 5,
+          duration_min: 30,
+          calories: 315,
+          sub_title: '2H Atlas Overhead Press & Hold Flow (30m AMRAP)'
+        }
+      ]));
+      app.localStorage.setItem('pulse_conditioning_progression', JSON.stringify({
+        kb_flow_2h_overhead_atlas: {
+          name: '2H Atlas Overhead Press & Hold Flow (30m AMRAP)',
+          format: 'kb_flow',
+          roundsCompleted: 5,
+          totalSeconds: 1800,
+          date: nowIso,
+          lastDate: nowIso
+        }
+      }));
+      app.localStorage.setItem('pulse_active_session', JSON.stringify({
+        date: todayIsoLocal,
+        preset: 'kb_heavy',
+        sets: {
+          kb_flow_2h_overhead_atlas_1: { exercise_id: 'kb_flow_2h_overhead_atlas', logged: true, weight: '20kg', reps: '5 rds' }
+        },
+        timestamp: Date.now()
+      }));
+      app.eval(`
+        recentActivitiesData = [
+          { id: 'g39_w1', name: 'Rushmoor Walking', subTitle: 'Rushmoor Walking', calories: 290, durationMin: 42, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' },
+          { id: 'g39_h2', name: 'HIIT', subTitle: 'HIIT', calories: 388, durationMin: 30, avgHr: 144, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' },
+          { id: 'g39_w3', name: 'Recovery Walk', subTitle: 'Recovery Walk', calories: 260, durationMin: 35, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+      `);
+
+      const fat39 = app.ctx.getFatiguedPatterns48h();
+      assert(fat39.v_push && fat39.h_pull && fat39.hinge && fat39.knee_dom, `Inline KB Flow must trigger 48h fatigue without Finish Session: ${JSON.stringify(fat39)}`);
+
+      const comp39 = app.ctx.getTodayCompletedWorkout();
+      assert(comp39 && comp39.isStrength === true, `Expected isStrength=true, got ${JSON.stringify(comp39)}`);
+      assert(comp39.pulseTitle && comp39.pulseTitle.includes('2H Atlas Overhead Press'), `Expected pulseTitle from conditioning history, got ${JSON.stringify(comp39)}`);
+
+      const rec39 = app.ctx.generateTomorrowRecommendation(comp39);
+      assert.strictEqual(rec39.presetKey, 'option_c', `Inline KB flow + 938 kcal must return option_c, got ${rec39.presetKey}`);
+      assert.strictEqual(rec39.estReadiness, '~73', `Expected ~73 readiness on 938 kcal day, got ${rec39.estReadiness}`);
+      assert(rec39.summary.includes('2H Atlas Overhead Press') && rec39.summary.includes('938 kcal'), `Summary must name inline KB Flow & 938 kcal: ${rec39.summary}`);
+      assert.strictEqual(/Upper Push\/Pull|Strict Press|Floor Press|\bRow\b/i.test(`${rec39.title} ${rec39.blueprint.map(b => b.name).join(' ')}`), false, 'Must omit pressing/rows');
+
+      // 2. Same pulse_conditioning_history-only KB Flow at normal burn (320 kcal) + kb_heavy + good -> option_c 48h KB Flow Recovery
+      resetState39();
+      app.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+      app.localStorage.setItem('pulse_conditioning_history', JSON.stringify([
+        {
+          exId: 'kb_flow_2h_overhead_atlas',
+          name: '2H Atlas Overhead Press & Hold Flow (30m AMRAP)',
+          date: nowIso,
+          mode: 'kb_flow',
+          format: 'kb_flow',
+          rounds: 5,
+          duration_min: 30,
+          calories: 320
+        }
+      ]));
+      app.eval(`
+        recentActivitiesData = [
+          { id: 'g39_norm', name: 'HIIT', subTitle: 'HIIT', calories: 320, durationMin: 30, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+      `);
+      const rec39Norm = app.ctx.generateTomorrowRecommendation(app.ctx.getTodayCompletedWorkout());
+      assert.strictEqual(rec39Norm.presetKey, 'option_c');
+      assert(rec39Norm.title.includes('48h KB Flow Recovery'), `Expected 48h KB Flow Recovery, got ${rec39Norm.title}`);
+
+      // 3. Garmin-only Rushmoor Walking + HIIT (+1 more) (938 kcal, 3 sessions, ZERO PULSE history) -> option_c RECOVERY PROTECTED
+      resetState39();
+      app.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+      app.eval(`
+        recentActivitiesData = [
+          { id: 'g39_go_1', name: 'Rushmoor Walking', subTitle: 'Rushmoor Walking', calories: 290, durationMin: 42, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' },
+          { id: 'g39_go_2', name: 'HIIT', subTitle: 'HIIT', calories: 388, durationMin: 30, avgHr: 144, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' },
+          { id: 'g39_go_3', name: 'Recovery Walk', subTitle: 'Recovery Walk', calories: 260, durationMin: 35, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+      `);
+      const compGarminOnly = app.ctx.getTodayCompletedWorkout();
+      const recGarminOnly = app.ctx.generateTomorrowRecommendation(compGarminOnly);
+      assert.strictEqual(recGarminOnly.presetKey, 'option_c', `938 kcal Garmin-only HIIT multi-session day must return option_c, got ${recGarminOnly.presetKey}`);
+      assert(recGarminOnly.badge.includes('RECOVERY PROTECTED'), `Expected RECOVERY PROTECTED badge, got ${recGarminOnly.badge}`);
+      assert.strictEqual(recGarminOnly.summary.includes('Upper Push & Pull fresh'), false, 'Must NEVER falsely claim Upper Push & Pull fresh on 938 kcal HIIT day');
+      assert.strictEqual(recGarminOnly.title.includes('Upper Push/Pull Priority'), false);
+
+      // 4. Garmin activity user_notes with kettlebell flow overhead press & row
+      resetState39();
+      app.eval(`
+        recentActivitiesData = [
+          { id: 'g39_note', name: 'HIIT', subTitle: 'HIIT', user_notes: 'Kettlebell flow with overhead presses and rows', calories: 340, durationMin: 30, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+      `);
+      const fatNotes = app.ctx.getFatiguedPatterns48h();
+      assert(fatNotes.v_push && fatNotes.h_pull && fatNotes.hinge && fatNotes.knee_dom, `user_notes KB flow must flag 48h fatigue: ${JSON.stringify(fatNotes)}`);
+
+      // 5. pulse_conditioning_progression-only KB flow entry -> detected by 48h fatigue & Tomorrow Forecast
+      resetState39();
+      app.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+      app.localStorage.setItem('pulse_conditioning_progression', JSON.stringify({
+        kb_flow_1h_waiter_iron: {
+          name: '1H Waiter Iron Overhead Complex',
+          format: 'kb_flow',
+          roundsCompleted: 6,
+          totalSeconds: 1800,
+          date: nowIso,
+          lastDate: nowIso
+        }
+      }));
+      const fatProgOnly = app.ctx.getFatiguedPatterns48h();
+      assert(fatProgOnly.v_push && fatProgOnly.h_pull && fatProgOnly.hinge, `progression-only KB flow must flag fatigue: ${JSON.stringify(fatProgOnly)}`);
+      const recProgOnly = app.ctx.generateTomorrowRecommendation(app.ctx.getTodayCompletedWorkout());
+      assert.strictEqual(recProgOnly.presetKey, 'option_c', `progression-only KB flow must return option_c, got ${recProgOnly.presetKey}`);
+
+      resetState39();
+      console.log('PASS [39] v6.23 Inline KB Flow Conditioning History, Garmin Notes & Extreme-Load HIIT Forecast');
     }
   } finally {
     app.cleanupTimers();

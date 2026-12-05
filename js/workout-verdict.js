@@ -1122,7 +1122,7 @@ ${list.map((t, idx) => `
 
       if (session.conditioningDrill && typeof session.conditioningDrill === 'object') {
         const cd = session.conditioningDrill;
-        const cdId = cd.exerciseId || cd.exercise_id || cd.id || '';
+        const cdId = cd.exerciseId || cd.exercise_id || cd.exId || cd.id || '';
         if (String(cd.format || '').toLowerCase() === 'kb_flow' || String(cdId).toLowerCase().startsWith('kb_flow_')) {
           res.isKbFlow = true;
           if (!res.flowName && cd.name) res.flowName = cd.name;
@@ -1150,6 +1150,172 @@ ${list.map((t, idx) => `
     }
     if (typeof window !== 'undefined') window.classifyPulseSessionPatterns = classifyPulseSessionPatterns;
 
+    function _hasLoggedSessionWork(s) {
+      if (!s || typeof s !== 'object') return false;
+      const cd = (s.conditioningDrill && typeof s.conditioningDrill === 'object') ? s.conditioningDrill : null;
+      const hasCdWork = Boolean(cd && (Number(cd.roundsCompleted || cd.rounds || 0) > 0 || Number(cd.totalSeconds || 0) >= 180));
+      return Number(s.setsLogged || 0) > 0
+        || (s.details && typeof s.details === 'object' && Object.keys(s.details).length > 0)
+        || hasCdWork;
+    }
+
+    function _collectAllPulseSessions(cutoffMs = 0) {
+      const collected = [];
+      const _getTsMs = (dStr) => {
+        if (!dStr) return NaN;
+        const ms = new Date(String(dStr).replace(' ', 'T')).getTime();
+        return Number.isFinite(ms) ? ms : new Date(dStr).getTime();
+      };
+      const _getSessionExIds = (s) => {
+        const ids = [];
+        if (s && s.details && typeof s.details === 'object') {
+          Object.entries(s.details).forEach(([k, v]) => {
+            if (!v || typeof v !== 'object' || v.logged === false) return;
+            const id = String(v.exercise_id || k.replace(/_(?:wu)?\d+$/, '') || '').trim().toLowerCase();
+            if (id && !ids.includes(id)) ids.push(id);
+          });
+        }
+        if (s && s.conditioningDrill && typeof s.conditioningDrill === 'object') {
+          const cid = String(s.conditioningDrill.exerciseId || s.conditioningDrill.exercise_id || s.conditioningDrill.exId || s.conditioningDrill.id || '').trim().toLowerCase();
+          if (cid && !ids.includes(cid)) ids.push(cid);
+        }
+        return ids;
+      };
+      const _hasNearbyMatch = (exIdLower, titleLower, tMs) => {
+        return collected.some(existing => {
+          const exMs = _getTsMs(existing.date);
+          if (!Number.isFinite(exMs) || !Number.isFinite(tMs) || Math.abs(exMs - tMs) > 20 * 60 * 1000) return false;
+          if (exIdLower && _getSessionExIds(existing).includes(exIdLower)) return true;
+          if (titleLower && String(existing.title || '').trim().toLowerCase() === titleLower) return true;
+          return false;
+        });
+      };
+
+      const addLoggedSession = (s) => {
+        if (!s || !s.date || !_hasLoggedSessionWork(s)) return;
+        const tMs = _getTsMs(s.date);
+        if (!Number.isFinite(tMs)) return;
+        if (cutoffMs > 0 && tMs < cutoffMs) return;
+        const isDup = collected.some(existing =>
+          (existing.id && s.id && existing.id === s.id)
+          || (existing.client_event_id && s.client_event_id && existing.client_event_id === s.client_event_id)
+          || (existing.date === s.date && existing.title === s.title)
+        );
+        if (!isDup) collected.push(s);
+      };
+
+      // 1-3. pulse_session_history + BAKED_LIVE_STATE.session_history + BAKED_LIVE_STATE.last_workout_session
+      try {
+        const localHist = JSON.parse(localStorage.getItem('pulse_session_history') || '[]');
+        if (Array.isArray(localHist)) localHist.forEach(addLoggedSession);
+      } catch(e) {}
+      try {
+        const baked = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : null;
+        if (baked && Array.isArray(baked.session_history)) {
+          baked.session_history.forEach(addLoggedSession);
+        }
+        if (baked && baked.last_workout_session) {
+          addLoggedSession(baked.last_workout_session);
+        }
+      } catch(e) {}
+
+      const addCondNormalized = (c, exIdOverride = '') => {
+        if (!c || typeof c !== 'object') return;
+        const stamp = c.date || c.lastDate;
+        if (!stamp) return;
+        const tMs = _getTsMs(stamp);
+        if (!Number.isFinite(tMs)) return;
+        if (cutoffMs > 0 && tMs < cutoffMs) return;
+        const exId = String(exIdOverride || c.exId || c.exerciseId || c.exercise_id || '').trim();
+        const fmt = String(c.format || c.mode || '').toLowerCase();
+        const title = String(c.name || c.sub_title || exId || 'Conditioning').trim();
+        if (_hasNearbyMatch(exId.toLowerCase(), title.toLowerCase(), tMs)) return;
+        const rounds = Math.max(1, Number(c.roundsCompleted || c.amrapRounds || c.rounds || 1));
+        const durMin = Number(c.duration_min || c.durationMin || (c.totalSeconds ? Math.round(c.totalSeconds / 60) : (c.durationSec ? Math.round(c.durationSec / 60) : 0)) || 0);
+        const totalSec = Number(c.totalSeconds || c.durationSec || (durMin * 60) || 600);
+        const isKb = fmt === 'kb_flow' || exId.toLowerCase().startsWith('kb_flow_') || /kb_flow|kettlebell\s+flow|\bkb\s+flow\b/i.test(title);
+        collected.push({
+          date: stamp,
+          title,
+          preset: isKb ? 'kb_heavy' : 'combat',
+          calories: Number(c.calories || c.estBurn || 0) || 0,
+          durationMin: durMin,
+          setsLogged: rounds,
+          conditioningDrill: {
+            exerciseId: exId,
+            name: title,
+            format: fmt,
+            roundsCompleted: rounds,
+            totalSeconds: totalSec
+          }
+        });
+      };
+
+      // 4. pulse_conditioning_history (Array or legacy plain Object)
+      try {
+        const rawCond = localStorage.getItem('pulse_conditioning_history');
+        if (rawCond) {
+          const parsedCond = JSON.parse(rawCond);
+          if (Array.isArray(parsedCond)) {
+            parsedCond.forEach(entry => addCondNormalized(entry));
+          } else if (parsedCond && typeof parsedCond === 'object') {
+            Object.entries(parsedCond).forEach(([k, v]) => addCondNormalized(v, k));
+          }
+        }
+      } catch(e) {}
+
+      // 5. pulse_conditioning_progression ({ [exId]: entry })
+      try {
+        const rawProg = localStorage.getItem('pulse_conditioning_progression');
+        if (rawProg) {
+          const parsedProg = JSON.parse(rawProg);
+          if (parsedProg && typeof parsedProg === 'object' && !Array.isArray(parsedProg)) {
+            Object.entries(parsedProg).forEach(([exId, entry]) => addCondNormalized(entry, exId));
+          }
+        }
+      } catch(e) {}
+
+      // 6. pulse_active_session (today's logged in-progress sets / inline conditioning)
+      try {
+        const rawAct = localStorage.getItem('pulse_active_session');
+        if (rawAct) {
+          const sess = JSON.parse(rawAct);
+          const nowObj = new Date();
+          const todayIsoLocal = (typeof getLocalDateStr === 'function')
+            ? getLocalDateStr(nowObj)
+            : `${nowObj.getFullYear()}-${String(nowObj.getMonth()+1).padStart(2,'0')}-${String(nowObj.getDate()).padStart(2,'0')}`;
+          if (sess && sess.date === todayIsoLocal && sess.sets && typeof sess.sets === 'object' && !Array.isArray(sess.sets)) {
+            const loggedEntries = Object.entries(sess.sets).filter(([, v]) => v && typeof v === 'object' && v.logged !== false);
+            if (loggedEntries.length > 0) {
+              const stampIso = sess.timestamp ? new Date(sess.timestamp).toISOString() : `${sess.date}T12:00:00`;
+              const tMs = _getTsMs(stampIso);
+              if (Number.isFinite(tMs) && (cutoffMs <= 0 || tMs >= cutoffMs)) {
+                const activeExIds = loggedEntries.map(([k, v]) => String(v.exercise_id || k.replace(/_(?:wu)?\d+$/, '') || '').trim().toLowerCase()).filter(Boolean);
+                const todayCollectedExIds = new Set();
+                collected.forEach(c => {
+                  const cd = new Date(String(c.date).replace(' ', 'T'));
+                  const isTodayC = (!isNaN(cd.getTime()) && cd.toDateString() === nowObj.toDateString()) || String(c.date).startsWith(todayIsoLocal);
+                  if (isTodayC) _getSessionExIds(c).forEach(id => todayCollectedExIds.add(id));
+                });
+                const hasUncovered = activeExIds.some(id => !todayCollectedExIds.has(id));
+                if (hasUncovered) {
+                  collected.push({
+                    date: stampIso,
+                    title: (sess.activeSessionMeta && sess.activeSessionMeta.title) || '',
+                    preset: sess.preset || '',
+                    setsLogged: loggedEntries.length,
+                    details: sess.sets
+                  });
+                }
+              }
+            }
+          }
+        }
+      } catch(e) {}
+
+      return collected;
+    }
+
     function getFatiguedPatterns48h() {
       const fatigued = {
         hinge: false,
@@ -1162,28 +1328,10 @@ ${list.map((t, idx) => `
       const now = Date.now();
       const cutoff48h = now - (48 * 60 * 60 * 1000);
 
-      // 1. Inspect in-app pulse_session_history + synced BAKED_LIVE_STATE.session_history
+      // 1. Inspect all PULSE logged workouts, conditioning history, progression & active session (last 48h)
       try {
-        const localHist = JSON.parse(localStorage.getItem('pulse_session_history') || '[]');
-        const bakedHist = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history))
-          ? window.BAKED_LIVE_STATE.session_history
-          : [];
-        const sessions = [];
-        if (Array.isArray(localHist)) sessions.push(...localHist);
-        bakedHist.forEach(bs => {
-          if (bs && !sessions.some(ls => ls && ls.date === bs.date && ls.title === bs.title)) {
-            sessions.push(bs);
-          }
-        });
+        const sessions = _collectAllPulseSessions(cutoff48h);
         sessions.forEach(s => {
-          if (!s || !s.date) return;
-          const sTime = new Date(s.date).getTime();
-          if (isNaN(sTime) || sTime < cutoff48h) return;
-          const cd = (s.conditioningDrill && typeof s.conditioningDrill === 'object') ? s.conditioningDrill : null;
-          const hasCdWork = Boolean(cd && (Number(cd.roundsCompleted || cd.rounds || 0) > 0 || Number(cd.totalSeconds || 0) >= 180));
-          const hasLoggedWork = Number(s.setsLogged || 0) > 0 || (s.details && typeof s.details === 'object' && Object.keys(s.details).length > 0) || hasCdWork;
-          if (!hasLoggedWork) return;
-
           const pat = classifyPulseSessionPatterns(s);
           if (pat.hinge) fatigued.hinge = true;
           if (pat.h_push) fatigued.h_push = true;
@@ -1191,7 +1339,6 @@ ${list.map((t, idx) => `
           if (pat.v_push) fatigued.v_push = true;
           if (pat.knee_dom) fatigued.knee_dom = true;
 
-          // Check preset fallback (only when actual work was logged)
           if (s.preset === 'gym') {
             fatigued.hinge = true;
             fatigued.h_push = true;
@@ -1199,7 +1346,7 @@ ${list.map((t, idx) => `
         });
       } catch(e) {}
 
-      // 2. Inspect Garmin recentActivitiesData (last 48 hours)
+      // 2. Inspect Garmin recentActivitiesData (last 48 hours, including user_notes)
       const acts = (typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData)) ? recentActivitiesData : [];
       acts.forEach(act => {
         if (!act) return;
@@ -1216,7 +1363,7 @@ ${list.map((t, idx) => `
         }
         if (actTime && actTime < cutoff48h) return;
 
-        const text = `${act.name || ''} ${act.subTitle || act.sub_title || ''}`.toLowerCase();
+        const text = `${act.name || ''} ${act.subTitle || act.sub_title || ''} ${act.user_notes || ''} ${act.notes || ''}`.toLowerCase();
         const duration = act.durationMin || act.duration_min || 0;
         const steps = act.steps || 0;
         const isLowIntRec = _isLowIntensityRecoveryActivity(act);
@@ -1233,6 +1380,19 @@ ${list.map((t, idx) => `
           )
         ) {
           fatigued.knee_dom = true;
+        }
+
+        if (/\bkb\b|kettlebell/.test(text)) {
+          fatigued.hinge = true;
+          if (/flow|clean|snatch|high[-_\s]?pull|row|halo|upper|pull/.test(text)) {
+            fatigued.h_pull = true;
+          }
+          if (/flow|press|overhead|snatch|thruster|waiter|get[-_\s]?up|upper/.test(text)) {
+            fatigued.v_push = true;
+          }
+          if (/flow|squat|lunge|thruster/.test(text)) {
+            fatigued.knee_dom = true;
+          }
         }
 
         if (/swing|rdl|deadlift|hinge|snatch|clean/.test(text)) fatigued.hinge = true;
@@ -1985,42 +2145,14 @@ function generateWorkoutFromGearAndGoal() {
       ));
     }
 
-    function _hasLoggedSessionWork(s) {
-      if (!s || typeof s !== 'object') return false;
-      const cd = (s.conditioningDrill && typeof s.conditioningDrill === 'object') ? s.conditioningDrill : null;
-      const hasCdWork = Boolean(cd && (Number(cd.roundsCompleted || cd.rounds || 0) > 0 || Number(cd.totalSeconds || 0) >= 180));
-      return Number(s.setsLogged || 0) > 0
-        || (s.details && typeof s.details === 'object' && Object.keys(s.details).length > 0)
-        || hasCdWork;
-    }
-
     function _getTodayLoggedPulseSessions(todayIsoDate, todayStr) {
-      const merged = [];
-      const addSession = (s) => {
-        if (!s || !s.date) return;
-        const d = new Date(s.date);
-        const matchesToday = (!isNaN(d.getTime()) && d.toDateString() === todayStr)
+      const allSessions = _collectAllPulseSessions(0);
+      const merged = allSessions.filter(s => {
+        if (!s || !s.date) return false;
+        const d = new Date(String(s.date).replace(' ', 'T'));
+        return (!isNaN(d.getTime()) && d.toDateString() === todayStr)
           || Boolean(todayIsoDate && String(s.date).startsWith(todayIsoDate));
-        if (!matchesToday || !_hasLoggedSessionWork(s)) return;
-        if (!merged.some(existing => existing.date === s.date && existing.title === s.title)) {
-          merged.push(s);
-        }
-      };
-
-      try {
-        const rawLocal = localStorage.getItem('pulse_session_history');
-        if (rawLocal) {
-          const parsed = JSON.parse(rawLocal);
-          if (Array.isArray(parsed)) parsed.forEach(addSession);
-        }
-      } catch(e) {}
-
-      try {
-        const bakedHist = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && Array.isArray(window.BAKED_LIVE_STATE.session_history))
-          ? window.BAKED_LIVE_STATE.session_history
-          : [];
-        bakedHist.forEach(addSession);
-      } catch(e) {}
+      });
 
       const pulseTitles = [];
       let hasPulseStrengthOrKbFlow = false;
@@ -2502,7 +2634,12 @@ function generateWorkoutFromGearAndGoal() {
       }
 
       // SCENARIO 1: GOOD SLEEP (80+)
-      if ((bothChainsFatigued || didKbFlowToday) && highDailyLoad) {
+      const didGenericHiitToday = todayActsList.some(a => /\bhiit\b|circuit|crossfit|kettlebell|\bkb\b/i.test(`${a.name || ''} ${a.subTitle || a.sub_title || ''} ${a.user_notes || ''}`))
+        || /\bhiit\b/i.test(garminTodayText);
+      if (((bothChainsFatigued || didKbFlowToday) && highDailyLoad) || (extremeDailyLoad && (didGenericHiitToday || (lowerFatigued && todaySessionCount >= 2)))) {
+        const recoveryReasonText = (bothChainsFatigued || didKbFlowToday)
+          ? `${todaySessionDesc} combined upper push/pull and lower-body tension across a high ${todayCalories} kcal output`
+          : `${todaySessionDesc} drove extreme cumulative strain (${todayCalories} kcal across ${Math.max(1, todaySessionCount)} sessions, including high-intensity conditioning)`;
         return {
           presetKey: 'option_c',
           title: 'Option C: Active Recovery Walk, Mobility & Optional Light Core',
@@ -2514,11 +2651,13 @@ function generateWorkoutFromGearAndGoal() {
           fatigueImpact: '0h CNS Debt • 48h Supercompensation',
           equipment: 'Walking Shoes, Foam Roller & Resistance Band',
           badge: 'ASSUMING GOOD SLEEP (80+) • RECOVERY PROTECTED',
-          summary: `Even with restorative sleep tonight (Sleep ~82+, Morning Battery ${estGoodBattery}, Readiness ${estGoodReadiness}), ${todaySessionDesc} combined upper push/pull and lower-body tension across a high ${todayCalories} kcal output. Tomorrow prioritizes a 24–48h remodeling day to protect ${leanMassStr} instead of stacking back-to-back heavy pressing or pulling.`,
+          summary: `Even with restorative sleep tonight (Sleep ~82+, Morning Battery ${estGoodBattery}, Readiness ${estGoodReadiness}), ${recoveryReasonText}. Tomorrow prioritizes a 24–48h remodeling day to protect ${leanMassStr} instead of stacking back-to-back heavy pressing or pulling.`,
           reasoning: [
             {
               title: 'Full-Body Tissue & CNS Remodeling',
-              desc: `Because ${todaySessionDesc} loaded shoulders, lats, grip, and posterior chain together, stacking another heavy session inside 24h elevates cortisol without extra hypertrophy upside.`
+              desc: (bothChainsFatigued || didKbFlowToday)
+                ? `Because ${todaySessionDesc} loaded shoulders, lats, grip, and posterior chain together, stacking another heavy session inside 24h elevates cortisol without extra hypertrophy upside.`
+                : `High-output multi-session training (${todayCalories} kcal) including HIIT/conditioning stresses systemic recovery and connective tissues, making heavy upper pressing/pulling counterproductive inside 24h.`
             },
             {
               title: 'High Daily Burn Cushion (${todayCalories} kcal)',

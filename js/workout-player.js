@@ -916,6 +916,7 @@
       });
 
       saveActiveSessionToLocalStorage();
+      if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
       const banner = document.getElementById('autoregBanner');
       const tag = document.getElementById('autoregTag');
       const msg = document.getElementById('autoregMessage');
