@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.21`), `index.html missing ./${s}?v=6.21`);
+        assert(indexHtml.includes(`./${s}?v=6.22`), `index.html missing ./${s}?v=6.22`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.21'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.21'), 'index.html boot splash must display v6.21');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.21'), 'index.html Settings modal must display v6.21');
+      assert(indexHtml.includes('./css/styles.css?v=6.22'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.22'), 'index.html boot splash must display v6.22');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.22'), 'index.html Settings modal must display v6.22');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.21-20261204');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.22-20261205');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.21-20261204');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.22-20261205');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3595,6 +3595,165 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [37] v6.21 Authoritative PULSE Pattern Recovery & Matched KB Flow History Breakdown');
+    }
+
+    // [38] v6.22 Tomorrow Training Forecast Fatigue, Upper-Body Rotation & High-Load Protection
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const nowIso = new Date().toISOString();
+      const todayIsoLocal = app.ctx.getLocalDateStr();
+
+      const resetForecastState = () => {
+        app.localStorage.clear();
+        app.eval(`
+          window.BAKED_LIVE_STATE.session_history = [];
+          if (window.BAKED_LIVE_STATE.garmin) window.BAKED_LIVE_STATE.garmin.today_activities = [];
+          recentActivitiesData = [];
+          window.tomorrowSleepScenario = 'good';
+        `);
+      };
+
+      // 1 & 2. User's exact scenario: kb_heavy + today PULSE kb_flow_2h_overhead_atlas + Garmin 938 kcal (3 sessions)
+      resetForecastState();
+      const kbFlowSession = {
+        id: 'pulse_kb_flow_22',
+        date: nowIso,
+        preset: 'kb_heavy',
+        title: '2H Atlas Overhead Press & Hold Flow (30m AMRAP)',
+        setsLogged: 1,
+        calories: 340,
+        durationMin: 30,
+        details: {
+          kb_flow_2h_overhead_atlas_1: {
+            exercise_id: 'kb_flow_2h_overhead_atlas',
+            logged: true,
+            weight: '20kg',
+            reps: 160
+          }
+        },
+        conditioningDrill: {
+          exerciseId: 'kb_flow_2h_overhead_atlas',
+          name: '2H Atlas Overhead Press & Hold Flow',
+          format: 'kb_flow',
+          roundsCompleted: 4,
+          totalSeconds: 1800
+        }
+      };
+      app.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [${JSON.stringify(kbFlowSession)}];
+        recentActivitiesData = [
+          { id: 'g_walk_1', name: 'Rushmoor Walking', subTitle: 'Rushmoor Walking', calories: 290, durationMin: 42, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' },
+          { id: 'g_hiit_2', name: 'HIIT', subTitle: 'HIIT', calories: 388, durationMin: 30, avgHr: 144, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' },
+          { id: 'g_walk_3', name: 'Recovery Walk', subTitle: 'Recovery Walk', calories: 260, durationMin: 35, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+        window.tomorrowSleepScenario = 'good';
+      `);
+      const completedSummary = app.ctx.getTodayCompletedWorkout();
+      assert(completedSummary && completedSummary.calories === 938 && completedSummary.sessionCount === 3, `Expected 938 kcal & 3 sessions, got ${JSON.stringify(completedSummary)}`);
+      assert(completedSummary.isStrength === true, 'Completed summary must upgrade to isStrength=true when PULSE KB flow is logged');
+      assert(completedSummary.pulseTitle.includes('2H Atlas Overhead Press & Hold Flow'), `Expected PULSE KB flow title, got ${completedSummary.pulseTitle}`);
+
+      const recGood = app.ctx.generateTomorrowRecommendation(completedSummary);
+      assert.strictEqual(recGood.presetKey, 'option_c', `High-load KB flow must rotate Good Sleep forecast to option_c, got ${recGood.presetKey}`);
+      assert.strictEqual(recGood.title.includes('Upper Push/Pull'), false, 'Forecast title must NOT recommend Upper Push/Pull');
+      const bpNamesGood = recGood.blueprint.map(b => b.name).join(' | ');
+      assert.strictEqual(/Strict Press|Floor Press|\bRow\b/i.test(bpNamesGood), false, `Blueprint must contain NO pressing or rows, got ${bpNamesGood}`);
+      assert(recGood.summary.includes('2H Atlas Overhead Press') && recGood.summary.includes('Hold Flow') && recGood.summary.includes('938 kcal'), `Summary must name PULSE KB flow & 938 kcal, got: ${recGood.summary}`);
+      assert.strictEqual(recGood.estReadiness, '~73', `Extreme burn (938 kcal) must temper estReadiness to ~73, got ${recGood.estReadiness}`);
+
+      // Moderate sleep on same high-load KB flow scenario
+      app.eval("window.tomorrowSleepScenario = 'moderate';");
+      const recMod = app.ctx.generateTomorrowRecommendation(completedSummary);
+      assert.strictEqual(recMod.presetKey, 'option_c', 'Moderate sleep on high-load KB flow must return option_c');
+      const bpNamesMod = recMod.blueprint.map(b => b.name).join(' | ');
+      assert.strictEqual(/Strict Press|Floor Press|\bRow\b/i.test(bpNamesMod), false, `Moderate blueprint must contain NO pressing or rows, got ${bpNamesMod}`);
+
+      // 3. Upper-only fatigue (barbell_bench_press + barbell_pendlay_row, 320 kcal, lower fresh)
+      resetForecastState();
+      const upperOnlySession = {
+        id: 'pulse_upper_only_22',
+        date: nowIso,
+        preset: 'custom',
+        title: 'Upper Barbell Bench & Row',
+        setsLogged: 6,
+        calories: 320,
+        durationMin: 35,
+        details: {
+          barbell_bench_press_1: { exercise_id: 'barbell_bench_press', logged: true, weight: '65kg', reps: 8 },
+          barbell_pendlay_row_1: { exercise_id: 'barbell_pendlay_row', logged: true, weight: '80kg', reps: 8 }
+        }
+      };
+      app.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [${JSON.stringify(upperOnlySession)}];
+        recentActivitiesData = [
+          { id: 'g_str_u', name: 'Strength', subTitle: 'Upper Strength', calories: 320, durationMin: 35, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+        window.tomorrowSleepScenario = 'good';
+      `);
+      const completedUpper = app.ctx.getTodayCompletedWorkout();
+
+      const upperKbGood = app.ctx.generateTomorrowRecommendation(completedUpper);
+      assert.strictEqual(upperKbGood.presetKey, 'option_kb');
+      assert(upperKbGood.title.includes('Lower-Body & Core') && upperKbGood.title.includes('Upper Push/Pull Spared'), `Expected KB Lower-Body focus, got: ${upperKbGood.title}`);
+      assert.strictEqual(/\bPress\b|\bRow\b/i.test(upperKbGood.blueprint.map(b => b.name).join(' ')), false, 'KB Lower-Body blueprint must omit Press & Row');
+
+      app.eval("window.tomorrowSleepScenario = 'moderate';");
+      const upperKbMod = app.ctx.generateTomorrowRecommendation(completedUpper);
+      assert.strictEqual(upperKbMod.presetKey, 'option_kb');
+      assert(upperKbMod.title.includes('Lower-Body & Core') && upperKbMod.title.includes('Upper Spared'), `Expected Moderate KB Lower-Body focus, got: ${upperKbMod.title}`);
+      assert.strictEqual(/\bPress\b|\bRow\b/i.test(upperKbMod.blueprint.map(b => b.name).join(' ')), false, 'Moderate KB Lower-Body blueprint must omit Press & Row');
+
+      // Under barbell (no pulse_tomorrow_gear) + good
+      app.localStorage.removeItem('pulse_tomorrow_gear');
+      app.eval("window.tomorrowSleepScenario = 'good';");
+      const upperBarbellGood = app.ctx.generateTomorrowRecommendation(completedUpper);
+      assert.strictEqual(upperBarbellGood.presetKey, 'option_a');
+      assert(upperBarbellGood.title.includes('Lower-Body Barbell') && upperBarbellGood.title.includes('Upper Push/Pull Spared'), `Expected Barbell Lower focus, got: ${upperBarbellGood.title}`);
+      assert.strictEqual(/Bench Press|Pendlay Row|Z-Press/i.test(upperBarbellGood.blueprint.map(b => b.name).join(' ')), false, 'Barbell Lower blueprint must omit Bench/Row/Z-Press');
+
+      // 4. Full-body KB flow with normal burn (320 kcal) + kb_heavy + good -> option_c 48h KB Flow Recovery
+      resetForecastState();
+      app.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [${JSON.stringify({ ...kbFlowSession, calories: 320 })}];
+        recentActivitiesData = [
+          { id: 'g_kb_norm', name: 'HIIT', subTitle: 'HIIT', calories: 320, durationMin: 30, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+        window.tomorrowSleepScenario = 'good';
+      `);
+      const kbNormRec = app.ctx.generateTomorrowRecommendation(app.ctx.getTodayCompletedWorkout());
+      assert.strictEqual(kbNormRec.presetKey, 'option_c');
+      assert(kbNormRec.title.includes('48h KB Flow Recovery'), `Expected 48h KB Flow Recovery, got: ${kbNormRec.title}`);
+
+      // 5. Lower-only fatigue (skipping + kb swings, upper fresh) + kb_heavy + good -> Upper Push/Pull Priority + 2 x 10 RDL
+      resetForecastState();
+      app.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+      app.eval(`
+        recentActivitiesData = [
+          { id: 'g_skip_swing', name: 'Cardio', subTitle: 'Skipping & KB Swings', calories: 340, durationMin: 32, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+        window.tomorrowSleepScenario = 'good';
+      `);
+      const skipSwingRec = app.ctx.generateTomorrowRecommendation({ title: 'Skipping & KB Swings', calories: 340, sessionCount: 1 });
+      assert.strictEqual(skipSwingRec.presetKey, 'option_kb');
+      assert.strictEqual(skipSwingRec.title, 'Option KB: Heavy Kettlebell Strength (Upper Push/Pull Priority)');
+      const rdlDrill = skipSwingRec.blueprint.find(b => b.name.includes('Romanian Deadlift'));
+      assert(rdlDrill && rdlDrill.prescription.startsWith('2 × 10'), `Expected reduced 2 × 10 RDL prescription, got: ${JSON.stringify(rdlDrill)}`);
+
+      // 6. Clean slate (null, no recent sessions, barbell, good) -> Option A Heavy Barbell with ~85% / ~82
+      resetForecastState();
+      const cleanRec = app.ctx.generateTomorrowRecommendation(null);
+      assert.strictEqual(cleanRec.presetKey, 'option_a');
+      assert.strictEqual(cleanRec.title, 'Option A: Heavy Barbell Squat, Bench & Hinge');
+      assert.strictEqual(cleanRec.estMorningBattery, '~85%');
+      assert.strictEqual(cleanRec.estReadiness, '~82');
+      assert.strictEqual(todayIsoLocal.length > 0, true);
+
+      resetForecastState();
+      console.log('PASS [38] v6.22 Tomorrow Training Forecast Fatigue, Upper-Body Rotation & High-Load Protection');
     }
   } finally {
     app.cleanupTimers();
