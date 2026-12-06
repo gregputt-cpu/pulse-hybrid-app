@@ -1610,12 +1610,29 @@ def compute_flex_refeed_status(
     completed_7d_vs_target = 0
     completed_7d_count = 0
     day_chips: List[Dict[str, Any]] = []
+    daily_targets: Dict[str, Dict[str, int]] = {}
+    recomp_ref = _finite_float(adaptive_tdee.get("recommended_recomp_target")) if adaptive_ready else None
     avg_daily_w_burn = sum(
         workout_burn_map.get(today_date - timedelta(days=o), 0) for o in range(1, 15)
     ) / 14.0
 
     for offset in range(14, 0, -1):
         d = today_date - timedelta(days=offset)
+        w_burn_all_d = int(workout_burn_map.get(d, 0))
+        flex_all_d = int(claims_by_date.get(d, 0))
+        if adaptive_ready and recomp_ref is not None and recomp_ref > 0:
+            t_kcal_d = max(
+                int(round(base_cal)),
+                int(round(recomp_ref + (float(w_burn_all_d) - avg_daily_w_burn) + flex_all_d)),
+            )
+        else:
+            t_kcal_d = int(round(base_cal + w_burn_all_d + flex_all_d))
+        daily_targets[d.isoformat()] = {
+            "target_kcal": int(t_kcal_d),
+            "base_kcal": int(base_cal),
+            "burn_kcal": int(w_burn_all_d),
+            "flex_kcal": int(flex_all_d),
+        }
         rec = by_date.get(d)
         if rec is None:
             day_state = "unlogged"
@@ -1889,6 +1906,12 @@ def compute_flex_refeed_status(
 
     today_flex_adj = int(active_today_claim.get("bonus_kcal") or 0) if active_today_claim is not None else -int(active_deduction)
     today_target_eff = int(round(pre_flex_today_target + today_flex_adj))
+    daily_targets[today_iso] = {
+        "target_kcal": int(today_target_eff),
+        "base_kcal": int(base_cal),
+        "burn_kcal": int(active_cals),
+        "flex_kcal": int(today_flex_adj),
+    }
     today_vs_target = (today_cals_live - today_target_eff) if today_cals_live > 0 else None
     net_48h_vs_target = (yest_vs_target + (today_vs_target or 0)) if yest_vs_target is not None else None
     rolling_7d_days = completed_7d_count + (1 if today_cals_live >= 800 else 0)
@@ -1950,6 +1973,8 @@ def compute_flex_refeed_status(
             "days_7d": int(rolling_7d_days),
             "net_7d_vs_target_kcal": int(rolling_7d_vs_target),
             "avg_daily_vs_target_kcal": int(round(rolling_7d_vs_target / rolling_7d_days)) if rolling_7d_days > 0 else 0,
+            "avg_workout_burn_14d": int(round(avg_daily_w_burn)),
+            "daily_targets": daily_targets,
             "status": rolling_status,
         },
         "reason": reason,

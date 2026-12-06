@@ -1304,14 +1304,65 @@
         const microDaysCount = windowDays.filter(d => dayHas(d, nm => berryFruitRx.test(nm)) || dayHas(d, nm => vegSaladRx.test(nm))).length;
         const microPct = Math.min(100, Math.round((microDaysCount / nDays) * 100));
 
+        // Compute per-day exercise-adjusted calorie targets for historical accuracy
+        const summaryObj = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY) ? window.PULSE_ANALYTICS_SUMMARY : null;
+        const flexRef = (typeof window !== 'undefined' && (window._lastFlexRefeedStatus || (summaryObj && summaryObj.flex_refeed))) || null;
+        const backendDailyTargets = (flexRef && flexRef.rolling_balance && flexRef.rolling_balance.daily_targets && typeof flexRef.rolling_balance.daily_targets === 'object')
+          ? flexRef.rolling_balance.daily_targets
+          : {};
+        const adaptiveObj = (summaryObj && summaryObj.adaptive_tdee) ? summaryObj.adaptive_tdee : null;
+        const adaptiveReady = Boolean(adaptiveObj && adaptiveObj.status === 'ready' && Number(adaptiveObj.recommended_recomp_target) > 0);
+        const recompRef = adaptiveReady ? Number(adaptiveObj.recommended_recomp_target) : 0;
+
+        const localBurnMap = _buildClientWorkoutBurnByDate((typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData)) ? recentActivitiesData : []);
+        const activeFlex = _getActiveTodayFlex();
+        const todayFlexAdj = activeFlex ? Number(activeFlex.adjustment_kcal || 0) : 0;
+        const todayActiveBurn = (typeof getTodayActiveBurn === 'function') ? getTodayActiveBurn() : 0;
+        const goalBaseNoFlex = Math.max(1200, Math.round(safeCalTarget - todayActiveBurn - todayFlexAdj));
+
+        const backendAvgBurn14 = (flexRef && flexRef.rolling_balance && flexRef.rolling_balance.avg_workout_burn_14d !== undefined)
+          ? Number(flexRef.rolling_balance.avg_workout_burn_14d)
+          : NaN;
+        const avgBurnRef = Number.isFinite(backendAvgBurn14)
+          ? backendAvgBurn14
+          : (windowDays.reduce((s, d) => s + Number(localBurnMap[d.date] || 0), 0) / Math.max(1, nDays));
+
+        const dayTargetMap = {};
+        const dayBurnMap = {};
+        windowDays.forEach((d) => {
+          if (d.date === endDateStr) {
+            dayTargetMap[d.date] = Math.round(safeCalTarget);
+            dayBurnMap[d.date] = Math.round(todayActiveBurn);
+            return;
+          }
+          const bt = backendDailyTargets[d.date] || null;
+          const btBurn = Number(bt && bt.burn_kcal || 0);
+          const dBurn = Math.max(btBurn, Number(localBurnMap[d.date] || 0));
+          const dFlex = Number(bt && bt.flex_kcal || 0);
+          dayBurnMap[d.date] = Math.round(dBurn);
+          if (bt && Number(bt.target_kcal) > 0 && dBurn <= btBurn) {
+            dayTargetMap[d.date] = Math.round(Number(bt.target_kcal));
+          } else if (adaptiveReady) {
+            dayTargetMap[d.date] = Math.max(goalBaseNoFlex, Math.round(recompRef + (dBurn - avgBurnRef) + dFlex));
+          } else {
+            dayTargetMap[d.date] = Math.round(goalBaseNoFlex + dBurn + dFlex);
+          }
+        });
+
+        const avgCalTarget = Math.round(windowDays.reduce((s, d) => s + (dayTargetMap[d.date] || safeCalTarget), 0) / Math.max(1, nDays));
+        const targetsVary = windowDays.some((d) => Math.abs((dayTargetMap[d.date] || safeCalTarget) - avgCalTarget) >= 50);
+
         // Interactive Multi-Metric Bar Chart
         const metricMap = {
           calories: {
             label: 'Calories',
             field: 'calories',
-            target: safeCalTarget,
-            targetLabel: `Target ${safeCalTarget.toLocaleString()}`,
-            isOk: (v) => v >= safeCalTarget * 0.75 && v <= safeCalTarget + 150,
+            target: avgCalTarget,
+            targetLabel: targetsVary ? `Avg Target ${avgCalTarget.toLocaleString()}` : `Target ${avgCalTarget.toLocaleString()}`,
+            isOk: (v, d) => {
+              const t = (d && dayTargetMap[d.date]) ? dayTargetMap[d.date] : avgCalTarget;
+              return v >= t * 0.75 && v <= t + 150;
+            },
             fmt: (v) => v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`
           },
           protein: {
@@ -1342,14 +1393,23 @@
         const activeMetric = metricMap[window.nutritionChartMetric] ? window.nutritionChartMetric : 'calories';
         const mCfg = metricMap[activeMetric];
         const seriesVals = windowDays.map(d => Number(d[mCfg.field]) || 0);
-        const maxScale = Math.max(mCfg.target * 1.15, ...seriesVals, 1);
+        const maxCalTarget = activeMetric === 'calories'
+          ? Math.max(mCfg.target, ...windowDays.map(d => dayTargetMap[d.date] || 0))
+          : mCfg.target;
+        const maxScale = Math.max(maxCalTarget * 1.15, ...seriesVals, 1);
         const refBottomPx = 18 + Math.max(4, Math.min(52, Math.round((mCfg.target / maxScale) * 52)));
 
         const hasValidSelection = windowDays.some(d => d.date === window.nutritionSelectedDayIso);
         const selectedIso = hasValidSelection ? window.nutritionSelectedDayIso : endDateStr;
         const selectedDay = windowDays.find(d => d.date === selectedIso) || windowDays[windowDays.length - 1];
+        const selBurn = dayBurnMap[selectedDay.date] || 0;
+        const selTarget = dayTargetMap[selectedDay.date] || avgCalTarget;
+        const selCalVal = Math.round(Number(selectedDay.calories) || 0);
+        const selDiff = selCalVal - selTarget;
+        const selDiffStr = selDiff > 0 ? `+${selDiff.toLocaleString()}` : (selDiff < 0 ? `-${Math.abs(selDiff).toLocaleString()}` : '0');
 
         const selTags = [];
+        if (selBurn >= 200) selTags.push(`${selBurn.toLocaleString()}🔥 burn`);
         if (dayHas(selectedDay, nm => flaxMixRx.test(nm))) selTags.push('Flax/Nuts');
         if (dayHas(selectedDay, nm => berryFruitRx.test(nm))) selTags.push('Berries');
         if (dayHas(selectedDay, nm => vegSaladRx.test(nm))) selTags.push('Veg');
@@ -1359,12 +1419,13 @@
         const chartColsHtml = windowDays.map(d => {
           const val = Number(d[mCfg.field]) || 0;
           const barH = Math.max(6, Math.min(52, Math.round((val / maxScale) * 52)));
-          const ok = mCfg.isOk(val);
+          const ok = mCfg.isOk(val, d);
+          const dTgt = dayTargetMap[d.date] || avgCalTarget;
           const shortD = formatShortAuditDate(d.date).replace(/^[A-Za-z]+\s+/, '');
           const isTodayCol = d.date === endDateStr;
           const isSelCol = d.date === selectedIso;
           return `
-<button type="button" class="fuel-chart-col${isTodayCol ? ' is-today' : ''}${isSelCol ? ' is-selected' : ''}" onclick="selectNutritionChartDay('${escapeHtml(d.date)}')" title="${escapeHtml(d.date)}: ${Math.round(Number(d.calories) || 0)} kcal • ${Math.round(Number(d.protein) || 0)}g P">
+<button type="button" class="fuel-chart-col${isTodayCol ? ' is-today' : ''}${isSelCol ? ' is-selected' : ''}" onclick="selectNutritionChartDay('${escapeHtml(d.date)}')" title="${escapeHtml(d.date)}: ${Math.round(Number(d.calories) || 0)} / ${dTgt} kcal target • ${Math.round(Number(d.protein) || 0)}g P">
   <span class="fuel-chart-val">${mCfg.fmt(val)}</span>
   <div class="fuel-chart-bar-wrap">
     <div class="fuel-chart-bar ${ok ? 'is-ok' : 'is-warn'}" style="height:${barH}px;"></div>
@@ -1391,17 +1452,18 @@
     </div>
   </div>
   <div id="fuelTrendDayInspector" class="fuel-chart-day-inspector">
-    <div><strong style="color:var(--text);">${escapeHtml(formatShortAuditDate(selectedDay.date))}:</strong> ${(Math.round(Number(selectedDay.calories) || 0)).toLocaleString()} kcal • ${Math.round(Number(selectedDay.protein) || 0)}g P • ${Math.round(Number(selectedDay.carbs) || 0)}g C • ${Math.round(Number(selectedDay.fat) || 0)}g F • ${Math.round(Number(selectedDay.fiber) || 0)}g Fib</div>
+    <div><strong style="color:var(--text);">${escapeHtml(formatShortAuditDate(selectedDay.date))}:</strong> ${selCalVal.toLocaleString()} / ${selTarget.toLocaleString()} kcal (${selDiffStr}) • ${Math.round(Number(selectedDay.protein) || 0)}g P • ${Math.round(Number(selectedDay.carbs) || 0)}g C • ${Math.round(Number(selectedDay.fat) || 0)}g F • ${Math.round(Number(selectedDay.fiber) || 0)}g Fib</div>
     <div class="fuel-day-tags">${selTags.length > 0 ? selTags.map(t => `<span class="fuel-day-tag">${t}</span>`).join('') : '<span class="fuel-day-tag">Baseline</span>'}</div>
   </div>
 </div>
         `;
 
-        // Today vs Rolling Avg Comparison Table
+        // Today vs Rolling Avg Comparison Table (Δ Target = Avg - Target)
         const fmtDelta = (val, unit = '') => {
           const r = Math.round(val * 10) / 10;
-          return `${r >= 0 ? '+' : ''}${r}${unit}`;
+          return `${r > 0 ? '+' : (r < 0 ? '-' : '')}${Math.abs(r)}${unit}`;
         };
+        const calAvgOk = avgCals >= avgCalTarget * 0.75 && avgCals <= avgCalTarget + 150;
         const compareTableHtml = `
 <div class="fuel-compare-table-wrap">
   <table class="fuel-compare-table">
@@ -1410,8 +1472,8 @@
         <th>Metric</th>
         <th>Today</th>
         <th>${nDays}d Avg</th>
-        <th>Target</th>
-        <th>Δ Avg</th>
+        <th>Avg Target</th>
+        <th>Δ Target</th>
       </tr>
     </thead>
     <tbody>
@@ -1419,36 +1481,36 @@
         <td>Calories</td>
         <td>${Math.round(cals).toLocaleString()}</td>
         <td>${avgCals.toLocaleString()}</td>
-        <td>${safeCalTarget.toLocaleString()}</td>
-        <td class="${Math.abs(avgCals - safeCalTarget) <= 250 ? 'fuel-delta-ok' : 'fuel-delta-warn'}">${fmtDelta(cals - avgCals)}</td>
+        <td>${avgCalTarget.toLocaleString()}</td>
+        <td class="${calAvgOk ? 'fuel-delta-ok' : 'fuel-delta-warn'}">${fmtDelta(avgCals - avgCalTarget)}</td>
       </tr>
       <tr>
         <td>Protein</td>
         <td>${Math.round(p)}g</td>
         <td>${avgP}g</td>
         <td>${safePTarget}g</td>
-        <td class="${avgP >= Math.round(safePTarget * 0.85) ? 'fuel-delta-ok' : 'fuel-delta-warn'}">${fmtDelta(p - avgP, 'g')}</td>
+        <td class="${avgP >= Math.round(safePTarget * 0.85) ? 'fuel-delta-ok' : 'fuel-delta-warn'}">${fmtDelta(avgP - safePTarget, 'g')}</td>
       </tr>
       <tr>
         <td>Carbs</td>
         <td>${Math.round(c)}g</td>
         <td>${avgC}g</td>
         <td>${safeCTarget}g</td>
-        <td>${fmtDelta(c - avgC, 'g')}</td>
+        <td>${fmtDelta(avgC - safeCTarget, 'g')}</td>
       </tr>
       <tr>
         <td>Fat</td>
         <td>${Math.round(f)}g</td>
         <td>${avgF}g</td>
         <td>${safeFTarget}g</td>
-        <td class="${avgF >= 65 ? 'fuel-delta-ok' : 'fuel-delta-warn'}">${fmtDelta(f - avgF, 'g')}</td>
+        <td class="${avgF >= 65 ? 'fuel-delta-ok' : 'fuel-delta-warn'}">${fmtDelta(avgF - safeFTarget, 'g')}</td>
       </tr>
       <tr>
         <td>Fiber</td>
         <td>${Math.round(fiber)}g</td>
         <td>${avgFib}g</td>
         <td>35g</td>
-        <td class="${avgFib >= 30 ? 'fuel-delta-ok' : 'fuel-delta-warn'}">${fmtDelta(fiber - avgFib, 'g')}</td>
+        <td class="${avgFib >= 30 ? 'fuel-delta-ok' : 'fuel-delta-warn'}">${fmtDelta(avgFib - 35, 'g')}</td>
       </tr>
     </tbody>
   </table>

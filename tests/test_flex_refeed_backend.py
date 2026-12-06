@@ -463,6 +463,10 @@ def test_6_glycogen_carryover_excess_burn_and_rolling_balance() -> None:
     assert rb["today_vs_target_kcal"] == 450
     assert rb["net_48h_vs_target_kcal"] < 0
     assert rb["status"] == "on_track"
+    assert isinstance(rb.get("daily_targets"), dict)
+    assert yest_iso in rb["daily_targets"]
+    assert rb["daily_targets"][yest_iso]["burn_kcal"] == 938
+    assert rb["daily_targets"][yest_iso]["target_kcal"] > rb["today_target_kcal"]
 
     # Claim Glycogen Carryover -> raises today target by +400, locks protein, enables 48h shield
     st_c, claimed = api_json("POST", "/api/fuel/flex/claim", {

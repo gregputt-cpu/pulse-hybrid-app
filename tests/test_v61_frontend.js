@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.24`), `index.html missing ./${s}?v=6.24`);
+        assert(indexHtml.includes(`./${s}?v=6.25`), `index.html missing ./${s}?v=6.25`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.24'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.24'), 'index.html boot splash must display v6.24');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.24'), 'index.html Settings modal must display v6.24');
+      assert(indexHtml.includes('./css/styles.css?v=6.25'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.25'), 'index.html boot splash must display v6.25');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.25'), 'index.html Settings modal must display v6.25');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.24-20261206');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.25-20261206');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.24-20261206');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.25-20261206');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3989,6 +3989,72 @@ async function runAllTests() {
       app.eval('window._lastFlexRefeedStatus = null; window.PULSE_ANALYTICS_SUMMARY = null;');
       app.localStorage.clear();
       console.log('PASS [40] v6.24 Fuel Rolling 48h/7d Ledger, Quality-Aware Over-Budget Coach & 1-Tap Glycogen Carryover');
+    }
+
+    // [41] v6.25 Trends & Quality Audit Per-Day Exercise Targets & Honest Avg-vs-Target Deltas
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const dayMinus2 = '2026-12-04';
+      const dayMinus1Sat = '2026-12-05';
+      const dayTodaySun = '2026-12-06';
+
+      app.eval(`
+        window._lastFlexRefeedStatus = null;
+        window.PULSE_ANALYTICS_SUMMARY = null;
+        window.nutritionAuditWindowMode = '10d';
+        window.nutritionChartMetric = 'calories';
+        window.nutritionSelectedDayIso = ${JSON.stringify(dayMinus1Sat)};
+        window.BAKED_LIVE_STATE.date = ${JSON.stringify(dayTodaySun)};
+        window.BAKED_LIVE_STATE.garmin = Object.assign({}, window.BAKED_LIVE_STATE.garmin || {}, { active_calories: 328 });
+        recentActivitiesData = [
+          { id: 'd2_burn', name: 'Running', subTitle: 'Tempo Run', calories: 650, durationMin: 45, rawDate: ${JSON.stringify(dayMinus2 + ' 08:00:00')}, source: 'garmin_oauth' },
+          { id: 'sat_burn', name: 'HIIT', subTitle: 'HIIT', calories: 938, durationMin: 50, rawDate: ${JSON.stringify(dayMinus1Sat + ' 17:30:00')}, source: 'garmin_oauth' },
+          { id: 'sun_burn', name: 'Walking', subTitle: 'Recovery Walk', calories: 328, durationMin: 40, rawDate: ${JSON.stringify(dayTodaySun + ' 10:00:00')}, source: 'garmin_oauth' }
+        ];
+        myNetDiaryData.history = {
+          days: [
+            { date: ${JSON.stringify(dayMinus2)}, calories: 2750, protein: 220, carbs: 260, fat: 70, fiber: 42 },
+            { date: ${JSON.stringify(dayMinus1Sat)}, calories: 2800, protein: 235, carbs: 270, fat: 72, fiber: 45 },
+            { date: ${JSON.stringify(dayTodaySun)}, calories: 3106, protein: 282, carbs: 313, fat: 98, fiber: 87 }
+          ]
+        };
+      `);
+
+      const totals41 = { calories: 3106, protein: 282, carbs: 313, fat: 98, fiber: 87, sugar_g: 25 };
+      app.ctx.renderNutritionQualityAudit(totals41, {}, 3106, 282, 313, 98, 87, 2200, 2.5, 2420, 200, 251, 68);
+      const html41 = app.document.getElementById('nutritionQualityAuditCard').innerHTML;
+
+      // Saturday's bar (2800 vs 3030 target) must be green is-ok, NOT orange is-warn; Today (3106 vs 2420) must be is-warn
+      const satBtnMatch = html41.match(/<button[^>]*selectNutritionChartDay\('2026-12-05'\)[\s\S]*?<\/button>/);
+      const sunBtnMatch = html41.match(/<button[^>]*selectNutritionChartDay\('2026-12-06'\)[\s\S]*?<\/button>/);
+      assert(satBtnMatch && satBtnMatch[0].includes('fuel-chart-bar is-ok'), `Saturday 2800 vs 3030 target must be green is-ok: ${satBtnMatch && satBtnMatch[0]}`);
+      assert(sunBtnMatch && sunBtnMatch[0].includes('fuel-chart-bar is-warn'), `Sunday 3106 vs 2420 target must be is-warn: ${sunBtnMatch && sunBtnMatch[0]}`);
+
+      // Day inspector for Saturday shows 2,800 / 3,030 kcal (-230) & 938 burn tag
+      assert(html41.includes('2,800 / 3,030 kcal (-230)'), `Expected Saturday target diff in inspector, got: ${html41}`);
+      assert(html41.includes('938🔥 burn'), 'Expected 938 burn tag in inspector');
+
+      // Table uses Avg Target & Δ Target (Avg - Target), NOT Δ Avg or Today's 2,420
+      assert.strictEqual(html41.includes('Δ Avg'), false, 'Table header must NOT use ambiguous Δ Avg');
+      assert(html41.includes('<th>Avg Target</th>') && html41.includes('<th>Δ Target</th>'), 'Table header must show Avg Target & Δ Target');
+      assert(html41.includes('<td>2,885</td>') && html41.includes('<td>2,731</td>') && html41.includes('+154</td>'), 'Calories row must show 3d avg (2,885), Avg Target (2,731), and Avg - Target (+154)');
+
+      // Adaptive TDEE scaling verification (recommended_recomp_target = 2850 scales by dayBurn - avgBurn)
+      app.eval(`
+        window.PULSE_ANALYTICS_SUMMARY = {
+          adaptive_tdee: { status: 'ready', recommended_recomp_target: 2850 },
+          flex_refeed: { date: ${JSON.stringify(dayTodaySun)}, rolling_balance: { avg_workout_burn_14d: 639, daily_targets: {} } }
+        };
+      `);
+      app.ctx.renderNutritionQualityAudit(totals41, {}, 3106, 282, 313, 98, 87, 2200, 2.5, 2420, 200, 251, 68);
+      const htmlAdaptive = app.document.getElementById('nutritionQualityAuditCard').innerHTML;
+      // Sat target = 2850 + (938 - 639) = 3149 -> 2800 - 3149 = -349
+      assert(htmlAdaptive.includes('2,800 / 3,149 kcal (-349)'), `Adaptive TDEE per-day scaling expected 3,149 target (-349), got: ${htmlAdaptive}`);
+
+      app.eval('window._lastFlexRefeedStatus = null; window.PULSE_ANALYTICS_SUMMARY = null; window.nutritionChartMetric = "calories"; window.nutritionSelectedDayIso = null;');
+      app.localStorage.clear();
+      console.log('PASS [41] v6.25 Trends & Quality Audit Per-Day Exercise Targets & Honest Avg-vs-Target Deltas');
     }
   } finally {
     app.cleanupTimers();
