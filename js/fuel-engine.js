@@ -487,6 +487,205 @@
       updateRunwayUI();
     }
 
+    function _shiftIsoDateLocal(isoStr, deltaDays) {
+      const m = String(isoStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const base = m
+        ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays))
+        : new Date(Date.now() + deltaDays * 86400000);
+      return base.toISOString().slice(0, 10);
+    }
+
+    function _buildClientWorkoutBurnByDate(acts) {
+      const map = {};
+      if (!Array.isArray(acts)) return map;
+      const seen = {};
+      acts.forEach((a) => {
+        if (!a || typeof a !== 'object') return;
+        const src = String(a.source || '').toLowerCase();
+        const nm = String(a.name || '').toLowerCase();
+        const aid = String(a.id || '');
+        if ((src === 'garmin_via_mnd_bridge' && nm.includes('daily steps')) || aid.startsWith('990')) return;
+        const rawDt = String(a.rawDate || a.date || '').trim();
+        const iso = rawDt.slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+        const cals = Number(a.calories || a.workout_calories || 0);
+        if (!Number.isFinite(cals) || cals <= 0) return;
+        if (!seen[iso]) seen[iso] = [];
+        const aidKey = aid || `${nm}_${Math.round(cals)}`;
+        if (seen[iso].some((x) => (aid && x.aid === aid) || Math.abs(x.cals - cals) <= 15)) return;
+        seen[iso].push({ aid: aidKey, cals });
+        map[iso] = (map[iso] || 0) + Math.round(cals);
+      });
+      return map;
+    }
+
+    function computeClientRollingFuelLedger(todayCalsOpt, todayTargetOpt) {
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const yestIso = _shiftIsoDateLocal(todayIso, -1);
+      const sevenAgoIso = _shiftIsoDateLocal(todayIso, -7);
+
+      const todayC = (todayCalsOpt !== undefined && todayCalsOpt !== null && Number.isFinite(Number(todayCalsOpt)))
+        ? Number(todayCalsOpt)
+        : Number((myNetDiaryData && myNetDiaryData.totals && myNetDiaryData.totals.calories) || 0);
+      const todayT = (todayTargetOpt !== undefined && todayTargetOpt !== null && Number.isFinite(Number(todayTargetOpt)))
+        ? Number(todayTargetOpt)
+        : (typeof getCanonicalDailyCalorieTarget === 'function' ? getCanonicalDailyCalorieTarget() : 2092);
+      const todayDelta = Math.round(todayC - todayT);
+
+      const acts = (typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData)) ? recentActivitiesData : [];
+      const localBurnMap = _buildClientWorkoutBurnByDate(acts);
+      const yestLocalBurn = Number(localBurnMap[yestIso] || 0);
+
+      const cachedSummary = (typeof window !== 'undefined'
+        && (window._lastFlexRefeedStatus || (window.PULSE_ANALYTICS_SUMMARY && window.PULSE_ANALYTICS_SUMMARY.flex_refeed))) || null;
+      const rb = (cachedSummary && cachedSummary.date === todayIso && cachedSummary.rolling_balance && cachedSummary.rolling_balance.yesterday_date === yestIso)
+        ? cachedSummary.rolling_balance
+        : null;
+
+      let hasYesterday = false;
+      let yesterdayCals = 0;
+      let yesterdayBurn = yestLocalBurn;
+      let yesterdayTarget = Math.max(1200, Math.round(todayT));
+      let yesterdayDelta = 0;
+      let priorDaysCount = 0;
+      let priorDaysNet = 0;
+
+      if (rb) {
+        hasYesterday = Boolean(rb.yesterday_logged);
+        yesterdayCals = Number(rb.yesterday_calories || 0);
+        yesterdayBurn = Math.max(Number(rb.yesterday_burn_kcal || 0), yestLocalBurn);
+        yesterdayTarget = Number(rb.yesterday_target_kcal || 0);
+        yesterdayDelta = hasYesterday ? Number(rb.yesterday_vs_target_kcal ?? (yesterdayCals - yesterdayTarget)) : 0;
+
+        const rbTodayIncluded = Number(rb.today_calories || 0) >= 800 ? 1 : 0;
+        const rbTodayDelta = rbTodayIncluded ? (Number(rb.today_calories || 0) - Number(rb.today_target_kcal || 0)) : 0;
+        priorDaysCount = Math.max(0, Number(rb.days_7d || 0) - rbTodayIncluded);
+        priorDaysNet = Number(rb.net_7d_vs_target_kcal || 0) - rbTodayDelta;
+      } else {
+        const activeFlex = _getActiveTodayFlex();
+        const flexAdj = activeFlex ? Number(activeFlex.adjustment_kcal || 0) : 0;
+        const resolvedBase = (typeof _resolveComputedFuelTargets === 'function')
+          ? Math.max(1200, Number(_resolveComputedFuelTargets().calorie_target || 2092) - flexAdj)
+          : 2092;
+        const histObj = (typeof getResolvedMndHistory === 'function') ? getResolvedMndHistory() : [];
+        const histDays = Array.isArray(histObj) ? histObj : (Array.isArray(histObj && histObj.days) ? histObj.days : []);
+        histDays.forEach((d) => {
+          if (!d || !d.date) return;
+          const iso = String(d.date).slice(0, 10);
+          if (iso >= todayIso || iso < sevenAgoIso) return;
+          const dCals = Math.round(Number(d.calories || 0));
+          if (!Number.isFinite(dCals) || dCals < 800) return;
+          const dBurn = Number(localBurnMap[iso] || 0);
+          const dTarget = Math.round(resolvedBase + dBurn);
+          const dDelta = Math.round(dCals - dTarget);
+          priorDaysCount += 1;
+          priorDaysNet += dDelta;
+          if (iso === yestIso) {
+            hasYesterday = true;
+            yesterdayCals = dCals;
+            yesterdayBurn = dBurn;
+            yesterdayTarget = dTarget;
+            yesterdayDelta = dDelta;
+          }
+        });
+      }
+
+      const net48h = hasYesterday ? Math.round(yesterdayDelta + todayDelta) : null;
+      const includeTodayIn7d = todayC >= 800;
+      const days7d = priorDaysCount + (includeTodayIn7d ? 1 : 0);
+      const net7d = Math.round(priorDaysNet + (includeTodayIn7d ? todayDelta : 0));
+      let status = 'building';
+      if (days7d > 0 && net7d <= 250) {
+        status = 'on_track';
+      } else if (days7d > 0 && net7d <= 350 * days7d) {
+        status = 'near_maintenance';
+      } else if (days7d > 0) {
+        status = 'surplus';
+      }
+
+      return {
+        todayIso,
+        yesterdayIso: yestIso,
+        hasYesterday,
+        yesterdayCals,
+        yesterdayBurn,
+        yesterdayTarget,
+        yesterdayDelta,
+        todayCals: Math.round(todayC),
+        todayTarget: Math.round(todayT),
+        todayDelta,
+        net48h,
+        days7d,
+        net7d,
+        status
+      };
+    }
+    if (typeof window !== 'undefined') window.computeClientRollingFuelLedger = computeClientRollingFuelLedger;
+
+    function _fmtSignedKcal(val) {
+      const n = Math.round(Number(val) || 0);
+      if (n > 0) return `+${n.toLocaleString()}`;
+      if (n < 0) return `-${Math.abs(n).toLocaleString()}`;
+      return '0';
+    }
+
+    function renderFuelRollingLedger(todayCals, todayTarget, ledgerOpt) {
+      const el = document.getElementById('fuelRollingLedger');
+      if (!el) return;
+      const ledger = ledgerOpt || computeClientRollingFuelLedger(todayCals, todayTarget);
+      if (!ledger.hasYesterday && ledger.days7d < 2) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+      }
+
+      const yestVal = ledger.hasYesterday
+        ? `${_fmtSignedKcal(ledger.yesterdayDelta)} ${ledger.yesterdayDelta <= 0 ? 'under' : 'over'}`
+        : 'Unlogged';
+      const yestTone = !ledger.hasYesterday
+        ? ''
+        : (ledger.yesterdayDelta <= 100 ? 'tone-good' : 'tone-caution');
+      const yestSub = !ledger.hasYesterday
+        ? 'No full log'
+        : (ledger.yesterdayBurn >= 300 ? `${ledger.yesterdayBurn.toLocaleString()}🔥 burn` : `${ledger.yesterdayCals.toLocaleString()} kcal`);
+
+      const has48 = ledger.hasYesterday && ledger.net48h !== null;
+      const net48Tone = !has48
+        ? ''
+        : (ledger.net48h <= 150 ? 'tone-good' : (ledger.net48h <= 350 ? 'tone-neutral' : 'tone-caution'));
+      const net48Val = has48
+        ? `${_fmtSignedKcal(ledger.net48h)} ${ledger.net48h <= 150 ? 'on track' : 'net'}`
+        : '--';
+      const net48Sub = has48
+        ? (ledger.net48h <= 150 ? 'Sat+Sun deficit' : (ledger.net48h <= 350 ? 'Near maint.' : 'Above target'))
+        : 'Need yesterday';
+
+      const net7Tone = ledger.days7d < 1
+        ? ''
+        : (ledger.net7d <= 250 ? 'tone-good' : (ledger.net7d <= 350 * ledger.days7d ? 'tone-neutral' : 'tone-caution'));
+      const net7Val = ledger.days7d > 0 ? `${_fmtSignedKcal(ledger.net7d)} net` : '--';
+      const net7Sub = ledger.days7d > 0 ? `${ledger.days7d}d logged` : 'No logs';
+
+      el.style.display = 'grid';
+      el.innerHTML = `
+        <div class="fuel-ledger-pill ${yestTone}">
+          <div class="fuel-ledger-lbl">YESTERDAY</div>
+          <div class="fuel-ledger-val">${yestVal}</div>
+          <div class="fuel-ledger-sub">${yestSub}</div>
+        </div>
+        <div class="fuel-ledger-pill ${net48Tone}">
+          <div class="fuel-ledger-lbl">2-DAY NET</div>
+          <div class="fuel-ledger-val">${net48Val}</div>
+          <div class="fuel-ledger-sub">${net48Sub}</div>
+        </div>
+        <div class="fuel-ledger-pill ${net7Tone}">
+          <div class="fuel-ledger-lbl">7-DAY PACE</div>
+          <div class="fuel-ledger-val">${net7Val}</div>
+          <div class="fuel-ledger-sub">${net7Sub}</div>
+        </div>
+      `;
+    }
+
     function updateRunwayUI() {
       const activeBurn = (typeof getTodayActiveBurn === 'function') ? getTodayActiveBurn() : 0;
       const totalBudget = getCanonicalDailyCalorieTarget();
@@ -534,20 +733,41 @@
       if (fcText) fcText.innerText = `${cals.toLocaleString()} kcal`;
 
       const ipPct = document.getElementById('intakeProgressPercent');
+      const barIntake = document.getElementById('barIntakeConsumed');
+      const rollingLedger = computeClientRollingFuelLedger(cals, totalBudget);
+      const multiDayOnTrack = (rollingLedger.hasYesterday && rollingLedger.net48h !== null && rollingLedger.net48h <= 150)
+        || (rollingLedger.days7d >= 3 && rollingLedger.net7d <= 250);
+
       if (ipPct) {
-        if (diff <= 0) {
+        if (diff < 0) {
+          const overAmt = Math.abs(Math.round(diff));
+          if (multiDayOnTrack) {
+            ipPct.innerHTML = `<span style="color:var(--primary); font-weight:700;">+${overAmt.toLocaleString()} kcal today • 48h/7d Net On Track</span>`;
+          } else {
+            ipPct.innerHTML = `<span style="color:var(--amber); font-weight:700;">+${overAmt.toLocaleString()} kcal over target</span>`;
+          }
+        } else if (diff === 0) {
           ipPct.innerHTML = `<span style="color:var(--amber); font-weight:700;">100% (Target Reached • At Maintenance)</span>`;
         } else {
           ipPct.innerText = `${pct}% (${remainingCals.toLocaleString()} kcal Runway)`;
         }
       }
 
-      const barIntake = document.getElementById('barIntakeConsumed');
       if (barIntake) {
         barIntake.style.width = `${pct}%`;
-        barIntake.style.background = diff <= 0 ? 'linear-gradient(90deg, var(--amber), var(--crimson-text))' : 'linear-gradient(90deg, var(--primary) 0%, var(--cyan) 60%, var(--violet-text) 100%)';
-        barIntake.style.boxShadow = diff <= 0 ? '0 0 12px var(--amber-glow)' : '0 0 12px var(--primary-dim)';
+        if (diff < 0 && multiDayOnTrack) {
+          barIntake.style.background = 'linear-gradient(90deg, var(--emerald), var(--cyan))';
+          barIntake.style.boxShadow = '0 0 12px var(--primary-dim)';
+        } else if (diff <= 0) {
+          barIntake.style.background = 'linear-gradient(90deg, var(--amber), var(--crimson-text))';
+          barIntake.style.boxShadow = '0 0 12px var(--amber-glow)';
+        } else {
+          barIntake.style.background = 'linear-gradient(90deg, var(--primary) 0%, var(--cyan) 60%, var(--violet-text) 100%)';
+          barIntake.style.boxShadow = '0 0 12px var(--primary-dim)';
+        }
       }
+
+      renderFuelRollingLedger(cals, totalBudget, rollingLedger);
 
       const pBadge = document.getElementById('proteinRemainingBadge');
       if (pBadge) {
@@ -811,10 +1031,36 @@
 
       const cals = (myNetDiaryData && myNetDiaryData.totals && myNetDiaryData.totals.calories) || 0;
       const prot = (myNetDiaryData && myNetDiaryData.totals && myNetDiaryData.totals.protein) || 0;
+      const fiber = Math.round(Number((myNetDiaryData && myNetDiaryData.totals && myNetDiaryData.totals.fiber) || 0));
+      const sugar = Math.round(Number((myNetDiaryData && myNetDiaryData.totals && (myNetDiaryData.totals.sugar_g ?? myNetDiaryData.totals.sugar)) || 0));
       const pTarget = (myNetDiaryData.targets && myNetDiaryData.targets.protein) || athleteProteinAnchor || 200;
       let advice = '';
 
-      if (cals >= totalBudget && prot >= pTarget) {
+      if (cals > totalBudget) {
+        const overKcal = Math.round(cals - totalBudget);
+        const ledger = computeClientRollingFuelLedger(cals, totalBudget);
+        const protMet = prot >= Math.round(pTarget * 0.90);
+        const cleanFood = protMet && (sugar <= 55 || fiber >= 20);
+        const multiDayOk = (ledger.hasYesterday && ledger.net48h !== null && ledger.net48h <= 150)
+          || (ledger.days7d >= 3 && ledger.net7d <= 250);
+
+        if (multiDayOk) {
+          const netPhrase = (ledger.hasYesterday && ledger.net48h !== null)
+            ? `2-day net is still <strong>${_fmtSignedKcal(ledger.net48h)} kcal</strong>`
+            : `${ledger.days7d}-day net is <strong>${_fmtSignedKcal(ledger.net7d)} kcal</strong>`;
+          const burnClause = ledger.yesterdayBurn >= 600
+            ? ` after yesterday's ${ledger.yesterdayBurn.toLocaleString()} kcal workout burn`
+            : '';
+          const qualityClause = cleanFood
+            ? ' — quality protein &amp; whole foods refilling muscle glycogen'
+            : '';
+          advice = `<strong>+${overKcal.toLocaleString()} kcal today</strong>, but ${netPhrase}${burnClause}${qualityClause}. Eat normally tomorrow — no need to restrict.`;
+        } else if (cleanFood) {
+          advice = `<strong>+${overKcal.toLocaleString()} kcal over on quality whole foods</strong> (${prot}g P${fiber >= 20 ? `, ${fiber}g fiber` : ''}) — high thermic effect &amp; recovery value. Return to your normal target tomorrow (don't starve to compensate).`;
+        } else {
+          advice = `<strong>+${overKcal.toLocaleString()} kcal over target today</strong> — hydrate tonight and reset to your normal protein-first target tomorrow.`;
+        }
+      } else if (cals >= totalBudget && prot >= pTarget) {
         advice = `<strong>✓ Fuel banked &amp; ${pTarget}g protein met</strong> — focus on hydration tonight.`;
       } else if (protLeft > 0) {
         advice = `Prioritize lean protein (<strong>${protLeft}g left</strong>) within your <strong>${calsLeft.toLocaleString()} kcal</strong> runway.`;
@@ -3025,6 +3271,7 @@ ${days.map(d => {
       const k = Number(kcal || 0);
       if (mode === 'planned_flex') return `🎉 Use Planned Flex (+${k} kcal)`;
       if (mode === 'refeed_day') return `⚡ Start Maintenance Refeed (+${k} kcal)`;
+      if (mode === 'glycogen_carryover') return `⚡ Claim +${k} Glycogen Carryover`;
       if (mode === 'flex_meal') return `🍽 Use Flex Meal (+${k} kcal)`;
       return `🍫 Use Flex Snack (+${k} kcal)`;
     }
@@ -3071,12 +3318,29 @@ ${days.map(d => {
       const bonuses = flex.tier_bonuses || {};
       const recMode = flex.recommended_mode;
       const recBonus = recMode && bonuses[recMode] ? Number(bonuses[recMode]) : Number(flex.suggested_bonus_kcal || 0);
+      const co = flex.glycogen_carryover || {};
+      const elig = Array.isArray(flex.eligible_modes) ? flex.eligible_modes : [];
+      const showCarryoverDirect = Boolean(
+        co.eligible
+        && !activeToday.active
+        && (elig.includes('glycogen_carryover') || recMode === 'glycogen_carryover')
+        && !(recMode === 'planned_flex' || recMode === 'refeed_day' || recMode === 'flex_meal')
+      );
 
       let html = '';
-      if (status === 'unlocked') {
+      if (showCarryoverDirect) {
+        const unusedK = Number(co.yesterday_unused_kcal || 0);
+        const burnK = Number(co.yesterday_burn_kcal || 0);
+        const bonusK = Number(co.bonus_kcal || 0);
+        html = `<div class="fuel-today-flex-banner tone-carryover" onclick="claimFlexRefeed('glycogen_carryover', ${bonusK})"><span>⚡ Yesterday: -${unusedK.toLocaleString()} under (${burnK.toLocaleString()} kcal burn) → +${bonusK} Glycogen Carryover</span><span class="fuel-today-flex-cta">Apply →</span></div>`;
+      } else if (status === 'unlocked') {
         const modeTitle = recMode === 'refeed_day'
           ? 'Maintenance Refeed Ready'
-          : (recMode === 'planned_flex' ? 'Planned Flex Unlocked' : (recMode === 'flex_meal' ? 'Flex Meal Earned' : 'Flex Snack Earned'));
+          : (recMode === 'planned_flex'
+            ? 'Planned Flex Unlocked'
+            : (recMode === 'flex_meal'
+              ? 'Flex Meal Earned'
+              : (recMode === 'glycogen_carryover' ? 'Glycogen Carryover Ready' : 'Flex Snack Earned')));
         html = `<div class="fuel-today-flex-banner tone-unlocked" onclick="switchFuelView('plan')"><span>🎯 ${_escFlex(modeTitle)}${recBonus > 0 ? ` (+${recBonus} kcal)` : ''}</span><span class="fuel-today-flex-cta">Claim →</span></div>`;
       } else if (status === 'claimed_today' || activeToday.active) {
         const bonus = Number(activeToday.bonus_kcal || 0);
@@ -3101,7 +3365,24 @@ ${days.map(d => {
     function renderFlexRefeedCard(summary) {
       const card = document.getElementById('flexRefeedCard');
       const flex = summary && summary.flex_refeed ? summary.flex_refeed : null;
+      if (typeof window !== 'undefined') window._lastFlexRefeedStatus = flex;
       _updateFuelTodayFlexBanner(flex);
+      if (flex && flex.rolling_balance) {
+        try {
+          if (typeof updateRunwayUI === 'function') updateRunwayUI();
+          if (typeof updateMndCoachAdvice === 'function') {
+            const cals = Number((myNetDiaryData && myNetDiaryData.totals && myNetDiaryData.totals.calories) || 0);
+            const prot = Number((myNetDiaryData && myNetDiaryData.totals && myNetDiaryData.totals.protein) || 0);
+            const carbs = Number((myNetDiaryData && myNetDiaryData.totals && myNetDiaryData.totals.carbs) || 0);
+            const fats = Number((myNetDiaryData && myNetDiaryData.totals && myNetDiaryData.totals.fat) || 0);
+            const tBudget = (typeof getCanonicalDailyCalorieTarget === 'function') ? getCanonicalDailyCalorieTarget() : 2092;
+            const pTarget = (myNetDiaryData && myNetDiaryData.targets && myNetDiaryData.targets.protein) || athleteProteinAnchor || 200;
+            const cTarget = (myNetDiaryData && myNetDiaryData.targets && myNetDiaryData.targets.carbs) || 251;
+            const fTarget = (myNetDiaryData && myNetDiaryData.targets && myNetDiaryData.targets.fat) || 80;
+            updateMndCoachAdvice(Math.max(0, tBudget - cals), Math.max(0, pTarget - prot), Math.max(0, cTarget - carbs), Math.max(0, fTarget - fats), tBudget);
+          }
+        } catch (e) {}
+      }
       if (!card) return;
       if (!flex) {
         card.innerHTML = `
@@ -3139,7 +3420,13 @@ ${days.map(d => {
         badgeText = 'Active Today';
         badgeTone = 'tone-claimed';
       } else if (status === 'unlocked') {
-        badgeText = flex.recommended_mode === 'refeed_day' ? 'Refeed Ready' : (flex.recommended_mode === 'flex_meal' ? 'Flex Meal Earned' : (flex.recommended_mode === 'planned_flex' ? 'Planned Unlocked' : 'Snack Earned'));
+        badgeText = flex.recommended_mode === 'refeed_day'
+          ? 'Refeed Ready'
+          : (flex.recommended_mode === 'flex_meal'
+            ? 'Flex Meal Earned'
+            : (flex.recommended_mode === 'planned_flex'
+              ? 'Planned Unlocked'
+              : (flex.recommended_mode === 'glycogen_carryover' ? 'Carryover Ready' : 'Snack Earned')));
         badgeTone = 'tone-unlocked';
       } else if (status === 'banking_in_progress') {
         badgeText = `Banking ${Number(plan.days_remaining || 0)}d left`;
@@ -3184,6 +3471,9 @@ ${days.map(d => {
         }
         if (elig.includes('flex_snack') && flex.recommended_mode !== 'flex_snack' && bonuses.flex_snack) {
           btns.push(`<button type="button" class="flex-btn-ghost" onclick="claimFlexRefeed('flex_snack', ${Number(bonuses.flex_snack)})">+${Number(bonuses.flex_snack)} Snack</button>`);
+        }
+        if (elig.includes('glycogen_carryover') && flex.recommended_mode !== 'glycogen_carryover' && bonuses.glycogen_carryover) {
+          btns.push(`<button type="button" class="flex-btn-ghost" onclick="claimFlexRefeed('glycogen_carryover', ${Number(bonuses.glycogen_carryover)})">+${Number(bonuses.glycogen_carryover)} Carryover</button>`);
         }
         if (btns.length > 0) {
           ctaHtml = `<div class="flex-actions-row">${btns.join('')}</div>`;
@@ -3291,7 +3581,9 @@ ${days.map(d => {
         ? 'Illness Recovery'
         : (shield.claim_mode === 'refeed_day'
           ? 'Maintenance Refeed'
-          : (shield.claim_mode === 'planned_flex' ? 'Planned Flex' : 'Flex Meal'));
+          : (shield.claim_mode === 'planned_flex'
+            ? 'Planned Flex'
+            : (shield.claim_mode === 'glycogen_carryover' ? 'Glycogen Carryover' : 'Flex Meal')));
       bannerEl.innerHTML = `
         <div class="scale-shield-banner">
           <div class="scale-shield-title">

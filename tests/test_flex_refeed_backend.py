@@ -410,10 +410,96 @@ def test_5_recalculate_preservation_and_validation() -> None:
     print("PASS [5] recalculate_nutrition Preservation, Auth & 422 Schema Validation")
 
 
+def test_6_glycogen_carryover_excess_burn_and_rolling_balance() -> None:
+    state = reset_test_db()
+    today = uk_now().date()
+    today_iso = today.isoformat()
+    yest_iso = (today - timedelta(days=1)).isoformat()
+
+    # Seed Renpho history so adaptive_tdee is ready
+    renpho_rows = [
+        {"date": (today - timedelta(days=10)).isoformat(), "timestamp": int((uk_now() - timedelta(days=10)).timestamp()), "weight_kg": 97.6, "body_fat_pct": 17.2},
+        {"date": (today - timedelta(days=7)).isoformat(), "timestamp": int((uk_now() - timedelta(days=7)).timestamp()), "weight_kg": 97.4, "body_fat_pct": 17.1},
+        {"date": (today - timedelta(days=4)).isoformat(), "timestamp": int((uk_now() - timedelta(days=4)).timestamp()), "weight_kg": 97.1, "body_fat_pct": 17.0},
+        {"date": yest_iso, "timestamp": int((uk_now() - timedelta(days=1)).timestamp()), "weight_kg": 96.9, "body_fat_pct": 16.9},
+    ]
+    db.upsert_renpho_measurements(renpho_rows)
+
+    # First measure baseline banked_7d_kcal with 0 burn yesterday (seed 5+ fuel days so adaptive_tdee is ready)
+    seed_clean_days([2, 3, 4, 5, 6], cals=2050, protein_g=200)
+    db.upsert_daily_nutrition(yest_iso, 1850, 205, 160, 45, source="mnd")
+    state["nutrition"]["tdee"] = 2740
+    state["garmin"]["active_calories"] = 0
+    state["garmin"]["recent_activities"] = []
+    state["mnd_logged"] = {"date": today_iso, "calories": 2542, "protein_g": 210, "carbs_g": 260, "fat_g": 70}
+    main.save_live_state(state)
+
+    st_base, summary_base = api_json("GET", "/api/analytics/summary")
+    assert st_base == 200
+    base_banked = summary_base["flex_refeed"]["streak"]["banked_7d_kcal"]
+
+    # Now add yesterday's 938 kcal workout burn -> must credit excess burn & unlock Glycogen Carryover
+    state["garmin"]["recent_activities"] = [
+        {"id": "g_sat_hiit", "name": "HIIT", "date": f"{yest_iso} 18:00:00", "calories": 938, "source": "garmin_oauth"}
+    ]
+    main.save_live_state(state)
+
+    st, summary = api_json("GET", "/api/analytics/summary")
+    assert st == 200
+    assert summary["adaptive_tdee"]["status"] == "ready"
+    flex = summary["flex_refeed"]
+    assert flex["streak"]["banked_7d_kcal"] > base_banked, "Excess Saturday workout burn must credit 7d bank even when adaptive_tdee is ready"
+
+    co = flex["glycogen_carryover"]
+    assert co["eligible"] is True
+    assert co["bonus_kcal"] == 400
+    assert co["yesterday_burn_kcal"] == 938
+    assert co["yesterday_unused_kcal"] == 1180
+    assert "glycogen_carryover" in flex["eligible_modes"]
+
+    rb = flex["rolling_balance"]
+    assert rb["yesterday_logged"] is True
+    assert rb["yesterday_vs_target_kcal"] < 0
+    assert rb["today_vs_target_kcal"] == 450
+    assert rb["net_48h_vs_target_kcal"] < 0
+    assert rb["status"] == "on_track"
+
+    # Claim Glycogen Carryover -> raises today target by +400, locks protein, enables 48h shield
+    st_c, claimed = api_json("POST", "/api/fuel/flex/claim", {
+        "mode": "glycogen_carryover",
+        "bonus_kcal": 400,
+        "client_event_id": "evt-carryover-01",
+    })
+    assert st_c == 200
+    assert claimed["state"]["nutrition"]["calorie_target"] == 2092 + 400
+    assert claimed["state"]["nutrition"]["protein_target_g"] == 200
+    assert claimed["flex_refeed"]["scale_shield"]["active"] is True
+    assert claimed["flex_refeed"]["scale_shield"]["claim_mode"] == "glycogen_carryover"
+
+    # Self-cooldown check: claim dated yesterday blocks today with cooldown = 1d
+    hist = analytics_service.load_flex_history()
+    hist[-1]["date_str"] = yest_iso
+    hist[-1]["claimed_at"] = (uk_now() - timedelta(days=1)).isoformat()
+    analytics_service.save_flex_history(hist)
+    st_cd, summary_cd = api_json("GET", "/api/analytics/summary")
+    assert st_cd == 200
+    assert summary_cd["flex_refeed"]["cooldown"]["glycogen_carryover_days_left"] == 1
+    assert summary_cd["flex_refeed"]["glycogen_carryover"]["eligible"] is False
+
+    # Unlogged yesterday (<800 kcal) with 938 kcal burn must NOT unlock Glycogen Carryover
+    analytics_service.save_flex_history([])
+    db.upsert_daily_nutrition(yest_iso, 400, 40, 40, 10, source="mnd")
+    st_u, summary_u = api_json("GET", "/api/analytics/summary")
+    assert st_u == 200
+    assert summary_u["flex_refeed"]["glycogen_carryover"]["eligible"] is False
+    print("PASS [6] Glycogen Carryover, Excess Workout Burn Credit & Rolling Balance")
+
+
 if __name__ == "__main__":
     test_1_unlogged_day_isolation()
     test_2_three_tier_eligibility_and_cooldowns()
     test_3_planned_banking_floor_anti_double_dip_and_undo()
     test_4_scale_shield_window()
     test_5_recalculate_preservation_and_validation()
-    print("ALL 5 FLEX & REFEED BACKEND SUITES PASSED")
+    test_6_glycogen_carryover_excess_burn_and_rolling_balance()
+    print("ALL 6 FLEX & REFEED BACKEND SUITES PASSED")

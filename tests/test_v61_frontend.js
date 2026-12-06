@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.23`), `index.html missing ./${s}?v=6.23`);
+        assert(indexHtml.includes(`./${s}?v=6.24`), `index.html missing ./${s}?v=6.24`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.23'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.23'), 'index.html boot splash must display v6.23');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.23'), 'index.html Settings modal must display v6.23');
+      assert(indexHtml.includes('./css/styles.css?v=6.24'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.24'), 'index.html boot splash must display v6.24');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.24'), 'index.html Settings modal must display v6.24');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.23-20261205');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.24-20261206');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.23-20261205');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.24-20261206');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3901,6 +3901,94 @@ async function runAllTests() {
 
       resetState39();
       console.log('PASS [39] v6.23 Inline KB Flow Conditioning History, Garmin Notes & Extreme-Load HIIT Forecast');
+    }
+
+    // [40] v6.24 Fuel Rolling 48h/7d Ledger, Quality-Aware Over-Budget Coach & 1-Tap Glycogen Carryover
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const todayIso40 = app.ctx.getLocalDateStr();
+      const yestDateObj = new Date(Date.now() - 86400000);
+      const yestIso40 = `${yestDateObj.getFullYear()}-${String(yestDateObj.getMonth() + 1).padStart(2, '0')}-${String(yestDateObj.getDate()).padStart(2, '0')}`;
+
+      app.eval(`
+        window._lastFlexRefeedStatus = null;
+        window.PULSE_ANALYTICS_SUMMARY = null;
+        window.BAKED_LIVE_STATE.mnd_history = {
+          days: [
+            { date: ${JSON.stringify(yestIso40)}, calories: 1850, protein_g: 205, carbs_g: 165, fat_g: 42 }
+          ]
+        };
+        recentActivitiesData = [
+          { id: 'sat_kb_40', name: 'HIIT', subTitle: 'HIIT', calories: 938, durationMin: 45, rawDate: ${JSON.stringify(yestIso40 + ' 17:30:00')}, source: 'garmin_oauth' }
+        ];
+        myNetDiaryData.totals = { calories: 2550, protein: 210, carbs: 245, fat: 65, fiber: 28, sugar_g: 24, water: 2.5, sodium: 2100 };
+        myNetDiaryData.history = window.BAKED_LIVE_STATE.mnd_history;
+      `);
+
+      app.ctx.renderMyNetDiaryEngine();
+      const ledger = app.ctx.computeClientRollingFuelLedger();
+      assert.strictEqual(ledger.hasYesterday, true);
+      assert.strictEqual(ledger.yesterdayBurn, 938);
+      assert(ledger.yesterdayDelta < -1000, `Expected strong negative yesterday delta, got ${ledger.yesterdayDelta}`);
+      assert(ledger.net48h < 0, `Expected negative 2-day net despite today overage, got ${ledger.net48h}`);
+
+      const ledgerHtml = app.document.getElementById('fuelRollingLedger').innerHTML;
+      assert(ledgerHtml.includes('YESTERDAY') && ledgerHtml.includes('2-DAY NET') && ledgerHtml.includes('7-DAY PACE'), 'Fuel rolling ledger must render all 3 cells');
+      assert(ledgerHtml.includes('on track'), '2-day net pill must show on track');
+
+      const pctHtml = app.document.getElementById('intakeProgressPercent').innerHTML;
+      assert(pctHtml.includes('48h/7d Net On Track'), `Over-budget multi-day on-track progress label expected, got: ${pctHtml}`);
+
+      const coachHtml = app.document.getElementById('mndCoachAdvice').innerHTML;
+      assert(coachHtml.includes('2-day net') && coachHtml.includes('Eat normally tomorrow'), `Coach advice must reassure with 2-day net & normal eating tomorrow, got: ${coachHtml}`);
+
+      // Case B: over today AND slightly over multi-day net, but quality whole foods -> reassuring whole-food message
+      app.eval(`
+        window._lastFlexRefeedStatus = null;
+        window.BAKED_LIVE_STATE.mnd_history = { days: [] };
+        myNetDiaryData.history = { days: [] };
+        recentActivitiesData = [];
+        myNetDiaryData.totals = { calories: 2600, protein: 205, carbs: 240, fat: 70, fiber: 26, sugar_g: 20, water: 2.0, sodium: 1800 };
+      `);
+      app.ctx.renderMyNetDiaryEngine();
+      const coachWholeHtml = app.document.getElementById('mndCoachAdvice').innerHTML;
+      assert(coachWholeHtml.includes('quality whole foods') && coachWholeHtml.includes("don't starve to compensate"), `Whole-food overage coach expected, got: ${coachWholeHtml}`);
+
+      // Case C: 1-tap Glycogen Carryover banner on Fuel -> Today
+      app.ctx.renderFlexRefeedCard({
+        flex_refeed: {
+          date: todayIso40,
+          status: 'unlocked',
+          recommended_mode: 'glycogen_carryover',
+          eligible_modes: ['glycogen_carryover', 'flex_snack'],
+          tier_bonuses: { glycogen_carryover: 400, flex_snack: 250 },
+          suggested_bonus_kcal: 400,
+          tdee_ref: 2740,
+          streak: { clean_days_7d: 4, banked_7d_kcal: 1500, day_chips: [] },
+          active_today: { active: false },
+          planned_bank: { active: false },
+          scale_shield: { active: false },
+          glycogen_carryover: {
+            eligible: true,
+            bonus_kcal: 400,
+            yesterday_date: yestIso40,
+            yesterday_calories: 1850,
+            yesterday_target_kcal: 3030,
+            yesterday_burn_kcal: 938,
+            yesterday_unused_kcal: 1180,
+            cooldown_days_left: 0
+          },
+          reason: "Yesterday's high burn unlocked +400 kcal Glycogen Carryover."
+        }
+      });
+      const todayBanner = app.document.getElementById('fuelTodayFlexBanner');
+      assert.strictEqual(todayBanner.style.display, 'block');
+      assert(todayBanner.innerHTML.includes("claimFlexRefeed('glycogen_carryover', 400)") && todayBanner.innerHTML.includes('Glycogen Carryover'), `1-tap Glycogen Carryover banner expected, got: ${todayBanner.innerHTML}`);
+
+      app.eval('window._lastFlexRefeedStatus = null; window.PULSE_ANALYTICS_SUMMARY = null;');
+      app.localStorage.clear();
+      console.log('PASS [40] v6.24 Fuel Rolling 48h/7d Ledger, Quality-Aware Over-Budget Coach & 1-Tap Glycogen Carryover');
     }
   } finally {
     app.cleanupTimers();

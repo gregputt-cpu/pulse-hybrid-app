@@ -1076,14 +1076,15 @@ def merge_preferences_v1(
 FLEX_HISTORY_KV_KEY = "flex_refeed_history_v1"
 FLEX_PLAN_KV_KEY = "flex_bank_plan_v1"
 FLEX_HISTORY_MAX_ITEMS = 30
-FLEX_VALID_MODES = ("flex_snack", "flex_meal", "refeed_day", "planned_flex")
-FLEX_SHIELD_MODES = ("flex_meal", "refeed_day", "planned_flex")
+FLEX_VALID_MODES = ("flex_snack", "flex_meal", "refeed_day", "planned_flex", "glycogen_carryover")
+FLEX_SHIELD_MODES = ("flex_meal", "refeed_day", "planned_flex", "glycogen_carryover")
 
 _FLEX_MACRO_SPLITS: Dict[str, Tuple[float, float]] = {
     "flex_snack": (0.75, 0.25),
     "flex_meal": (0.65, 0.35),
     "planned_flex": (0.65, 0.35),
     "refeed_day": (0.80, 0.20),
+    "glycogen_carryover": (0.80, 0.20),
 }
 
 _FLEX_SCALE_SHIELD_NOTE = (
@@ -1112,6 +1113,7 @@ def _flex_mode_label(mode: str, bonus_kcal: int) -> str:
         "flex_meal": "Flex Meal",
         "refeed_day": "Refeed Day",
         "planned_flex": "Planned Flex",
+        "glycogen_carryover": "Glycogen Carryover",
     }
     title = titles.get(mode, "Flex")
     return f"{title} ({sign}{bonus_kcal} kcal)"
@@ -1410,6 +1412,7 @@ def _evaluate_flex_cooldowns(
     snack_left = 0
     meal_left = 0
     refeed_left = 0
+    carryover_left = 0
     last_claim: Optional[Dict[str, Any]] = None
     latest_shield_claim: Optional[Tuple[datetime, Dict[str, Any]]] = None
 
@@ -1434,6 +1437,8 @@ def _evaluate_flex_cooldowns(
         days_since = (today_date - c_date).days
         if mode == "flex_snack":
             snack_left = max(snack_left, 2 - days_since)
+        elif mode == "glycogen_carryover":
+            carryover_left = max(carryover_left, 2 - days_since)
         elif mode in ("flex_meal", "planned_flex"):
             snack_left = max(snack_left, 3 - days_since)
             meal_left = max(meal_left, 5 - days_since)
@@ -1468,6 +1473,7 @@ def _evaluate_flex_cooldowns(
         "flex_snack_days_left": int(max(0, snack_left)),
         "flex_meal_days_left": int(max(0, meal_left)),
         "refeed_day_days_left": int(max(0, refeed_left)),
+        "glycogen_carryover_days_left": int(max(0, carryover_left)),
         "last_claim": last_claim,
     }
     return active_today_claim, cooldown, scale_shield
@@ -1601,7 +1607,12 @@ def compute_flex_refeed_status(
     clean_days_7d = 0
     clean_days_14d = 0
     banked_7d_sum = 0.0
+    completed_7d_vs_target = 0
+    completed_7d_count = 0
     day_chips: List[Dict[str, Any]] = []
+    avg_daily_w_burn = sum(
+        workout_burn_map.get(today_date - timedelta(days=o), 0) for o in range(1, 15)
+    ) / 14.0
 
     for offset in range(14, 0, -1):
         d = today_date - timedelta(days=offset)
@@ -1634,9 +1645,16 @@ def compute_flex_refeed_status(
                     clean_days_5d += 1
             if offset <= 7:
                 logged_days_7d += 1
+                day_target_d = int(round(base_cal + w_burn_d + claim_bonus_d))
+                completed_7d_vs_target += int(cals_d - day_target_d)
+                completed_7d_count += 1
                 day_tdee_d = float(tdee_ref)
-                if not adaptive_ready and w_burn_d > 0:
-                    day_tdee_d = max(day_tdee_d, float(base_cal + default_deficit + w_burn_d))
+                if w_burn_d > 0:
+                    if adaptive_ready:
+                        excess_burn = max(0.0, float(w_burn_d) - avg_daily_w_burn)
+                        day_tdee_d = float(tdee_ref) + excess_burn
+                    else:
+                        day_tdee_d = max(day_tdee_d, float(base_cal + default_deficit + w_burn_d))
                 day_delta = max(-500.0, min(day_tdee_d - 800.0, day_tdee_d - float(cals_d)))
                 banked_7d_sum += day_delta
 
@@ -1648,8 +1666,20 @@ def compute_flex_refeed_status(
                 "protein_g": prot_d,
             })
 
+    yest_date = today_date - timedelta(days=1)
+    yest_rec = by_date.get(yest_date)
+    yest_burn = int(workout_burn_map.get(yest_date, 0))
+    yest_target = int(round(base_cal + yest_burn + claims_by_date.get(yest_date, 0)))
+    yest_cals = int(yest_rec["calories"]) if yest_rec is not None else 0
+    yest_vs_target = (yest_cals - yest_target) if yest_rec is not None else None
+    yest_unused = max(0, yest_target - yest_cals) if yest_rec is not None else 0
+
     banked_7d_kcal = int(round(max(0.0, banked_7d_sum)))
     active_today_claim, cooldown, scale_shield = _evaluate_flex_cooldowns(history, today_date, now)
+    carryover_eligible_raw = (yest_rec is not None) and (yest_burn >= 600) and (yest_unused >= 250)
+    raw_half = int(round((yest_unused * 0.50) / 10.0) * 10)
+    carryover_bonus = min(400, min(yest_unused, max(200, raw_half))) if carryover_eligible_raw else 0
+    carryover_cd = int(cooldown.get("glycogen_carryover_days_left") or 0)
     if autonomic_service is not None:
         try:
             ill_status = autonomic_service.compute_illness_status(today_iso)
@@ -1675,6 +1705,12 @@ def compute_flex_refeed_status(
         today_date=today_date,
         active_today_claim=active_today_claim,
         meal_cooldown_left=cooldown["flex_meal_days_left"],
+    )
+    carryover_can_claim = bool(
+        carryover_eligible_raw
+        and carryover_cd == 0
+        and active_today_claim is None
+        and not (planned_bank["active"] and planned_bank["days_remaining"] >= 1)
     )
 
     trend_wk = _finite_float(adaptive_tdee.get("weight_trend_kg_per_week")) if adaptive_ready else None
@@ -1744,6 +1780,11 @@ def compute_flex_refeed_status(
                 eligible_modes.append("planned_flex")
                 tier_bonuses["planned_flex"] = planned_bank["unlock_kcal"]
 
+        # Tier 1b: Next-Day Glycogen Carryover (high burn + unused kcal yesterday)
+        if carryover_can_claim:
+            eligible_modes.append("glycogen_carryover")
+            tier_bonuses["glycogen_carryover"] = carryover_bonus
+
         # Tier 1: Flex Snack
         snack_cond = (clean_days_5d >= 3) or (active_cals >= 500 and clean_days_7d >= 3)
         if snack_cond and cooldown["flex_snack_days_left"] == 0:
@@ -1774,7 +1815,7 @@ def compute_flex_refeed_status(
             tier_bonuses["refeed_day"] = refeed_bonus
 
         # Pick highest priority eligible tier
-        for candidate in ("planned_flex", "refeed_day", "flex_meal", "flex_snack"):
+        for candidate in ("planned_flex", "refeed_day", "flex_meal", "glycogen_carryover", "flex_snack"):
             if candidate in eligible_modes:
                 recommended_mode = candidate
                 suggested_bonus_kcal = tier_bonuses[candidate]
@@ -1802,6 +1843,11 @@ def compute_flex_refeed_status(
                 reason = (
                     f"{clean_days_7d}/7 clean logged days and ~{banked_7d_kcal:,} kcal banked — Flex Meal "
                     f"(+{suggested_bonus_kcal} kcal) unlocked with protein anchor locked."
+                )
+            elif recommended_mode == "glycogen_carryover":
+                reason = (
+                    f"Yesterday's high burn ({yest_burn} kcal) and -{yest_unused} kcal unused budget unlocked "
+                    f"a +{carryover_bonus} kcal Glycogen Carryover (80% carbs / 20% fat, protein locked)."
                 )
             else:
                 reason = (
@@ -1831,6 +1877,29 @@ def compute_flex_refeed_status(
             )
 
     active_deduction = planned_bank["daily_deduction_today"] if planned_bank["active"] else 0
+    mnd_logged = safe_state.get("mnd_logged") if isinstance(safe_state.get("mnd_logged"), dict) else {}
+    mnd_logged_date = str(mnd_logged.get("date") or "")[:10]
+    today_rec_db = by_date.get(today_date)
+    if (not mnd_logged_date or mnd_logged_date == today_iso) and _finite_float(mnd_logged.get("calories")) is not None:
+        today_cals_live = int(round(_finite_float(mnd_logged.get("calories")) or 0.0))
+    elif today_rec_db is not None:
+        today_cals_live = int(today_rec_db["calories"])
+    else:
+        today_cals_live = 0
+
+    today_flex_adj = int(active_today_claim.get("bonus_kcal") or 0) if active_today_claim is not None else -int(active_deduction)
+    today_target_eff = int(round(pre_flex_today_target + today_flex_adj))
+    today_vs_target = (today_cals_live - today_target_eff) if today_cals_live > 0 else None
+    net_48h_vs_target = (yest_vs_target + (today_vs_target or 0)) if yest_vs_target is not None else None
+    rolling_7d_days = completed_7d_count + (1 if today_cals_live >= 800 else 0)
+    rolling_7d_vs_target = completed_7d_vs_target + ((today_cals_live - today_target_eff) if today_cals_live >= 800 else 0)
+    if rolling_7d_days > 0 and rolling_7d_vs_target <= 250:
+        rolling_status = "on_track"
+    elif rolling_7d_days > 0 and rolling_7d_vs_target <= default_deficit * rolling_7d_days:
+        rolling_status = "near_maintenance"
+    else:
+        rolling_status = "surplus"
+
     return {
         "date": today_iso,
         "status": status_label,
@@ -1857,6 +1926,32 @@ def compute_flex_refeed_status(
         },
         "planned_bank": planned_bank,
         "scale_shield": scale_shield,
+        "glycogen_carryover": {
+            "eligible": carryover_can_claim,
+            "bonus_kcal": int(carryover_bonus),
+            "yesterday_date": yest_date.isoformat(),
+            "yesterday_calories": int(yest_cals),
+            "yesterday_target_kcal": int(yest_target),
+            "yesterday_burn_kcal": int(yest_burn),
+            "yesterday_unused_kcal": int(yest_unused),
+            "cooldown_days_left": int(carryover_cd),
+        },
+        "rolling_balance": {
+            "yesterday_date": yest_date.isoformat(),
+            "yesterday_logged": bool(yest_rec is not None),
+            "yesterday_calories": int(yest_cals),
+            "yesterday_burn_kcal": int(yest_burn),
+            "yesterday_target_kcal": int(yest_target),
+            "yesterday_vs_target_kcal": yest_vs_target,
+            "today_calories": int(today_cals_live),
+            "today_target_kcal": int(today_target_eff),
+            "today_vs_target_kcal": today_vs_target,
+            "net_48h_vs_target_kcal": net_48h_vs_target,
+            "days_7d": int(rolling_7d_days),
+            "net_7d_vs_target_kcal": int(rolling_7d_vs_target),
+            "avg_daily_vs_target_kcal": int(round(rolling_7d_vs_target / rolling_7d_days)) if rolling_7d_days > 0 else 0,
+            "status": rolling_status,
+        },
         "reason": reason,
     }
 
