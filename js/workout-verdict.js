@@ -1,6 +1,6 @@
     const JOINT_CONTRAINDICATIONS = {
       lumbar: new Set([
-        'barbell_squat', 'barbell_rdl', 'barbell_zercher_squat', 'barbell_z_press', 'barbell_pendlay_row',
+        'barbell_squat', 'barbell_front_squat', 'barbell_rdl', 'barbell_zercher_squat', 'barbell_z_press', 'barbell_pendlay_row',
         'kb_heavy_rdl', 'kb_swings', 'kb_front_rack_squat', 'slam_ball_slams',
         'for_time_kb_chipper', 'emom_hybrid_10', 'amrap_hybrid_10'
       ]),
@@ -9,7 +9,7 @@
         'kb_clean_and_strict_press', 'half_kneeling_kb_press', 'pike_pushups'
       ]),
       knees: new Set([
-        'barbell_squat', 'barbell_zercher_squat', 'kb_front_rack_squat', 'goblet_squat', 'split_squat',
+        'barbell_squat', 'barbell_front_squat', 'barbell_zercher_squat', 'kb_front_rack_squat', 'goblet_squat', 'split_squat',
         'box_step_ups', 'speed_rope_intervals', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper',
         'kb_goblet_lunge'
       ]),
@@ -20,11 +20,11 @@
       wrists: new Set([
         'pushups_renegade', 'narrow_pushups', 'incline_pushups', 'pike_pushups', 'plank_shoulder_taps',
         'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_front_rack_squat',
-        'barbell_zercher_squat', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'
+        'barbell_zercher_squat', 'barbell_front_squat', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'
       ]),
       ankles: new Set([
         'speed_rope_intervals', 'box_step_ups', 'farmers_walk', 'kb_suitcase_carry', 'split_squat',
-        'barbell_squat', 'single_leg_rdl', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'
+        'barbell_squat', 'barbell_front_squat', 'single_leg_rdl', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'
       ])
     };
 
@@ -72,15 +72,15 @@
     const JOINT_MOBILITY_FALLBACKS = ['deadbug_hold', 'glute_bridge_hold', 'zone2_flush', 'thoracic_openers'];
 
     const MOVEMENT_RESTRICTION_EXERCISES = {
-      axial_spinal_loading: new Set(['barbell_squat', 'barbell_zercher_squat', 'barbell_z_press', 'barbell_pendlay_row', 'kb_front_rack_squat', 'farmers_walk', 'kb_suitcase_carry']),
+      axial_spinal_loading: new Set(['barbell_squat', 'barbell_front_squat', 'barbell_zercher_squat', 'barbell_z_press', 'barbell_pendlay_row', 'kb_front_rack_squat', 'farmers_walk', 'kb_suitcase_carry']),
       deep_hip_hinge: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'single_leg_rdl', 'kb_swings', 'slam_ball_slams', 'barbell_pendlay_row', 'kb_gorilla_row', 'for_time_kb_chipper', 'emom_hybrid_10', 'amrap_hybrid_10']),
       overhead_pressing: new Set(['barbell_z_press', 'kb_clean_and_strict_press', 'half_kneeling_kb_press', 'pike_pushups']),
       deep_horizontal_push: new Set(['weighted_dips', 'bench_dips', 'barbell_bench_press', 'pushups_renegade', 'narrow_pushups', 'incline_pushups']),
-      deep_knee_flexion: new Set(['barbell_squat', 'barbell_zercher_squat', 'kb_front_rack_squat', 'goblet_squat', 'split_squat', 'box_step_ups', 'kb_goblet_lunge']),
+      deep_knee_flexion: new Set(['barbell_squat', 'barbell_front_squat', 'barbell_zercher_squat', 'kb_front_rack_squat', 'goblet_squat', 'split_squat', 'box_step_ups', 'kb_goblet_lunge']),
       ballistic_impact: new Set(['speed_rope_intervals', 'tabata_rope_core', 'kb_swings', 'slam_ball_slams', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper']),
       terminal_elbow_lockout: new Set(['weighted_dips', 'bench_dips', 'barbell_bench_press', 'barbell_floor_press', 'kb_clean_and_strict_press', 'half_kneeling_kb_press', 'narrow_pushups', 'pushups_renegade', 'pike_pushups']),
-      wrist_extension_load: new Set(['pushups_renegade', 'narrow_pushups', 'incline_pushups', 'pike_pushups', 'plank_shoulder_taps', 'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_front_rack_squat', 'barbell_zercher_squat']),
-      heavy_grip_pull: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'barbell_pendlay_row', 'kb_gorilla_row', 'db_single_arm_row', 'inverted_row', 'farmers_walk', 'kb_suitcase_carry', 'landmine_row', 'pull_ups']),
+      wrist_extension_load: new Set(['pushups_renegade', 'narrow_pushups', 'incline_pushups', 'pike_pushups', 'plank_shoulder_taps', 'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_front_rack_squat', 'barbell_zercher_squat', 'barbell_front_squat']),
+      heavy_grip_pull: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'barbell_pendlay_row', 'barbell_yates_row', 'kb_gorilla_row', 'db_single_arm_row', 'inverted_row', 'farmers_walk', 'kb_suitcase_carry', 'landmine_row', 'pull_ups']),
       explosive_calf_achilles: new Set(['speed_rope_intervals', 'tabata_rope_core', 'box_step_ups', 'split_squat', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'])
     };
 
@@ -163,6 +163,7 @@
 
     const _RACK_BENCH_STATION_IDS = new Set([
       'barbell_squat',
+      'barbell_front_squat',
       'barbell_bench_press',
       'barbell_zercher_squat',
       'barbell_z_press'
@@ -170,6 +171,7 @@
     const _FLOOR_BAR_STATION_IDS = new Set([
       'barbell_rdl',
       'barbell_pendlay_row',
+      'barbell_yates_row',
       'barbell_floor_press',
       'hip_thrust_weighted'
     ]);
@@ -1316,6 +1318,66 @@ ${list.map((t, idx) => `
       return collected;
     }
 
+    function getSkippedSorePatterns48h() {
+      const patterns = { hinge: false, h_push: false, h_pull: false, v_push: false, knee_dom: false };
+      const labels = [];
+      const now = Date.now();
+      const cutoff48h = now - (48 * 60 * 60 * 1000);
+      const allEx = (typeof getAllExercises === 'function') ? getAllExercises() : [];
+
+      const applySkippedItem = (exId, name, familyRaw) => {
+        let fam = String(familyRaw || '').toLowerCase();
+        if (!fam && exId) {
+          const found = allEx.find(e => e && e.id === exId);
+          if (found && found.family) fam = String(found.family).toLowerCase();
+        }
+        if (fam === 'hip_hinge') patterns.hinge = true;
+        else if (fam === 'horizontal_push') patterns.h_push = true;
+        else if (fam === 'vertical_push') patterns.v_push = true;
+        else if (fam === 'pull') patterns.h_pull = true;
+        else if (fam === 'squat') patterns.knee_dom = true;
+        else if (typeof classifyPulseSessionPatterns === 'function') {
+          const fallbackPat = classifyPulseSessionPatterns({ title: `${exId || ''} ${name || ''}` });
+          if (fallbackPat.hinge) patterns.hinge = true;
+          if (fallbackPat.h_push) patterns.h_push = true;
+          if (fallbackPat.v_push) patterns.v_push = true;
+          if (fallbackPat.h_pull) patterns.h_pull = true;
+          if (fallbackPat.knee_dom) patterns.knee_dom = true;
+        }
+        if (name && !labels.includes(name)) labels.push(name);
+      };
+
+      try {
+        const raw = localStorage.getItem('pulse_skipped_sore_patterns');
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) {
+            arr.forEach(item => {
+              if (!item || typeof item !== 'object') return;
+              const ts = new Date(String(item.timestamp || item.date || '').replace(' ', 'T')).getTime();
+              if (!Number.isFinite(ts) || ts < cutoff48h) return;
+              applySkippedItem(item.exId || item.id, item.name, item.family);
+            });
+          }
+        }
+      } catch(e) {}
+
+      try {
+        const sessions = _collectAllPulseSessions(cutoff48h);
+        sessions.forEach(s => {
+          if (!s || !Array.isArray(s.skippedExercises)) return;
+          s.skippedExercises.forEach(sk => {
+            if (sk && sk.reason === 'sore_tight') {
+              applySkippedItem(sk.id || sk.exId, sk.name, sk.family);
+            }
+          });
+        });
+      } catch(e) {}
+
+      return { patterns, labels };
+    }
+    if (typeof window !== 'undefined') window.getSkippedSorePatterns48h = getSkippedSorePatterns48h;
+
     function getFatiguedPatterns48h() {
       const fatigued = {
         hinge: false,
@@ -1327,6 +1389,18 @@ ${list.map((t, idx) => `
 
       const now = Date.now();
       const cutoff48h = now - (48 * 60 * 60 * 1000);
+
+      // 0. Incorporate Sore / Tight skipped exercises (last 48h)
+      try {
+        const sk = getSkippedSorePatterns48h();
+        if (sk && sk.patterns) {
+          if (sk.patterns.hinge) fatigued.hinge = true;
+          if (sk.patterns.h_push) fatigued.h_push = true;
+          if (sk.patterns.h_pull) fatigued.h_pull = true;
+          if (sk.patterns.v_push) fatigued.v_push = true;
+          if (sk.patterns.knee_dom) fatigued.knee_dom = true;
+        }
+      } catch(e) {}
 
       // 1. Inspect all PULSE logged workouts, conditioning history, progression & active session (last 48h)
       try {

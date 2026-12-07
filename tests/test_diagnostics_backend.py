@@ -187,12 +187,19 @@ def test_1_exercise_biomechanics_parity():
         check=True,
     )
     js_catalog = json.loads(proc.stdout.strip())
-    assert len(js_catalog) == 63, f"Expected 63 exercises in JS catalog, got {len(js_catalog)}"
+    assert len(js_catalog) == 65, f"Expected 65 exercises in JS catalog, got {len(js_catalog)}"
     js_map = {item["id"]: item["family"] for item in js_catalog}
     py_map = {eid: meta["family"] for eid, meta in exercise_biomechanics.EXERCISE_BIOMECHANICS.items()}
     assert set(py_map.keys()) == set(js_map.keys()), "Python & JS exercise ID sets diverged"
     for eid, fam in js_map.items():
         assert py_map[eid] == fam, f"Family mismatch for {eid}: py={py_map[eid]} vs js={fam}"
+
+    assert js_map.get("barbell_yates_row") == "pull"
+    assert js_map.get("barbell_front_squat") == "squat"
+    assert exercise_biomechanics.is_exercise_contraindicated_py("barbell_yates_row", ["lumbar"]) is False
+    assert exercise_biomechanics.is_exercise_contraindicated_py("barbell_front_squat", ["knees"]) is True
+    assert exercise_biomechanics.is_exercise_contraindicated_py("barbell_front_squat", ["lumbar"]) is True
+    assert exercise_biomechanics.is_exercise_contraindicated_py("barbell_front_squat", ["wrists"]) is True
 
     assert exercise_biomechanics.normalize_exercise_id("barbell_rdl_1") == "barbell_rdl"
     assert exercise_biomechanics.normalize_exercise_id("emom_hybrid_10") == "emom_hybrid_10"

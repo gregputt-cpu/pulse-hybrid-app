@@ -2036,17 +2036,51 @@ ${opts.map(o => {
         }
       }
 
+      const skipReasonBarEl = document.getElementById('exSkipReasonBar');
+      const skipBtnEl = document.getElementById('btnSkipExercise');
+      const setRowsContainer = document.getElementById('setRows');
+
       if (isFlowOrCond) {
         if (cueEl) cueEl.style.display = 'none';
         if (actionRowEl) actionRowEl.style.display = 'none';
+        if (skipReasonBarEl) {
+          skipReasonBarEl.style.display = 'none';
+          skipReasonBarEl.innerHTML = '';
+        }
         if (whyEl) whyEl.style.display = 'none';
         if (restBarEl) restBarEl.style.display = 'none';
+        if (setRowsContainer) setRowsContainer.style.opacity = '1';
       } else {
         if (cueEl) {
           cueEl.style.display = '';
           cueEl.innerText = `Cue: ${ex.cue}`;
         }
         if (actionRowEl) actionRowEl.style.display = 'flex';
+        if (skipBtnEl) {
+          if (ex.skipped) {
+            skipBtnEl.innerText = '↩ Restore';
+            skipBtnEl.style.borderColor = 'rgba(0,229,255,0.45)';
+            skipBtnEl.style.color = '#00e5ff';
+          } else {
+            skipBtnEl.innerText = '⏭ Skip';
+            skipBtnEl.style.borderColor = 'rgba(255,255,255,0.14)';
+            skipBtnEl.style.color = '#fff';
+          }
+        }
+        if (skipReasonBarEl) {
+          if (ex.skipped) {
+            const isSoreSkip = ex.skipReason === 'sore_tight';
+            const skipLabel = isSoreSkip
+              ? "Skipped (Sore / Tight — Tomorrow's recovery updated)"
+              : 'Skipped for today';
+            skipReasonBarEl.style.display = 'flex';
+            skipReasonBarEl.innerHTML = `<div style="width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:8px; background:${isSoreSkip ? 'rgba(245,158,11,0.14)' : 'rgba(0,229,255,0.1)'}; border:1px solid ${isSoreSkip ? 'rgba(245,158,11,0.4)' : 'rgba(0,229,255,0.3)'}; font-size:11px; color:#fff;"><span>⏭ ${escapeHtml(skipLabel)}</span><button type="button" onclick="restoreCurrentExercise()" style="padding:3px 9px; border-radius:6px; border:1px solid rgba(0,229,255,0.45); background:rgba(0,229,255,0.15); color:#00e5ff; font-size:10.5px; font-weight:800; cursor:pointer; white-space:nowrap;">↩ Restore</button></div>`;
+          } else {
+            skipReasonBarEl.style.display = 'none';
+            skipReasonBarEl.innerHTML = '';
+          }
+        }
+        if (setRowsContainer) setRowsContainer.style.opacity = ex.skipped ? '0.45' : '1';
         if (whyEl) {
           whyEl.style.display = '';
           whyEl.innerHTML = `${kbQuickSwitchBanner}<strong>Why Selected:</strong> ${escapeHtml(whyText)}`;
@@ -2071,7 +2105,6 @@ ${opts.map(o => {
         _renderExerciseProgressionBadge(ex);
       }
 
-      const setRowsContainer = document.getElementById('setRows');
       setRowsContainer.style.maxHeight = 'none';
       setRowsContainer.style.overflowY = 'visible';
       setRowsContainer.innerHTML = '';
@@ -2190,16 +2223,128 @@ ${opts.map(o => {
       }
     }
 
-    function skipCurrentExercise() {
+    function _recordSkippedSorePattern(ex, isAdd = true) {
+      if (!ex || !ex.id) return;
+      const nowMs = Date.now();
+      const cutoff48h = nowMs - (48 * 60 * 60 * 1000);
+      const todayIso = (typeof getLocalDateStr === 'function')
+        ? getLocalDateStr()
+        : new Date().toISOString().slice(0, 10);
+      try {
+        const raw = localStorage.getItem('pulse_skipped_sore_patterns');
+        let list = [];
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            list = parsed.filter(item => {
+              if (!item || typeof item !== 'object') return false;
+              const ts = new Date(String(item.timestamp || item.date || '').replace(' ', 'T')).getTime();
+              return Number.isFinite(ts) && ts >= cutoff48h;
+            });
+          }
+        }
+        list = list.filter(item => !(item.date === todayIso && item.exId === ex.id));
+        if (isAdd) {
+          list.unshift({
+            date: todayIso,
+            timestamp: new Date().toISOString(),
+            exId: ex.id,
+            name: ex.name || ex.id,
+            family: ex.family || ''
+          });
+        }
+        localStorage.setItem('pulse_skipped_sore_patterns', JSON.stringify(list.slice(0, 20)));
+      } catch(e) {}
+    }
+
+    function toggleSkipCurrentExercise() {
       if (!Array.isArray(activeWorkoutPlan) || activeWorkoutPlan.length === 0 || !activeWorkoutPlan[currentExIdx]) return;
-      activeWorkoutPlan[currentExIdx].skipped = true;
-      showToast(`Skipped ${activeWorkoutPlan[currentExIdx].name || 'Exercise'}`);
-      if (currentExIdx < activeWorkoutPlan.length - 1) {
+      const ex = activeWorkoutPlan[currentExIdx];
+      if (ex.skipped) {
+        restoreCurrentExercise();
+        return;
+      }
+      const bar = document.getElementById('exSkipReasonBar');
+      if (!bar) {
+        confirmSkipCurrentExercise('no_time');
+        return;
+      }
+      bar.style.display = 'flex';
+      bar.innerHTML = `
+<div style="width:100%; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; padding:7px 10px; border-radius:8px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.14);">
+  <span style="font-size:11px; font-weight:700; color:var(--text-secondary);">Skip this lift?</span>
+  <div style="display:flex; gap:6px; align-items:center;">
+    <button type="button" onclick="confirmSkipCurrentExercise('sore_tight')" style="padding:4px 9px; border-radius:6px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.16); color:#fcd34d; font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">🔥 Sore / Tight</button>
+    <button type="button" onclick="confirmSkipCurrentExercise('no_time')" style="padding:4px 9px; border-radius:6px; border:1px solid rgba(255,255,255,0.2); background:rgba(255,255,255,0.08); color:#fff; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap;">⏱ No Time</button>
+    <button type="button" onclick="var b=document.getElementById('exSkipReasonBar'); if(b){b.style.display='none'; b.innerHTML='';}" style="padding:4px 7px; border-radius:6px; border:none; background:transparent; color:var(--text-muted); font-size:12px; cursor:pointer;">✕</button>
+  </div>
+</div>
+      `;
+    }
+
+    function confirmSkipCurrentExercise(reason = 'no_time') {
+      if (!Array.isArray(activeWorkoutPlan) || activeWorkoutPlan.length === 0 || !activeWorkoutPlan[currentExIdx]) return;
+      const ex = activeWorkoutPlan[currentExIdx];
+      const normReason = reason === 'sore_tight' ? 'sore_tight' : 'no_time';
+      ex.skipped = true;
+      ex.skipReason = normReason;
+      if (normReason === 'sore_tight') {
+        _recordSkippedSorePattern(ex, true);
+        if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
+      } else {
+        _recordSkippedSorePattern(ex, false);
+      }
+
+      const bar = document.getElementById('exSkipReasonBar');
+      if (bar) {
+        bar.style.display = 'none';
+        bar.innerHTML = '';
+      }
+
+      showToast(normReason === 'sore_tight'
+        ? `Skipped ${ex.name || 'Exercise'} (Sore / Tight — recovery updated)`
+        : `Skipped ${ex.name || 'Exercise'}`);
+
+      let nextIdx = -1;
+      for (let i = currentExIdx + 1; i < activeWorkoutPlan.length; i++) {
+        if (activeWorkoutPlan[i] && !activeWorkoutPlan[i].skipped) {
+          nextIdx = i;
+          break;
+        }
+      }
+      if (nextIdx >= 0) {
+        currentExIdx = nextIdx;
+      } else if (currentExIdx < activeWorkoutPlan.length - 1) {
         currentExIdx++;
       }
+
       renderCurrentExercise();
       saveActiveSessionToLocalStorage();
       beep(450, 0.06);
+    }
+
+    function restoreCurrentExercise() {
+      if (!Array.isArray(activeWorkoutPlan) || activeWorkoutPlan.length === 0 || !activeWorkoutPlan[currentExIdx]) return;
+      const ex = activeWorkoutPlan[currentExIdx];
+      ex.skipped = false;
+      delete ex.skipReason;
+      _recordSkippedSorePattern(ex, false);
+      if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
+      renderCurrentExercise();
+      saveActiveSessionToLocalStorage();
+      showToast(`Restored ${ex.name || 'Exercise'}`);
+      beep(620, 0.06);
+    }
+
+    function skipCurrentExercise(reason = 'no_time') {
+      confirmSkipCurrentExercise(reason);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.toggleSkipCurrentExercise = toggleSkipCurrentExercise;
+      window.confirmSkipCurrentExercise = confirmSkipCurrentExercise;
+      window.restoreCurrentExercise = restoreCurrentExercise;
+      window._recordSkippedSorePattern = _recordSkippedSorePattern;
     }
 
     let swapContext = { mode: 'swap', optId: null, exIdx: null };

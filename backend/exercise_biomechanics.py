@@ -114,7 +114,7 @@ LEGACY_EXERCISE_ALIASES: Set[str] = {"kb_goblet_lunge"}
 
 JOINT_CONTRAINDICATIONS: Dict[str, Set[str]] = {
     "lumbar": {
-        "barbell_squat", "barbell_rdl", "barbell_zercher_squat", "barbell_z_press", "barbell_pendlay_row",
+        "barbell_squat", "barbell_front_squat", "barbell_rdl", "barbell_zercher_squat", "barbell_z_press", "barbell_pendlay_row",
         "kb_heavy_rdl", "kb_swings", "kb_front_rack_squat", "slam_ball_slams",
         "for_time_kb_chipper", "emom_hybrid_10", "amrap_hybrid_10",
     },
@@ -123,7 +123,7 @@ JOINT_CONTRAINDICATIONS: Dict[str, Set[str]] = {
         "kb_clean_and_strict_press", "half_kneeling_kb_press", "pike_pushups",
     },
     "knees": {
-        "barbell_squat", "barbell_zercher_squat", "kb_front_rack_squat", "goblet_squat", "split_squat",
+        "barbell_squat", "barbell_front_squat", "barbell_zercher_squat", "kb_front_rack_squat", "goblet_squat", "split_squat",
         "box_step_ups", "speed_rope_intervals", "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
         "kb_goblet_lunge",
     },
@@ -134,11 +134,11 @@ JOINT_CONTRAINDICATIONS: Dict[str, Set[str]] = {
     "wrists": {
         "pushups_renegade", "narrow_pushups", "incline_pushups", "pike_pushups", "plank_shoulder_taps",
         "weighted_dips", "bench_dips", "kb_clean_and_strict_press", "kb_front_rack_squat",
-        "barbell_zercher_squat", "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
+        "barbell_zercher_squat", "barbell_front_squat", "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
     },
     "ankles": {
         "speed_rope_intervals", "box_step_ups", "farmers_walk", "kb_suitcase_carry", "split_squat",
-        "barbell_squat", "single_leg_rdl", "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
+        "barbell_squat", "barbell_front_squat", "single_leg_rdl", "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
     },
 }
 
@@ -177,7 +177,7 @@ JOINT_MOBILITY_FALLBACKS: Tuple[str, ...] = (
 
 MOVEMENT_RESTRICTION_EXERCISES: Dict[str, Set[str]] = {
     "axial_spinal_loading": {
-        "barbell_squat", "barbell_zercher_squat", "barbell_z_press",
+        "barbell_squat", "barbell_front_squat", "barbell_zercher_squat", "barbell_z_press",
         "barbell_pendlay_row", "kb_front_rack_squat", "farmers_walk", "kb_suitcase_carry",
     },
     "deep_hip_hinge": {
@@ -193,7 +193,7 @@ MOVEMENT_RESTRICTION_EXERCISES: Dict[str, Set[str]] = {
         "pushups_renegade", "narrow_pushups", "incline_pushups",
     },
     "deep_knee_flexion": {
-        "barbell_squat", "barbell_zercher_squat", "kb_front_rack_squat",
+        "barbell_squat", "barbell_front_squat", "barbell_zercher_squat", "kb_front_rack_squat",
         "goblet_squat", "split_squat", "box_step_ups", "kb_goblet_lunge",
     },
     "ballistic_impact": {
@@ -208,10 +208,10 @@ MOVEMENT_RESTRICTION_EXERCISES: Dict[str, Set[str]] = {
     "wrist_extension_load": {
         "pushups_renegade", "narrow_pushups", "incline_pushups", "pike_pushups",
         "plank_shoulder_taps", "weighted_dips", "bench_dips",
-        "kb_clean_and_strict_press", "kb_front_rack_squat", "barbell_zercher_squat",
+        "kb_clean_and_strict_press", "kb_front_rack_squat", "barbell_zercher_squat", "barbell_front_squat",
     },
     "heavy_grip_pull": {
-        "barbell_rdl", "kb_heavy_rdl", "db_rdl", "barbell_pendlay_row",
+        "barbell_rdl", "kb_heavy_rdl", "db_rdl", "barbell_pendlay_row", "barbell_yates_row",
         "kb_gorilla_row", "db_single_arm_row", "inverted_row", "farmers_walk", "kb_suitcase_carry", "pull_ups",
     },
     "explosive_calf_achilles": {
@@ -438,6 +438,12 @@ EXERCISE_BIOMECHANICS: Dict[str, Dict[str, Any]] = {item["id"]: item for item in
     _ex("pull_ups", "Pull-Up Bar Pull-Ups / Chin-Ups", "pull",
         ["lats", "biceps"], ["rhomboids", "forearms"], ["elbows", "shoulders"],
         "posterior_upper", ["heavy_grip_pull"], "low", "none"),
+    _ex("barbell_yates_row", "Barbell Reverse-Grip Row (Yates Row)", "pull",
+        ["lats", "biceps"], ["rhomboids", "rear_deltoids", "forearms"], ["elbows", "wrists"],
+        "posterior_upper", ["heavy_grip_pull"], "low", "low"),
+    _ex("barbell_front_squat", "Barbell Front Squat (Front-Loaded)", "squat",
+        ["quadriceps", "glutes"], ["core", "upper_back"], ["knees", "wrists", "lumbar", "ankles"],
+        "anterior_lower", ["axial_spinal_loading", "deep_knee_flexion", "wrist_extension_load"], "low", "high"),
 ]}
 
 _SET_SUFFIX_RE = re.compile(r"^(.+)_(\d+)$")

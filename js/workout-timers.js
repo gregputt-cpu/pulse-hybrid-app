@@ -143,8 +143,16 @@
       setTimeout(() => beep(1100, 0.3), 150);
       speak("Outstanding session! Workout saved to training history.");
 
-      const totalPlannedSets = activeWorkoutPlan.reduce((acc, ex) => acc + (ex.setsCount || 3), 0) || 15;
-      const sessionCalories = Math.max(80, Math.round(setsLoggedCount * 16 + activeWorkoutPlan.length * 10));
+      const activeCompletedEx = Array.isArray(activeWorkoutPlan) ? activeWorkoutPlan.filter(ex => ex && !ex.skipped) : [];
+      const skippedExercises = Array.isArray(activeWorkoutPlan)
+        ? activeWorkoutPlan.filter(ex => ex && ex.skipped).map(ex => ({
+            id: ex.id,
+            name: ex.name,
+            family: ex.family || '',
+            reason: ex.skipReason || 'no_time'
+          }))
+        : [];
+      const sessionCalories = Math.max(80, Math.round(setsLoggedCount * 16 + activeCompletedEx.length * 10));
       const sessionEventId = (typeof _makeQueueItemId === 'function') ? _makeQueueItemId() : `${Date.now()}`;
 
       const sessionMeta = window.activeSessionMeta || {};
@@ -156,9 +164,10 @@
         title: sessionMeta.title || (document.getElementById('wPlanBadge')?.innerText || '').trim() || 'Hybrid Training Session',
         preset: sessionMeta.preset || currentPreset,
         goal: sessionMeta.goal || currentGoalKey,
-        exercisesCompleted: activeWorkoutPlan.length,
+        exercisesCompleted: activeCompletedEx.length,
         setsLogged: setsLoggedCount,
         calories: sessionCalories,
+        skippedExercises,
         details: sessionLoggedSets
       };
 
@@ -641,6 +650,9 @@
     window.launchDynamicWorkout = launchDynamicWorkout;
     window.jumpToExercise = jumpToExercise;
     window.skipCurrentExercise = skipCurrentExercise;
+    window.toggleSkipCurrentExercise = toggleSkipCurrentExercise;
+    window.confirmSkipCurrentExercise = confirmSkipCurrentExercise;
+    window.restoreCurrentExercise = restoreCurrentExercise;
     window.openSwapModal = openSwapModal;
     window.closeSwapModal = closeSwapModal;
     window.openEditLoadModal = openEditLoadModal;

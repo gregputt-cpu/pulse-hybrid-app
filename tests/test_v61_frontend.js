@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.25`), `index.html missing ./${s}?v=6.25`);
+        assert(indexHtml.includes(`./${s}?v=6.26`), `index.html missing ./${s}?v=6.26`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.25'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.25'), 'index.html boot splash must display v6.25');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.25'), 'index.html Settings modal must display v6.25');
+      assert(indexHtml.includes('./css/styles.css?v=6.26'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.26'), 'index.html boot splash must display v6.26');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.26'), 'index.html Settings modal must display v6.26');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.25-20261206');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.26-20261207');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.25-20261206');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.26-20261207');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4055,6 +4055,91 @@ async function runAllTests() {
       app.eval('window._lastFlexRefeedStatus = null; window.PULSE_ANALYTICS_SUMMARY = null; window.nutritionChartMetric = "calories"; window.nutritionSelectedDayIso = null;');
       app.localStorage.clear();
       console.log('PASS [41] v6.25 Trends & Quality Audit Per-Day Exercise Targets & Honest Avg-vs-Target Deltas');
+    }
+
+    // [42] v6.26 Skip/Restore Exercise, Sore/Tight Recovery Feedback & Native Yates Row / Front Squat
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+
+      // 1. Native Yates Row & Front Squat exist in catalog (65 total), swap search & plate math
+      const allEx = app.ctx.getAllExercises();
+      assert.strictEqual(allEx.length, 65, `Expected 65 catalog exercises, got ${allEx.length}`);
+      const yatesEx = allEx.find(e => e.id === 'barbell_yates_row');
+      const frontSqEx = allEx.find(e => e.id === 'barbell_front_squat');
+      assert(yatesEx && yatesEx.family === 'pull', 'barbell_yates_row must exist in pull family');
+      assert(frontSqEx && frontSqEx.family === 'squat', 'barbell_front_squat must exist in squat family');
+
+      app.ctx.openSwapModal('swap');
+      app.document.getElementById('swapSearchInput').value = 'reverse';
+      app.ctx.renderSwapOptions();
+      assert(app.document.getElementById('swapOptionsList').innerHTML.includes('Barbell Reverse-Grip Row (Yates Row)'), 'Swap search "reverse" must surface Yates Row');
+
+      app.document.getElementById('swapSearchInput').value = 'front squat';
+      app.ctx.renderSwapOptions();
+      assert(app.document.getElementById('swapOptionsList').innerHTML.includes('Barbell Front Squat (Front-Loaded)'), 'Swap search "front squat" must surface Front Squat');
+      app.ctx.closeSwapModal();
+
+      app.ctx._updatePlateCalcForExercise(yatesEx, 75);
+      const yatesPlateNote = app.document.getElementById('exPlateCalcRow').innerText;
+      assert(String(yatesPlateNote).includes('20 + 5 + 2.5') && String(yatesPlateNote).includes('20kg bar'), `Plate math should handle Yates Row cleanly, got ${yatesPlateNote}`);
+
+      // 2. Skip UI elements & toggleSkipCurrentExercise prompt
+      assert(indexHtml.includes('id="btnSkipExercise"') && indexHtml.includes('id="exSkipReasonBar"'));
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [];
+        window.BAKED_LIVE_STATE.last_workout_session = null;
+        recentActivitiesData = [];
+        activeWorkoutPlan = [
+          Object.assign({}, getAllExercises().find(e => e.id === 'barbell_zercher_squat'), { targetWeight: 75, targetReps: 10 }),
+          Object.assign({}, getAllExercises().find(e => e.id === 'barbell_bench_press'), { targetWeight: 65, targetReps: 8 })
+        ];
+        currentExIdx = 0;
+        sessionLoggedSets = {};
+      `);
+      app.ctx.renderCurrentExercise();
+      assert.strictEqual(app.document.getElementById('btnSkipExercise').innerText, '⏭ Skip');
+
+      app.ctx.toggleSkipCurrentExercise();
+      const skipBar = app.document.getElementById('exSkipReasonBar');
+      assert.strictEqual(skipBar.style.display, 'flex');
+      assert(skipBar.innerHTML.includes("confirmSkipCurrentExercise('sore_tight')") && skipBar.innerHTML.includes("confirmSkipCurrentExercise('no_time')"));
+
+      // 3. confirmSkipCurrentExercise('sore_tight') advances idx, records fatigue & excludes from finishSession()
+      app.ctx.confirmSkipCurrentExercise('sore_tight');
+      assert.strictEqual(app.eval('activeWorkoutPlan[0].skipped'), true);
+      assert.strictEqual(app.eval('activeWorkoutPlan[0].skipReason'), 'sore_tight');
+      assert.strictEqual(app.eval('currentExIdx'), 1, 'Skipping exercise 0 must advance to exercise 1');
+      assert.strictEqual(app.ctx.getFatiguedPatterns48h().knee_dom, true, 'Sore/Tight skip on squat must flag knee_dom fatigue');
+
+      // Jump back to skipped lift -> shows Restore UI
+      app.ctx.jumpToExercise(0);
+      assert.strictEqual(app.document.getElementById('btnSkipExercise').innerText, '↩ Restore');
+      assert(app.document.getElementById('exSkipReasonBar').innerHTML.includes('Sore / Tight'), 'Skipped status banner should reflect Sore / Tight');
+
+      // 4. restoreCurrentExercise() clears skipped & sore fatigue
+      app.ctx.restoreCurrentExercise();
+      assert.strictEqual(app.eval('activeWorkoutPlan[0].skipped'), false);
+      assert.strictEqual(app.ctx.getFatiguedPatterns48h().knee_dom, false, 'Restoring lift must clear its Sore / Tight fatigue flag');
+
+      // 5. confirmSkipCurrentExercise('no_time') skips WITHOUT fatigue, and finishSession excludes skipped count
+      app.ctx.confirmSkipCurrentExercise('no_time');
+      assert.strictEqual(app.eval('activeWorkoutPlan[0].skipped'), true);
+      assert.strictEqual(app.eval('activeWorkoutPlan[0].skipReason'), 'no_time');
+      assert.strictEqual(app.ctx.getFatiguedPatterns48h().knee_dom, false, 'No Time skip must NOT add muscle fatigue');
+
+      // Log 1 set on Bench Press then finishSession()
+      app.eval(`
+        sessionLoggedSets['barbell_bench_press_1'] = { exercise_id: 'barbell_bench_press', logged: true, weight: 65, reps: 8 };
+      `);
+      app.ctx.finishSession();
+      const savedHist = JSON.parse(app.localStorage.getItem('pulse_session_history') || '[]');
+      assert(savedHist.length > 0 && savedHist[0].exercisesCompleted === 1, `exercisesCompleted must exclude skipped exercise (expected 1, got ${savedHist[0] && savedHist[0].exercisesCompleted})`);
+      assert(Array.isArray(savedHist[0].skippedExercises) && savedHist[0].skippedExercises.length === 1 && savedHist[0].skippedExercises[0].id === 'barbell_zercher_squat');
+
+      app.localStorage.clear();
+      app.eval('window.BAKED_LIVE_STATE.session_history = []; recentActivitiesData = [];');
+      console.log('PASS [42] v6.26 Skip/Restore Exercise, Sore/Tight Recovery Feedback & Native Yates Row / Front Squat');
     }
   } finally {
     app.cleanupTimers();

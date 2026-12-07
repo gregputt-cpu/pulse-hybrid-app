@@ -1728,6 +1728,32 @@
         cue: "Full dead-hang stretch, depress scapulae, drive elbows down to ribs until chin clears bar.",
         rationale: "Gold-standard vertical pull for lat width, upper-back thickness, and relative bodyweight strength.",
         goals: ["recomp", "pullups"]
+      },
+      {
+        id: "barbell_yates_row",
+        name: "Barbell Reverse-Grip Row (Yates Row)",
+        family: "pull",
+        requiredGear: ["barbell"],
+        getBaseWeight: () => 75,
+        getBaseReps: () => 10,
+        setsCount: 4,
+        rest: "90s",
+        cue: "Supinated (underhand) shoulder-width grip, 45° upright torso, pull bar to lower abs with a 1s squeeze.",
+        rationale: "Upright reverse-grip barbell row emphasizes biceps and lower lats while significantly reducing lower-back shear vs horizontal Pendlay rows.",
+        goals: ["recomp", "rdl"]
+      },
+      {
+        id: "barbell_front_squat",
+        name: "Barbell Front Squat (Front-Loaded)",
+        family: "squat",
+        requiredGear: ["barbell"],
+        getBaseWeight: () => 75,
+        getBaseReps: () => 8,
+        setsCount: 4,
+        rest: "120s",
+        cue: "Bar racked across front delts (clean or cross-arm grip), elbows high, vertical torso, drive through midfoot.",
+        rationale: "Front-loaded barbell squat shifts mechanical tension onto quads and thoracic core with a more upright torso and lower lumbar shear than back squats.",
+        goals: ["recomp", "rdl"]
       }
     ];
 
