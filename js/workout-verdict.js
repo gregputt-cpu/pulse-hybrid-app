@@ -1318,11 +1318,12 @@ ${list.map((t, idx) => `
       return collected;
     }
 
-    function getSkippedSorePatterns48h() {
+    function getSkippedSorePatterns48h(windowHours = 48) {
       const patterns = { hinge: false, h_push: false, h_pull: false, v_push: false, knee_dom: false };
       const labels = [];
       const now = Date.now();
-      const cutoff48h = now - (48 * 60 * 60 * 1000);
+      const safeHours = (Number.isFinite(Number(windowHours)) && Number(windowHours) > 0) ? Number(windowHours) : 48;
+      const cutoff48h = now - (safeHours * 60 * 60 * 1000);
       const allEx = (typeof getAllExercises === 'function') ? getAllExercises() : [];
 
       const applySkippedItem = (exId, name, familyRaw) => {
@@ -1378,7 +1379,7 @@ ${list.map((t, idx) => `
     }
     if (typeof window !== 'undefined') window.getSkippedSorePatterns48h = getSkippedSorePatterns48h;
 
-    function getFatiguedPatterns48h() {
+    function getFatiguedPatterns48h(windowHours = 48) {
       const fatigued = {
         hinge: false,
         h_push: false,
@@ -1388,11 +1389,12 @@ ${list.map((t, idx) => `
       };
 
       const now = Date.now();
-      const cutoff48h = now - (48 * 60 * 60 * 1000);
+      const safeHours = (Number.isFinite(Number(windowHours)) && Number(windowHours) > 0) ? Number(windowHours) : 48;
+      const cutoff48h = now - (safeHours * 60 * 60 * 1000);
 
-      // 0. Incorporate Sore / Tight skipped exercises (last 48h)
+      // 0. Incorporate Sore / Tight skipped exercises (last 48h or override window)
       try {
-        const sk = getSkippedSorePatterns48h();
+        const sk = getSkippedSorePatterns48h(safeHours);
         if (sk && sk.patterns) {
           if (sk.patterns.hinge) fatigued.hinge = true;
           if (sk.patterns.h_push) fatigued.h_push = true;
@@ -2378,9 +2380,9 @@ function generateWorkoutFromGearAndGoal() {
       if (typeof pulseHaptic === 'function') pulseHaptic(15);
     };
 
-    function generateTomorrowRecommendation(completedToday) {
+    function generateTomorrowRecommendation(completedToday, scenarioOverride = null) {
       const acts = Array.isArray(recentActivitiesData) ? recentActivitiesData.filter(Boolean) : [];
-      const scen = window.tomorrowSleepScenario || 'good';
+      const scen = scenarioOverride || window.tomorrowSleepScenario || 'good';
 
       let sleepScore = (window.athleteProfile && window.athleteProfile.sleepScore != null && Number.isFinite(Number(window.athleteProfile.sleepScore)))
         ? Number(window.athleteProfile.sleepScore)
@@ -2486,7 +2488,7 @@ function generateWorkoutFromGearAndGoal() {
 
       const garminTodayText = `${completedToday?.title || ''} ${actLabelRaw}`.toLowerCase();
       const fullTodayText = `${garminTodayText} ${todayPulseNames.join(' ').toLowerCase()}`;
-      const fatigued = (typeof getFatiguedPatterns48h === 'function') ? getFatiguedPatterns48h() : { hinge: false, h_push: false, h_pull: false, v_push: false, knee_dom: false };
+      const fatigued = (typeof getFatiguedPatterns48h === 'function') ? getFatiguedPatterns48h(24) : { hinge: false, h_push: false, h_pull: false, v_push: false, knee_dom: false };
       const didSkipAndSwings = /skip|jump/.test(fullTodayText) && /swing|kb|kettlebell/.test(fullTodayText);
       const explicitLowerKeyword = /\b(squat|rdl|deadlift|lunge|option a)\b/.test(fullTodayText);
       const garminLowerHint = todayPulseSessions.length === 0 && (garminTodayText.includes('barbell') || garminTodayText.includes('strength'));
@@ -3923,18 +3925,53 @@ function generateWorkoutFromGearAndGoal() {
       const consumedCals = Number((typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.totals?.calories) || 0);
       const tighterCalTarget = Math.max(1850, baseCalTarget - 250);
 
-      // Second-Session ("Room for More") evaluation
+      // Second-Session ("Room for More") evaluation with Recovery-Day & Tomorrow-Aware Guard
       const completedCheck = (typeof getTodayCompletedWorkout === 'function') ? getTodayCompletedWorkout() : null;
+      const isRecoveryDayMode = Boolean(
+        mode === 'rest_day' ||
+        mode === 'liss_cardio' ||
+        mode === 'mobility_stretch' ||
+        mode === 'active_conditioning' ||
+        (fullBodyFatigued48h && todayFeeling !== 'fresh') ||
+        streakNeedsDeload
+      );
+      let tomorrowPreview = null;
+      try {
+        if (typeof generateTomorrowRecommendation === 'function') {
+          tomorrowPreview = generateTomorrowRecommendation(completedCheck, 'good');
+        }
+      } catch(e) {}
+      const tomorrowIsHeavyStrength = Boolean(
+        tomorrowPreview &&
+        (tomorrowPreview.presetKey === 'option_a' || tomorrowPreview.presetKey === 'option_kb')
+      );
       const roomForMore = Boolean(
         !_illnessToday &&
         !_postIllnessRamp &&
         !_autonomicHighAlert &&
+        !isRecoveryDayMode &&
         completedCheck &&
         completedCheck.isLightOrNonStrength &&
         todayFeeling !== 'beat_up' &&
         effectiveBodyBattery >= 50 &&
         effectiveReadiness >= 55
       );
+      const bankingForTomorrow = Boolean(
+        !_illnessToday &&
+        !_postIllnessRamp &&
+        !_autonomicHighAlert &&
+        isRecoveryDayMode &&
+        completedCheck &&
+        completedCheck.isLightOrNonStrength
+      );
+      const stepTopUpHint = stepsRemaining >= 4000
+        ? ` Optional: an easy walk later to chip away at your remaining ${stepsRemaining.toLocaleString()} steps — no extra lifting.`
+        : '';
+      const tomorrowProtectionNote = bankingForTomorrow
+        ? (tomorrowIsHeavyStrength && tomorrowPreview && tomorrowPreview.title
+            ? `Today's recovery session (${completedCheck.calories} kcal) is complete — banking your ${effectiveBodyBattery}% Body Battery for tomorrow's ${tomorrowPreview.title}. Skip extra barbell or KB lifting today so you hit tomorrow fresh.${stepTopUpHint}`
+            : `Today's prescribed recovery work (${completedCheck.calories} kcal) is complete. Bank your remaining ${effectiveBodyBattery}% Body Battery instead of adding extra strength volume today.${stepTopUpHint}`)
+        : '';
       if (_autonomicHighAlert && !_illnessToday) {
         goldfishReason = `${goldfishReason} ⚠️ Autonomic alert/recovery active — avoid solo high-risk physical exertion until normalized.`.trim();
       }
@@ -3943,9 +3980,12 @@ function generateWorkoutFromGearAndGoal() {
       if (roomForMore) {
         if (!completedCheck.isStrength && todayGearMode !== 'bodyweight') {
           const secArch = todayGearMode === 'kb' ? 'option_kb' : 'option_a';
+          const secStrengthTitle = todayGearMode === 'kb'
+            ? (mode === 'upper_push_pull' ? 'KB Upper Push & Pull Block' : (mode === 'lower_hinge' ? 'KB Lower & Core Block' : 'Heavy Kettlebell Strength Block'))
+            : (mode === 'upper_push_pull' ? 'Focused Upper Push & Pull Strength' : (mode === 'lower_hinge' ? 'Focused Lower-Body & Hinge Strength' : 'Focused Barbell Strength & Hinge'));
           secondSession = {
             archetypeKey: secArch,
-            title: todayGearMode === 'kb' ? 'Heavy Kettlebell Strength Block' : 'Focused Barbell Strength & Hinge',
+            title: secStrengthTitle,
             durationMin: todayTimeMode === '20m' ? 25 : 35,
             targetBurn: 290,
             reason: `Your morning session (${completedCheck.calories} kcal) was light cardio/movement, leaving ${stepsRemaining.toLocaleString()} steps to your 12,000 target and high recovery (${effectiveBodyBattery}% Battery, ${effectiveReadiness} Readiness). Adding focused resistance drives muscle retention and afterburn.`
@@ -4017,6 +4057,11 @@ function generateWorkoutFromGearAndGoal() {
         baseCalTarget,
         consumedCals,
         tighterCalTarget,
+        isRecoveryDayMode,
+        bankingForTomorrow,
+        tomorrowIsHeavyStrength,
+        tomorrowPreviewTitle: tomorrowPreview ? tomorrowPreview.title : null,
+        tomorrowProtectionNote,
         roomForMore,
         secondSession
       };
@@ -4581,11 +4626,21 @@ ${habitItems.map(h => {
         const proteinTarget = (window.BAKED_LIVE_STATE?.nutrition?.protein_target_g) || 200;
         const badgeLabel = sessCount >= 2
           ? `✓ ${sessCount} SESSIONS LOGGED TODAY (${completed.calories} KCAL)`
-          : `✓ TODAY'S TRAINING COMPLETE`;
+          : (verdict.bankingForTomorrow
+              ? (verdict.tomorrowIsHeavyStrength ? '🛡️ RECOVERY COMPLETE • BANKING FOR TOMORROW' : '✓ RECOVERY COMPLETE')
+              : `✓ TODAY'S TRAINING COMPLETE`);
         if (hdrText) {
-          hdrText.innerText = sessCount >= 2 ? `TODAY'S TRAINING • ${sessCount} SESSIONS COMPLETE` : "TODAY'S TRAINING COMPLETE";
+          hdrText.innerText = sessCount >= 2
+            ? `TODAY'S TRAINING • ${sessCount} SESSIONS COMPLETE`
+            : (verdict.bankingForTomorrow ? "TODAY'S RECOVERY • COMPLETE" : "TODAY'S TRAINING COMPLETE");
           hdrText.style.color = "var(--primary, #30d158)";
         }
+
+        const tomorrowProtectionHtml = verdict.tomorrowProtectionNote
+          ? `<div id="tomorrowProtectionCallout" style="margin-top:9px; padding:9px 11px; border-radius:8px; background:rgba(0,229,255,0.08); border:1px solid rgba(0,229,255,0.28); font-size:11.5px; color:#e0f7fa; line-height:1.45;">
+              <strong>🛡️ Protecting Tomorrow's Session:</strong> ${escapeHtml(verdict.tomorrowProtectionNote)}
+            </div>`
+          : '';
 
         const sessionChipsHtml = (Array.isArray(completed.sessionSummaries) && completed.sessionSummaries.length > 1)
           ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
@@ -4621,6 +4676,7 @@ ${habitItems.map(h => {
               You've completed <strong>${sessCount} ${sessCount === 1 ? 'session' : 'sessions'}</strong> totaling <strong>${completed.durationMin || 45}m</strong> (<strong>${completed.calories || 320} kcal</strong> active burn) today. Lock in your ${proteinTarget}g protein anchor and recovery so lean mass rebuilds cleanly.
 </div>
 
+            ${tomorrowProtectionHtml}
             ${stepBarHtml}
             ${weeklyScorecardHtml}
             ${intradayEveningHtml}

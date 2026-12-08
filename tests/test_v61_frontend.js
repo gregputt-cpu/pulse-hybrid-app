@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.26`), `index.html missing ./${s}?v=6.26`);
+        assert(indexHtml.includes(`./${s}?v=6.27`), `index.html missing ./${s}?v=6.27`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.26'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.26'), 'index.html boot splash must display v6.26');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.26'), 'index.html Settings modal must display v6.26');
+      assert(indexHtml.includes('./css/styles.css?v=6.27'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.27'), 'index.html boot splash must display v6.27');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.27'), 'index.html Settings modal must display v6.27');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.26-20261207');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.27-20261208');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.26-20261207');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.27-20261208');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4140,6 +4140,124 @@ async function runAllTests() {
       app.localStorage.clear();
       app.eval('window.BAKED_LIVE_STATE.session_history = []; recentActivitiesData = [];');
       console.log('PASS [42] v6.26 Skip/Restore Exercise, Sore/Tight Recovery Feedback & Native Yates Row / Front Squat');
+    }
+
+    // [43] v6.27 Recovery-Protected Second Session & Tomorrow-Aware Guard
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+
+      const nowMs = Date.now();
+      const yest28hIso = new Date(nowMs - (28 * 60 * 60 * 1000)).toISOString();
+      const todayWalkIso = new Date(nowMs - (2 * 60 * 60 * 1000)).toISOString();
+
+      const yestBarbellSession = {
+        id: 'pulse_yest_barbell_43',
+        date: yest28hIso,
+        preset: 'gym',
+        title: 'Option A: Heavy Barbell Strength & Hinge',
+        setsLogged: 12,
+        calories: 360,
+        durationMin: 45,
+        details: {
+          barbell_squat_1: { exercise_id: 'barbell_squat', logged: true, weight: '100kg', reps: 8 },
+          barbell_bench_press_1: { exercise_id: 'barbell_bench_press', logged: true, weight: '65kg', reps: 8 },
+          barbell_rdl_1: { exercise_id: 'barbell_rdl', logged: true, weight: '75kg', reps: 8 },
+          barbell_pendlay_row_1: { exercise_id: 'barbell_pendlay_row', logged: true, weight: '80kg', reps: 8 }
+        }
+      };
+
+      // 1. Recovery day (full-body fatigued from 28h ago) + completed light morning walk + high BB (80%) & Readiness (75)
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [${JSON.stringify(yestBarbellSession)}];
+        window.BAKED_LIVE_STATE.garmin = Object.assign({}, window.BAKED_LIVE_STATE.garmin || {}, {
+          sleep_score: 80,
+          training_readiness: 75,
+          body_battery: 80,
+          steps: 5200,
+          today_activities: [
+            { id: 'g43_walk', name: 'Walking', subTitle: 'Recovery Walk', calories: 160, durationMin: 25, rawDate: ${JSON.stringify(todayWalkIso)}, isToday: true, source: 'garmin_oauth' }
+          ]
+        });
+        recentActivitiesData = [
+          { id: 'g43_walk', name: 'Walking', subTitle: 'Recovery Walk', calories: 160, durationMin: 25, rawDate: ${JSON.stringify(todayWalkIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+        window.tomorrowSleepScenario = 'moderate';
+      `);
+
+      const fat48 = app.ctx.getFatiguedPatterns48h();
+      assert(fat48.h_push && fat48.hinge && fat48.knee_dom, `Expected 48h fatigue from 28h-ago barbell session, got ${JSON.stringify(fat48)}`);
+      const fat24 = app.ctx.getFatiguedPatterns48h(24);
+      assert(!fat24.h_push && !fat24.hinge && !fat24.knee_dom, `Expected 24h window to clear 28h-ago session for tomorrow morning, got ${JSON.stringify(fat24)}`);
+
+      const completedWalk = app.ctx.getTodayCompletedWorkout();
+      assert(completedWalk && completedWalk.isLightOrNonStrength === true, 'Morning walk must count as light non-strength');
+
+      const tomorrowGood = app.ctx.generateTomorrowRecommendation(completedWalk, 'good');
+      assert.strictEqual(tomorrowGood.presetKey, 'option_a', `Expected tomorrow (assuming good sleep) to project Heavy Barbell option_a, got ${tomorrowGood.presetKey}`);
+      assert.strictEqual(app.eval('window.tomorrowSleepScenario'), 'moderate', 'scenarioOverride must NOT mutate window.tomorrowSleepScenario');
+
+      const recVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(recVerdict.isRecoveryDayMode, true, `Expected recovery-day mode, got ${recVerdict.mode}`);
+      assert.strictEqual(recVerdict.roomForMore, false, 'Recovery day must NEVER trigger Barbell/KB Room for More after morning walk');
+      assert.strictEqual(recVerdict.secondSession, null, 'secondSession must be null on recovery day');
+      assert.strictEqual(recVerdict.bankingForTomorrow, true, 'bankingForTomorrow must be true');
+      assert.strictEqual(recVerdict.tomorrowIsHeavyStrength, true, 'tomorrowIsHeavyStrength must be true');
+      assert(recVerdict.tomorrowProtectionNote.includes(tomorrowGood.title), `Expected protection note to mention ${tomorrowGood.title}, got ${recVerdict.tomorrowProtectionNote}`);
+
+      app.ctx.renderTodayTrainingRecommendations();
+      const slotHtml = app.document.getElementById('todayTrainingDynamicSlot').innerHTML;
+      assert(slotHtml.includes('id="tomorrowProtectionCallout"'), 'Today card must render #tomorrowProtectionCallout');
+      assert.strictEqual(slotHtml.includes('ROOM FOR MORE'), false, 'Today card must NOT show ROOM FOR MORE on recovery day');
+      assert.strictEqual(slotHtml.includes('Second Session:'), false, 'Today card must NOT show Second Session prompt on recovery day');
+
+      // 2. Fresh strength day (no 48h fatigue) + completed morning light walk (150 kcal) -> Room for More allowed
+      app.localStorage.clear();
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [];
+        window.BAKED_LIVE_STATE.garmin = Object.assign({}, window.BAKED_LIVE_STATE.garmin || {}, {
+          sleep_score: 84,
+          training_readiness: 80,
+          body_battery: 82,
+          steps: 4200,
+          today_activities: [
+            { id: 'g43_walk2', name: 'Walking', subTitle: 'Morning Walk', calories: 150, durationMin: 22, rawDate: ${JSON.stringify(todayWalkIso)}, isToday: true, source: 'garmin_oauth' }
+          ]
+        });
+        recentActivitiesData = [
+          { id: 'g43_walk2', name: 'Walking', subTitle: 'Morning Walk', calories: 150, durationMin: 22, rawDate: ${JSON.stringify(todayWalkIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+      `);
+      const freshVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(freshVerdict.isRecoveryDayMode, false, 'Fresh non-fatigued day must NOT be flagged as recovery mode');
+      assert.strictEqual(freshVerdict.bankingForTomorrow, false);
+      assert.strictEqual(freshVerdict.roomForMore, true, 'Fresh strength day after light walk should still allow Room for More');
+      assert(freshVerdict.secondSession && freshVerdict.secondSession.archetypeKey === 'option_a', `Expected option_a second session, got ${JSON.stringify(freshVerdict.secondSession)}`);
+
+      // 3. Explicit 'fresh' user feeling override on 28h-fatigued day + morning walk -> respects user override
+      app.localStorage.setItem('pulse_today_feeling', 'fresh');
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [${JSON.stringify(yestBarbellSession)}];
+        window.BAKED_LIVE_STATE.garmin = Object.assign({}, window.BAKED_LIVE_STATE.garmin || {}, {
+          sleep_score: 80,
+          training_readiness: 75,
+          body_battery: 80,
+          steps: 5200,
+          today_activities: [
+            { id: 'g43_walk', name: 'Walking', subTitle: 'Recovery Walk', calories: 160, durationMin: 25, rawDate: ${JSON.stringify(todayWalkIso)}, isToday: true, source: 'garmin_oauth' }
+          ]
+        });
+        recentActivitiesData = [
+          { id: 'g43_walk', name: 'Walking', subTitle: 'Recovery Walk', calories: 160, durationMin: 25, rawDate: ${JSON.stringify(todayWalkIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+      `);
+      const overrideVerdict = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(overrideVerdict.isRecoveryDayMode, false, 'Explicit fresh override should exit recovery-day lock');
+      assert.strictEqual(overrideVerdict.roomForMore, true, 'Explicit fresh override should allow Room for More');
+
+      app.localStorage.clear();
+      app.eval('window.BAKED_LIVE_STATE.session_history = []; recentActivitiesData = []; if (window.BAKED_LIVE_STATE.garmin) window.BAKED_LIVE_STATE.garmin.today_activities = [];');
+      console.log('PASS [43] v6.27 Recovery-Protected Second Session & Tomorrow-Aware Guard');
     }
   } finally {
     app.cleanupTimers();
