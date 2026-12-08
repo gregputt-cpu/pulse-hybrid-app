@@ -1481,6 +1481,126 @@ def test_6_routes_analytics_and_idempotency() -> None:
     assert r_cr_gem["review"]["headline"] == "Lean mass steady at 15.0% recomp pace"
     assert len(r_cr_gem["review"]["highlights"]) == 3
 
+    # v6.28 Holistic 4-Pillar Coach Review + 7D/14D window toggle
+    today_d = uk_now().date()
+    st_hol = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    st_hol["renpho"] = {
+        "weight_kg": 96.8,
+        "body_fat_pct": 17.0,
+        "lean_mass_kg": 80.34,
+        "target_weight_at_15pct": 94.52,
+        "fat_to_lose_kg": 2.28,
+    }
+    st_hol["garmin"] = {
+        "sleep_score": 82,
+        "body_battery": 74,
+        "training_readiness": 77,
+        "resting_hr": 50,
+        "steps": 10200,
+        "recent_activities": [
+            {
+                "id": "coach_str_1",
+                "name": "Strength Training",
+                "subTitle": "Barbell Strength",
+                "rawDate": f"{(today_d - timedelta(days=1)).isoformat()} 07:30:00",
+                "calories": 360,
+                "durationMin": 45,
+                "avgHr": 134,
+                "maxHr": 162,
+                "aerobicTE": 2.6,
+            },
+            {
+                "id": "coach_hiit_1",
+                "name": "Cardio",
+                "subTitle": "Body Combat HIIT",
+                "rawDate": f"{(today_d - timedelta(days=2)).isoformat()} 17:45:00",
+                "calories": 420,
+                "durationMin": 35,
+                "avgHr": 146,
+                "maxHr": 174,
+                "aerobicTE": 3.5,
+            },
+            {
+                "id": "coach_old_9d",
+                "name": "Strength Training",
+                "subTitle": "Barbell Strength",
+                "rawDate": f"{(today_d - timedelta(days=9)).isoformat()} 08:00:00",
+                "calories": 380,
+                "durationMin": 48,
+                "avgHr": 130,
+                "maxHr": 158,
+                "aerobicTE": 2.5,
+            },
+        ],
+    }
+    st_hol["mnd_history"] = {
+        "window_days": 14,
+        "days": [
+            {
+                "date": (today_d - timedelta(days=1)).isoformat(),
+                "calories": 2410,
+                "protein_g": 210,
+                "carbs_g": 225,
+                "fat_g": 68,
+                "fiber_g": 42,
+                "sugar_g": 38,
+                "items": [
+                    {"name": "Wild Salmon Fillet 150g", "cals": 290, "p": 32, "c": 0, "f": 17},
+                    {"name": "0% Greek Yogurt 250g", "cals": 145, "p": 25, "c": 9, "f": 0},
+                    {"name": "Mediterranean Roasting Vegetables", "cals": 140, "p": 4, "c": 18, "f": 5},
+                ],
+            },
+            {
+                "date": (today_d - timedelta(days=9)).isoformat(),
+                "calories": 3050,
+                "protein_g": 185,
+                "carbs_g": 310,
+                "fat_g": 95,
+                "fiber_g": 28,
+                "sugar_g": 78,
+                "items": [
+                    {"name": "Protein Bar Cookie Crunch", "cals": 420, "p": 25, "c": 40, "f": 14},
+                ],
+            },
+        ],
+    }
+    state_store.save_live_state(st_hol, str(ISOLATED_LIVE_STATE_PATH))
+    db.upsert_daily_biometrics(
+        (today_d - timedelta(days=1)).isoformat(),
+        sleep_score=80,
+        resting_hr=51,
+        body_battery=72,
+        training_readiness=75,
+    )
+
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+        st_7d, _, r_7d = asgi_json("POST", "/api/coach/weekly-review", json_body={"window_days": 7})
+        st_14d, _, r_14d = asgi_json("POST", "/api/coach/weekly-review", json_body={"window_days": 14})
+    assert st_7d == 200 and r_7d["window_days"] == 7
+    assert st_14d == 200 and r_14d["window_days"] == 14
+
+    rev7 = r_7d["review"]
+    rev14 = r_14d["review"]
+    assert rev7["window_days"] == 7 and rev14["window_days"] == 14
+    for rv in (rev7, rev14):
+        assert rv["status"]["level"] in ("green", "amber", "red")
+        assert rv["status"]["label"] and rv["status"]["summary"]
+        assert rv["actions"]["keep"] and rv["actions"]["add"] and rv["actions"]["dial_back"]
+        assert rv["pillars"]["food"] and rv["pillars"]["training"] and rv["pillars"]["recovery"] and rv["pillars"]["trajectory"]
+
+    snap7 = rev7["metrics_snapshot"]
+    snap14 = rev14["metrics_snapshot"]
+    assert snap7["training"]["workouts"] == 2 and snap14["training"]["workouts"] == 3
+    assert snap7["training"]["avg_workout_hr"] == 140 and snap7["training"]["peak_hr_max"] == 174
+    assert snap7["nutrition"]["oily_fish_days"] == 1 and snap7["nutrition"]["whole_food_pct"] == 100
+    assert snap14["nutrition"]["days_logged"] == 2 and snap14["nutrition"]["bars_count"] >= 1
+    assert any("Wild Salmon" in nm for nm in snap7["nutrition"]["top_foods"])
+    assert snap7["nutrition"]["avg_exercise_adjusted_target_kcal"] is not None
+    assert snap7["recovery"]["avg_sleep_score"] is not None and snap7["recovery"]["avg_rhr"] is not None
+
+    st_get_14, _, r_get_14 = asgi_json("GET", "/api/coach/weekly-review?window_days=14")
+    assert st_get_14 == 200 and r_get_14["window_days"] == 14 and r_get_14["review"]["window_days"] == 14
+
     # 11. v6.18 Deload/Templates/Habits Preferences + 14d Adherence + Mesocycle + Batch Garmin Reconcile + Full Backup Export
     today_d_iso = uk_today_str()
     st_pref18, _, r_pref18 = asgi_json(

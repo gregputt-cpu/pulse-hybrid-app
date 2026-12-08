@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.27`), `index.html missing ./${s}?v=6.27`);
+        assert(indexHtml.includes(`./${s}?v=6.28`), `index.html missing ./${s}?v=6.28`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.27'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.27'), 'index.html boot splash must display v6.27');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.27'), 'index.html Settings modal must display v6.27');
+      assert(indexHtml.includes('./css/styles.css?v=6.28'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.28'), 'index.html boot splash must display v6.28');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.28'), 'index.html Settings modal must display v6.28');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.27-20261208');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.28-20261208');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.27-20261208');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.28-20261208');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4258,6 +4258,125 @@ async function runAllTests() {
       app.localStorage.clear();
       app.eval('window.BAKED_LIVE_STATE.session_history = []; recentActivitiesData = []; if (window.BAKED_LIVE_STATE.garmin) window.BAKED_LIVE_STATE.garmin.today_activities = [];');
       console.log('PASS [43] v6.27 Recovery-Protected Second Session & Tomorrow-Aware Guard');
+    }
+
+    // [44] v6.28 Unified Overall Coach Assessment on Today Tab (7D/14D Toggle & 4-Pillar Evidence)
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+
+      const nowMs = Date.now();
+      const todayIso = new Date(nowMs).toISOString();
+      app.eval(`
+        window.BAKED_LIVE_STATE.session_history = [];
+        window.BAKED_LIVE_STATE.garmin = Object.assign({}, window.BAKED_LIVE_STATE.garmin || {}, {
+          sleep_score: 82,
+          training_readiness: 78,
+          body_battery: 76,
+          steps: 6400,
+          today_activities: [
+            { id: 'g44_str', name: 'Strength', subTitle: 'Barbell Strength', calories: 350, durationMin: 42, rawDate: ${JSON.stringify(todayIso)}, isToday: true, source: 'garmin_oauth' }
+          ]
+        });
+        recentActivitiesData = [
+          { id: 'g44_str', name: 'Strength', subTitle: 'Barbell Strength', calories: 350, durationMin: 42, rawDate: ${JSON.stringify(todayIso)}, isToday: true, source: 'garmin_oauth' }
+        ];
+      `);
+
+      // 1. Verify Option 1 placement: #todayCoachAssessmentSlot is placed BEFORE #tomorrowForecastCard and omits old static brief
+      app.ctx.renderTodayTrainingRecommendations();
+      const todayHtml = app.document.getElementById('todayTrainingDynamicSlot').innerHTML;
+      const coachIdx = todayHtml.indexOf('id="todayCoachAssessmentSlot"');
+      const tomorrowIdx = todayHtml.indexOf('id="tomorrowForecastCard"');
+      assert(coachIdx > 0, 'Today tab must render #todayCoachAssessmentSlot');
+      assert(tomorrowIdx > coachIdx, '#todayCoachAssessmentSlot must sit directly beneath Today card and above #tomorrowForecastCard (Option 1)');
+      assert.strictEqual(todayHtml.includes('7-DAY EXECUTIVE HYBRID BRIEF'), false, 'Old duplicate static brief must be replaced');
+
+      // 2. Render full 4-pillar holistic 7D assessment with XSS escaping check
+      const review7d = {
+        engine: 'gemini',
+        window_days: 7,
+        generated_at: '2026-12-08T12:00:00+00:00',
+        headline: '97.0kg -> 93.9kg recomp steady',
+        status: {
+          level: 'amber',
+          label: 'Solid Output • Trim Load',
+          summary: 'Avg workout HR climbed while 3d Body Battery dipped.'
+        },
+        actions: {
+          keep: '97% whole foods & 205g/d protein <script>alert(1)</script>',
+          add: 'Oily fish 1/7d — add 1 salmon meal this week',
+          dial_back: 'Swap one HIIT finisher for Zone 2 walking'
+        },
+        pillars: {
+          food: '7d avg 2,410 kcal vs 2,490 adjusted target; 97% whole foods.',
+          training: '3/3 strength days, avg HR 138 bpm, peak 171 bpm, ACWR 1.24.',
+          recovery: 'Sleep avg 80/100, Body Battery 74%, RHR 50 bpm.',
+          trajectory: '97.0kg (-0.4kg 7d), 17.1% BF, 80.4kg lean mass.'
+        },
+        highlights: ['3/3 strength days'],
+        next_week_focus: ['Add 1 salmon meal'],
+        metrics_snapshot: { generated_date: app.ctx.getLocalDateStr() }
+      };
+      app.ctx.renderWeeklyCoachReviewCard(review7d);
+
+      const todayCoachHtml = app.document.getElementById('todayCoachAssessmentSlot').innerHTML;
+      assert(todayCoachHtml.includes('Overall Coach Assessment'), 'Missing Overall Coach Assessment title');
+      assert(todayCoachHtml.includes('Solid Output • Trim Load'), 'Missing status pill label');
+      assert(todayCoachHtml.includes('✅ Keep:') && todayCoachHtml.includes('➕ Add / Tweak:') && todayCoachHtml.includes('➖ Dial Back:'), 'Missing Keep/Add/Dial Back actions');
+      assert(todayCoachHtml.includes('4-Pillar Evidence (7D)') && todayCoachHtml.includes('Food &amp; Macros:') && todayCoachHtml.includes('Training &amp; HR:') && todayCoachHtml.includes('Sleep &amp; Recovery:') && todayCoachHtml.includes('Goal Trajectory:'), 'Missing 4-pillar evidence breakdown');
+      assert(todayCoachHtml.includes('btnTodayCoach7d') && todayCoachHtml.includes('btnTodayCoach14d'), 'Missing 7D/14D toggle buttons');
+      assert.strictEqual(todayCoachHtml.includes('<script>'), false, 'Hostile script tag must be HTML-escaped');
+
+      // 3. Test 7D/14D toggle fetching and separate caching
+      const app14 = createAppHarness();
+      app14.localStorage.clear();
+      const today14Iso = app14.ctx.getLocalDateStr();
+      const seenUrls = [];
+      app14.setFetchHandler(async (url, opts) => {
+        seenUrls.push({ url: String(url), method: (opts && opts.method) || 'GET', body: opts && opts.body });
+        if (String(url).includes('/api/coach/weekly-review') && String(url).includes('window_days=14')) {
+          return makeMockResponse(JSON.stringify({
+            success: true,
+            window_days: 14,
+            review: {
+              engine: 'deterministic',
+              window_days: 14,
+              generated_at: '2026-12-08T12:15:00+00:00',
+              headline: '14D trend: -0.9kg fat loss on track',
+              status: { level: 'green', label: 'On Track', summary: 'Strong 14D adherence.' },
+              actions: { keep: 'Daily whole-food breakfast', add: '1 extra fish serving', dial_back: 'No back-off needed' },
+              pillars: {
+                food: '14d avg 2,380 kcal',
+                training: '6/6 strength days, avg HR 132 bpm',
+                recovery: 'Sleep avg 82/100',
+                trajectory: '-0.9kg over 14d'
+              },
+              highlights: ['6/6 strength days'],
+              next_week_focus: ['Stay consistent'],
+              metrics_snapshot: { generated_date: today14Iso }
+            }
+          }), { status: 200 });
+        }
+        return makeMockResponse(JSON.stringify({ success: true }), { status: 200 });
+      });
+      try {
+        app14.ctx.renderTodayTrainingRecommendations();
+        app14.ctx.setCoachReviewWindow(14);
+        await flushMicrotasks();
+        assert.strictEqual(app14.ctx.getCoachReviewWindow(), 14, 'Window toggle must switch to 14');
+        assert(seenUrls.some(r => r.url.includes('/api/coach/weekly-review?window_days=14')), `Expected GET ?window_days=14, saw: ${JSON.stringify(seenUrls)}`);
+        const slot14Html = app14.document.getElementById('todayCoachAssessmentSlot').innerHTML;
+        assert(slot14Html.includes('14D trend: -0.9kg fat loss on track') && slot14Html.includes('4-Pillar Evidence (14D)'), `14D toggle must render 14D review: ${slot14Html}`);
+        assert(app14.localStorage.getItem('pulse_weekly_coach_review_14d'), '14D review must persist separately from 7D cache');
+      } finally {
+        app14.localStorage.clear();
+        app14.cleanupTimers();
+      }
+
+      app.localStorage.clear();
+      app.eval('window.BAKED_LIVE_STATE.session_history = []; recentActivitiesData = []; if (window.BAKED_LIVE_STATE.garmin) window.BAKED_LIVE_STATE.garmin.today_activities = [];');
+      console.log('PASS [44] v6.28 Unified Overall Coach Assessment on Today Tab (7D/14D Toggle & 4-Pillar Evidence)');
     }
   } finally {
     app.cleanupTimers();

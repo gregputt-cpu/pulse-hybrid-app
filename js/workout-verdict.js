@@ -4618,9 +4618,9 @@ ${habitItems.map(h => {
 </div>
 </div>
 
+<div id="todayCoachAssessmentSlot" style="margin-bottom:12px;"></div>
           ${typeof renderTomorrowPreviewCard === 'function' ? renderTomorrowPreviewCard(completed) : ''}
           ${elephantAccordionHtml}
-          ${weeklyExecutiveBriefHtml}
         `;
       } else if (completed) {
         const proteinTarget = (window.BAKED_LIVE_STATE?.nutrition?.protein_target_g) || 200;
@@ -4698,9 +4698,9 @@ ${habitItems.map(h => {
 </div>
 </div>
 
+<div id="todayCoachAssessmentSlot" style="margin-bottom:12px;"></div>
           ${typeof renderTomorrowPreviewCard === 'function' ? renderTomorrowPreviewCard(completed) : ''}
           ${elephantAccordionHtml}
-          ${weeklyExecutiveBriefHtml}
         `;
       } else {
         // NOT completed
@@ -4752,9 +4752,12 @@ ${habitItems.map(h => {
             ${ctaButtonsHtml}
 </div>
 
+<div id="todayCoachAssessmentSlot" style="margin-bottom:12px;"></div>
           ${elephantAccordionHtml}
-          ${weeklyExecutiveBriefHtml}
         `;
+      }
+      if (typeof renderWeeklyCoachReviewCard === 'function') {
+        try { renderWeeklyCoachReviewCard(); } catch(e) {}
       }
     }
 

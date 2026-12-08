@@ -2940,19 +2940,65 @@ ${sugarNudgeHtml}
     }
 
     const WEEKLY_COACH_LS_KEY = 'pulse_weekly_coach_review';
+    const WEEKLY_COACH_14D_LS_KEY = 'pulse_weekly_coach_review_14d';
+    const COACH_WINDOW_LS_KEY = 'pulse_coach_review_window';
     let _coachReviewInFlight = false;
     let _coachReviewHydrated = false;
+    const _coachAutoGenAttempted = { 7: false, 14: false };
 
-    function _readCachedWeeklyCoachReview() {
-      if (typeof window !== 'undefined' && window._cachedWeeklyCoachReview) {
-        return window._cachedWeeklyCoachReview;
+    function getCoachReviewWindow() {
+      if (typeof window !== 'undefined' && (window._coachReviewWindow === 7 || window._coachReviewWindow === 14)) {
+        return window._coachReviewWindow;
       }
       try {
-        const raw = localStorage.getItem(WEEKLY_COACH_LS_KEY);
+        const raw = Number(localStorage.getItem(COACH_WINDOW_LS_KEY));
+        if (raw === 14) return 14;
+      } catch (e) {}
+      return 7;
+    }
+
+    function _coachLsKey(winDays) {
+      return Number(winDays) === 14 ? WEEKLY_COACH_14D_LS_KEY : WEEKLY_COACH_LS_KEY;
+    }
+
+    function _saveCachedCoachReview(rev, winOpt = null) {
+      if (!rev || typeof rev !== 'object' || !rev.headline) return;
+      const win = (winOpt === 14 || Number(rev.window_days) === 14) ? 14 : 7;
+      rev.window_days = win;
+      if (typeof window !== 'undefined') {
+        if (!window._cachedCoachReviews || typeof window._cachedCoachReviews !== 'object') {
+          window._cachedCoachReviews = {};
+        }
+        window._cachedCoachReviews[win] = rev;
+        if (win === 7) window._cachedWeeklyCoachReview = rev;
+      }
+      try {
+        localStorage.setItem(_coachLsKey(win), JSON.stringify(rev));
+      } catch (e) {}
+    }
+
+    function _readCachedWeeklyCoachReview(winOpt = null) {
+      const win = (winOpt === 7 || winOpt === 14) ? winOpt : getCoachReviewWindow();
+      if (typeof window !== 'undefined') {
+        if (window._cachedCoachReviews && window._cachedCoachReviews[win]) {
+          return window._cachedCoachReviews[win];
+        }
+        if (win === 7 && window._cachedWeeklyCoachReview) {
+          return window._cachedWeeklyCoachReview;
+        }
+      }
+      try {
+        const raw = localStorage.getItem(_coachLsKey(win));
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object' && parsed.headline) {
-            if (typeof window !== 'undefined') window._cachedWeeklyCoachReview = parsed;
+            if (typeof window !== 'undefined') {
+              if (!window._cachedCoachReviews || typeof window._cachedCoachReviews !== 'object') {
+                window._cachedCoachReviews = {};
+              }
+              window._cachedCoachReviews[win] = parsed;
+              if (win === 7) window._cachedWeeklyCoachReview = parsed;
+            }
             return parsed;
           }
         }
@@ -2960,22 +3006,36 @@ ${sugarNudgeHtml}
       return null;
     }
 
-    function renderWeeklyCoachReviewCard(reviewOpt = null) {
-      const card = document.getElementById('weeklyCoachReviewCard');
-      if (!card) return;
+    function _buildOverallCoachAssessmentHtml(review, opts = {}) {
       const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
-      const review = reviewOpt || _readCachedWeeklyCoachReview();
+      const win = Number(opts.windowDays) === 14 ? 14 : 7;
+      const isTodaySlot = Boolean(opts.isTodaySlot);
+      const refreshBtnId = isTodaySlot ? 'btnGenTodayCoachReview' : 'btnGenCoachReview';
+      const titleText = isTodaySlot ? 'Overall Coach Assessment' : 'Weekly Coach Review';
+
+      const pillBase = 'padding:3px 8px; font-size:10px; font-weight:800; border-radius:6px; border:1px solid rgba(255,255,255,0.14); cursor:pointer; line-height:1.2;';
+      const pillActive7 = win === 7 ? 'background:var(--primary); color:#000; border-color:var(--primary);' : 'background:rgba(255,255,255,0.05); color:var(--text-secondary);';
+      const pillActive14 = win === 14 ? 'background:var(--primary); color:#000; border-color:var(--primary);' : 'background:rgba(255,255,255,0.05); color:var(--text-secondary);';
+      const windowToggleHtml = `
+<div style="display:inline-flex; gap:4px; align-items:center;" role="group" aria-label="Coach assessment window">
+<button type="button" id="${isTodaySlot ? 'btnTodayCoach7d' : 'btnBodyCoach7d'}" onclick="setCoachReviewWindow(7)" style="${pillBase} ${pillActive7}">7D</button>
+<button type="button" id="${isTodaySlot ? 'btnTodayCoach14d' : 'btnBodyCoach14d'}" onclick="setCoachReviewWindow(14)" style="${pillBase} ${pillActive14}">14D</button>
+</div>`;
 
       if (!review || !Array.isArray(review.highlights)) {
-        card.innerHTML = `
+        return `
+<div class="card" style="padding:14px; background:var(--surface-card, #14161e); border:1px solid rgba(0,229,255,0.24); border-radius:12px;">
 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
 <div>
-<strong style="font-size:12.5px; color:#fff;">🧠 Weekly AI Coach Review</strong>
-<div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Synthesizes 7d scale, strength PRs, biometrics, calories &amp; guardrails</div>
+<strong style="font-size:12.5px; color:#fff;">🧠 ${titleText} (${win}D)</strong>
+<div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Synthesizes ${win}d food quality &amp; staples, HR intensity, sleep, Body Battery &amp; goal pace</div>
 </div>
-<button type="button" id="btnGenCoachReview" onclick="generateWeeklyCoachReview(true)" class="header-pill-btn" style="font-size:11px; padding:5px 10px; background:rgba(0,229,255,0.14); border:1px solid rgba(0,229,255,0.4); color:var(--primary); font-weight:800; cursor:pointer; white-space:nowrap;">⚡ Generate Brief</button>
+<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            ${windowToggleHtml}
+<button type="button" id="${refreshBtnId}" onclick="generateWeeklyCoachReview(true, ${win})" class="header-pill-btn" style="font-size:11px; padding:5px 10px; background:rgba(0,229,255,0.14); border:1px solid rgba(0,229,255,0.4); color:var(--primary); font-weight:800; cursor:pointer; white-space:nowrap;">⚡ Assess ${win}D</button>
+</div>
+</div>
 </div>`;
-        return;
       }
 
       let dateNote = '';
@@ -2986,64 +3046,190 @@ ${sugarNudgeHtml}
         } catch (e) {}
       }
       const engineBadge = review.engine === 'gemini' ? 'AI COACH' : 'DATA BRIEF';
+      const statusObj = (review.status && typeof review.status === 'object') ? review.status : {};
+      const statusLvl = String(statusObj.level || 'green').toLowerCase();
+      const statusPalette = statusLvl === 'red'
+        ? { dot: '🔴', color: '#f87171', bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.38)' }
+        : (statusLvl === 'amber'
+            ? { dot: '🟡', color: '#fbbf24', bg: 'rgba(245,158,11,0.14)', border: 'rgba(245,158,11,0.38)' }
+            : { dot: '🟢', color: '#34d399', bg: 'rgba(16,185,129,0.14)', border: 'rgba(16,185,129,0.38)' });
+      const statusLabel = statusObj.label || (statusLvl === 'red' ? 'Back Off 48h' : (statusLvl === 'amber' ? 'Watch Load' : 'On Track'));
+      const statusSummary = statusObj.summary || '';
 
-      card.innerHTML = `
-<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-<strong style="font-size:12.5px; color:#fff;">🧠 Weekly Coach Review</strong>
-<span style="font-size:9.5px; font-weight:800; color:var(--primary); background:rgba(0,229,255,0.14); border:1px solid rgba(0,229,255,0.35); padding:1px 6px; border-radius:4px;">${engineBadge}${dateNote ? ` • ${esc(dateNote)}` : ''}</span>
-</div>
-<button type="button" id="btnGenCoachReview" onclick="generateWeeklyCoachReview(true)" class="header-pill-btn" style="font-size:10.5px; padding:4px 9px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:var(--text-secondary); cursor:pointer;">↻ Refresh</button>
-</div>
-<div style="font-size:13px; font-weight:800; color:var(--cyan); margin-top:7px;">${esc(review.headline)}</div>
-<ul style="margin:7px 0 0 16px; padding:0; display:flex; flex-direction:column; gap:4px; font-size:11.5px; color:#e2e8f0; line-height:1.4;">
-${review.highlights.map(h => `<li>${esc(h)}</li>`).join('')}
-</ul>
-${Array.isArray(review.next_week_focus) && review.next_week_focus.length ? `
+      const actionsObj = (review.actions && typeof review.actions === 'object') ? review.actions : {};
+      const legacyFocus = Array.isArray(review.next_week_focus) ? review.next_week_focus : [];
+      const keepTxt = actionsObj.keep || (review.highlights && review.highlights[0]) || '';
+      const addTxt = actionsObj.add || legacyFocus[0] || '';
+      const dialBackTxt = actionsObj.dial_back || legacyFocus[1] || '';
+
+      const pillarsObj = (review.pillars && typeof review.pillars === 'object') ? review.pillars : {};
+      const pillarFood = pillarsObj.food || '';
+      const pillarTraining = pillarsObj.training || '';
+      const pillarRecovery = pillarsObj.recovery || '';
+      const pillarTrajectory = pillarsObj.trajectory || '';
+      const hasFourPillars = Boolean(pillarFood || pillarTraining || pillarRecovery || pillarTrajectory);
+
+      const actionRowsHtml = `
+<div style="margin-top:9px; display:flex; flex-direction:column; gap:5px;">
+          ${keepTxt ? `<div style="font-size:11.5px; color:#d1fae5; background:rgba(16,185,129,0.09); border:1px solid rgba(16,185,129,0.24); border-radius:7px; padding:6px 9px; line-height:1.4;"><strong style="color:#34d399;">✅ Keep:</strong> ${esc(keepTxt)}</div>` : ''}
+          ${addTxt ? `<div style="font-size:11.5px; color:#e0f2fe; background:rgba(0,229,255,0.08); border:1px solid rgba(0,229,255,0.24); border-radius:7px; padding:6px 9px; line-height:1.4;"><strong style="color:var(--cyan);">➕ Add / Tweak:</strong> ${esc(addTxt)}</div>` : ''}
+          ${dialBackTxt ? `<div style="font-size:11.5px; color:#fef3c7; background:rgba(245,158,11,0.09); border:1px solid rgba(245,158,11,0.25); border-radius:7px; padding:6px 9px; line-height:1.4;"><strong style="color:#fbbf24;">➖ Dial Back:</strong> ${esc(dialBackTxt)}</div>` : ''}
+</div>`;
+
+      const evidenceHtml = hasFourPillars
+        ? `
+<div style="padding:9px 11px; border-top:1px solid rgba(255,255,255,0.06); display:flex; flex-direction:column; gap:6px; font-size:11px; color:#cbd5e1; line-height:1.45;">
+            ${pillarFood ? `<div><strong style="color:#fff;">🥗 Food &amp; Macros:</strong> ${esc(pillarFood)}</div>` : ''}
+            ${pillarTraining ? `<div><strong style="color:#fff;">🏋️ Training &amp; HR:</strong> ${esc(pillarTraining)}</div>` : ''}
+            ${pillarRecovery ? `<div><strong style="color:#fff;">😴 Sleep &amp; Recovery:</strong> ${esc(pillarRecovery)}</div>` : ''}
+            ${pillarTrajectory ? `<div><strong style="color:#fff;">🎯 Goal Trajectory:</strong> ${esc(pillarTrajectory)}</div>` : ''}
+</div>`
+        : `
+<ul style="margin:0; padding:9px 12px 9px 26px; border-top:1px solid rgba(255,255,255,0.06); display:flex; flex-direction:column; gap:4px; font-size:11px; color:#e2e8f0; line-height:1.4;">
+            ${review.highlights.map(h => `<li>${esc(h)}</li>`).join('')}
+</ul>`;
+
+      const nextWeekSection = (!isTodaySlot && legacyFocus.length)
+        ? `
 <div style="margin-top:8px; padding:7px 9px; border-radius:8px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);">
 <div style="font-size:10px; font-weight:800; color:#34d399; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:3px;">Next Week Focus</div>
-${review.next_week_focus.map(f => `<div style="font-size:11px; color:#d1fae5; line-height:1.35;">➔ ${esc(f)}</div>`).join('')}
-</div>` : ''}
+            ${legacyFocus.map(f => `<div style="font-size:11px; color:#d1fae5; line-height:1.35;">➔ ${esc(f)}</div>`).join('')}
+</div>`
+        : '';
+
+      const outerWrapOpen = isTodaySlot
+        ? `<div class="card" style="padding:14px; background:linear-gradient(180deg, rgba(20,24,36,0.96), rgba(14,17,26,0.98)); border:1px solid ${statusPalette.border}; border-radius:12px; box-shadow:0 4px 18px rgba(0,0,0,0.32);">`
+        : '';
+      const outerWrapClose = isTodaySlot ? '</div>' : '';
+
+      return `
+        ${outerWrapOpen}
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+<strong style="font-size:12.5px; color:#fff;">🧠 ${titleText}</strong>
+<span style="font-size:9.5px; font-weight:800; color:${statusPalette.color}; background:${statusPalette.bg}; border:1px solid ${statusPalette.border}; padding:2px 7px; border-radius:5px;">${statusPalette.dot} ${esc(statusLabel)}</span>
+<span style="font-size:9.5px; font-weight:800; color:var(--primary); background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.3); padding:2px 6px; border-radius:4px;">${engineBadge}${dateNote ? ` • ${esc(dateNote)}` : ''}</span>
+</div>
+<div style="display:flex; align-items:center; gap:5px;">
+            ${windowToggleHtml}
+<button type="button" id="${refreshBtnId}" onclick="generateWeeklyCoachReview(true, ${win})" class="header-pill-btn" style="font-size:10.5px; padding:3px 8px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:var(--text-secondary); cursor:pointer;" title="Refresh assessment">↻</button>
+</div>
+</div>
+<div style="font-size:13px; font-weight:800; color:#fff; margin-top:8px;">${esc(review.headline)}</div>
+        ${statusSummary ? `<div style="font-size:11.5px; color:#cbd5e1; line-height:1.4; margin-top:3px;">${esc(statusSummary)}</div>` : ''}
+        ${actionRowsHtml}
+        ${nextWeekSection}
+<details data-details-key="${isTodaySlot ? 'today_coach_pillars' : 'body_coach_pillars'}" style="margin-top:9px; background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.07); border-radius:8px; overflow:hidden;">
+<summary style="font-size:10.5px; font-weight:800; color:var(--cyan); padding:7px 10px; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+<span>📊 4-Pillar Evidence (${win}D): Food, Training/HR, Sleep &amp; Goal</span>
+<span style="color:var(--text-muted);">▾</span>
+</summary>
+          ${evidenceHtml}
+</details>
+        ${outerWrapClose}
       `;
     }
 
-    async function generateWeeklyCoachReview(force = false) {
+    function setCoachReviewWindow(days) {
+      const win = Number(days) === 14 ? 14 : 7;
+      if (typeof window !== 'undefined') window._coachReviewWindow = win;
+      try { localStorage.setItem(COACH_WINDOW_LS_KEY, String(win)); } catch (e) {}
+      const cached = _readCachedWeeklyCoachReview(win);
+      renderWeeklyCoachReviewCard(cached);
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
+      const genDate = cached && cached.metrics_snapshot ? cached.metrics_snapshot.generated_date : '';
+      if (!cached || !cached.actions || !cached.pillars || (todayIso && genDate && genDate !== todayIso)) {
+        if (typeof generateWeeklyCoachReview === 'function') {
+          try { generateWeeklyCoachReview(false, win); } catch (e) {}
+        }
+      }
+      return win;
+    }
+
+    function renderWeeklyCoachReviewCard(reviewOpt = null) {
+      const win = (reviewOpt && (Number(reviewOpt.window_days) === 7 || Number(reviewOpt.window_days) === 14))
+        ? Number(reviewOpt.window_days)
+        : getCoachReviewWindow();
+      const review = reviewOpt || _readCachedWeeklyCoachReview(win);
+
+      const todaySlot = document.getElementById('todayCoachAssessmentSlot');
+      if (todaySlot) {
+        todaySlot.innerHTML = _buildOverallCoachAssessmentHtml(review, { windowDays: win, isTodaySlot: true });
+      }
+      const bodyCard = document.getElementById('weeklyCoachReviewCard');
+      if (bodyCard) {
+        bodyCard.innerHTML = _buildOverallCoachAssessmentHtml(review, { windowDays: win, isTodaySlot: false });
+      }
+    }
+
+    async function generateWeeklyCoachReview(force = false, windowDaysOpt = null) {
+      const win = (Number(windowDaysOpt) === 14 || (!windowDaysOpt && getCoachReviewWindow() === 14)) ? 14 : 7;
       if (_coachReviewInFlight) return null;
       _coachReviewInFlight = true;
-      const btn = typeof document !== 'undefined' ? document.getElementById('btnGenCoachReview') : null;
-      if (btn) {
-        btn.disabled = true;
-        btn.innerText = '⏳ Reviewing...';
+      for (const btnId of ['btnGenTodayCoachReview', 'btnGenCoachReview']) {
+        const b = typeof document !== 'undefined' ? document.getElementById(btnId) : null;
+        if (b) {
+          b.disabled = true;
+          b.innerText = force ? '⏳ Assessing...' : '⏳...';
+        }
       }
       try {
         const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
-        const res = await fetcher('/api/coach/weekly-review', {
+        const url = force ? '/api/coach/weekly-review' : `/api/coach/weekly-review?window_days=${win}`;
+        const res = await fetcher(url, {
           method: force ? 'POST' : 'GET',
           headers: force ? { 'Content-Type': 'application/json' } : undefined,
-          body: force ? '{}' : undefined,
+          body: force ? JSON.stringify({ window_days: win }) : undefined,
           timeoutMs: 18000,
           promptAuthOn401: Boolean(force)
         });
         if (!res || !res.ok) {
-          if (force && typeof showToast === 'function') showToast('⚠️ Could not generate weekly review');
+          if (force && typeof showToast === 'function') showToast('⚠️ Could not generate coach assessment');
           return null;
         }
         const data = await res.json();
-        const rev = data && data.review ? data.review : null;
+        let rev = data && data.review ? data.review : null;
+
+        // If GET returned empty/stale/legacy review and we haven't auto-generated this window yet, POST silently once
+        const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
+        const genDate = rev && rev.metrics_snapshot ? rev.metrics_snapshot.generated_date : '';
+        const needsFreshPost = !force && !_coachAutoGenAttempted[win] && (
+          !rev || !rev.actions || !rev.pillars || (todayIso && genDate && genDate !== todayIso)
+        );
+        if (needsFreshPost) {
+          _coachAutoGenAttempted[win] = true;
+          try {
+            const postRes = await fetcher('/api/coach/weekly-review', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ window_days: win }),
+              timeoutMs: 18000,
+              promptAuthOn401: false
+            });
+            if (postRes && postRes.ok) {
+              const postData = await postRes.json();
+              if (postData && postData.review && postData.review.headline) {
+                rev = postData.review;
+              }
+            }
+          } catch (e) {}
+        }
+
         if (rev && rev.headline) {
-          if (typeof window !== 'undefined') window._cachedWeeklyCoachReview = rev;
-          try { localStorage.setItem(WEEKLY_COACH_LS_KEY, JSON.stringify(rev)); } catch (e) {}
+          _saveCachedCoachReview(rev, win);
           renderWeeklyCoachReviewCard(rev);
-          if (force && typeof showToast === 'function') showToast('🧠 Weekly Coach Review updated');
+          if (force && typeof showToast === 'function') showToast(`🧠 ${win}D Coach Assessment updated`);
         }
         return rev;
       } catch (e) {
-        if (force && typeof showToast === 'function') showToast('⚠️ Offline — cached review preserved');
+        if (force && typeof showToast === 'function') showToast('⚠️ Offline — cached assessment preserved');
         return null;
       } finally {
         _coachReviewInFlight = false;
-        const b2 = typeof document !== 'undefined' ? document.getElementById('btnGenCoachReview') : null;
-        if (b2) b2.disabled = false;
+        for (const btnId of ['btnGenTodayCoachReview', 'btnGenCoachReview']) {
+          const b2 = typeof document !== 'undefined' ? document.getElementById(btnId) : null;
+          if (b2) b2.disabled = false;
+        }
       }
     }
 
@@ -3303,6 +3489,8 @@ ${review.next_week_focus.map(f => `<div style="font-size:11px; color:#d1fae5; li
       window.renderRecompSprintCard = renderRecompSprintCard;
       window.renderWeeklyCoachReviewCard = renderWeeklyCoachReviewCard;
       window.generateWeeklyCoachReview = generateWeeklyCoachReview;
+      window.getCoachReviewWindow = getCoachReviewWindow;
+      window.setCoachReviewWindow = setCoachReviewWindow;
       window.renderAdaptiveTdeeCard = renderAdaptiveTdeeCard;
       window.renderAcwrDeloadCard = renderAcwrDeloadCard;
       window.downloadPulseBackup = downloadPulseBackup;
@@ -3933,9 +4121,13 @@ ${review.next_week_focus.map(f => `<div style="font-size:11px; color:#d1fae5; li
       if (typeof renderWeeklyCoachReviewCard === 'function') {
         try { renderWeeklyCoachReviewCard(); } catch (e) {}
       }
-      if (!_coachReviewHydrated && !_readCachedWeeklyCoachReview() && typeof generateWeeklyCoachReview === 'function') {
+      const _curWinCoach = (typeof getCoachReviewWindow === 'function') ? getCoachReviewWindow() : 7;
+      const _cachedCoach = _readCachedWeeklyCoachReview(_curWinCoach);
+      const _todayCoachIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
+      const _cachedGenDate = _cachedCoach && _cachedCoach.metrics_snapshot ? _cachedCoach.metrics_snapshot.generated_date : '';
+      if (!_coachReviewHydrated && (!_cachedCoach || !_cachedCoach.actions || !_cachedCoach.pillars || (_todayCoachIso && _cachedGenDate !== _todayCoachIso)) && typeof generateWeeklyCoachReview === 'function') {
         _coachReviewHydrated = true;
-        try { generateWeeklyCoachReview(false); } catch (e) {}
+        try { generateWeeklyCoachReview(false, _curWinCoach); } catch (e) {}
       }
       try { fetchAnalyticsSummary(false); } catch (e) { console.warn('[Telemetry] fetchAnalyticsSummary notice:', e); }
       if (typeof renderRenphoTrendChart === 'function') {

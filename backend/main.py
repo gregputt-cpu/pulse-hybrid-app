@@ -2255,15 +2255,17 @@ def get_diagnostics_history(limit: int = 10):
 
 
 @app.get("/api/coach/weekly-review")
-def get_weekly_coach_review():
+def get_weekly_coach_review(window_days: int = 7):
+    win = coach_review._normalize_window_days(window_days)
     return {
         "success": True,
-        "review": coach_review.get_cached_weekly_coach_review(db),
+        "window_days": win,
+        "review": coach_review.get_cached_weekly_coach_review(db, window_days=win),
     }
 
 
 @app.post("/api/coach/weekly-review")
-def create_weekly_coach_review(request: Request):
+async def create_weekly_coach_review(request: Request):
     key = _diagnostics_rate_key(request)
     now_ts = time.time()
     with _DIAGNOSTICS_RATE_LOCK:
@@ -2279,9 +2281,19 @@ def create_weekly_coach_review(request: Request):
             )
         bucket.append(now_ts)
 
+    win = 7
+    try:
+        raw_body = await request.body()
+        if raw_body:
+            parsed_body = json.loads(raw_body.decode("utf-8"))
+            if isinstance(parsed_body, dict) and parsed_body.get("window_days") is not None:
+                win = coach_review._normalize_window_days(parsed_body.get("window_days"))
+    except Exception:
+        win = 7
+
     live_state = load_live_state()
-    review = coach_review.generate_weekly_coach_review(live_state, db_module=db)
-    return {"success": True, "review": review}
+    review = coach_review.generate_weekly_coach_review(live_state, db_module=db, window_days=win)
+    return {"success": True, "window_days": win, "review": review}
 
 
 @app.post("/api/diagnostics/{assessment_id}/apply")
