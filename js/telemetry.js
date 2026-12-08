@@ -3097,6 +3097,14 @@ ${sugarNudgeHtml}
 </div>`
         : '';
 
+      const scaleCtx = (review.scale_context && typeof review.scale_context === 'object') ? review.scale_context : null;
+      const scaleContextHtml = (scaleCtx && scaleCtx.is_spike && scaleCtx.explanation)
+        ? `
+<div id="${isTodaySlot ? 'todayCoachScaleNote' : 'bodyCoachScaleNote'}" style="margin-top:8px; padding:7px 9px; border-radius:8px; background:rgba(56,189,248,0.10); border:1px solid rgba(56,189,248,0.34); font-size:11.5px; color:#e0f2fe; line-height:1.4;">
+<strong style="color:#38bdf8;">💧 Scale Context:</strong> ${esc(scaleCtx.explanation)}
+</div>`
+        : '';
+
       const outerWrapOpen = isTodaySlot
         ? `<div class="card" style="padding:14px; background:linear-gradient(180deg, rgba(20,24,36,0.96), rgba(14,17,26,0.98)); border:1px solid ${statusPalette.border}; border-radius:12px; box-shadow:0 4px 18px rgba(0,0,0,0.32);">`
         : '';
@@ -3117,6 +3125,7 @@ ${sugarNudgeHtml}
 </div>
 <div style="font-size:13px; font-weight:800; color:#fff; margin-top:8px;">${esc(review.headline)}</div>
         ${statusSummary ? `<div style="font-size:11.5px; color:#cbd5e1; line-height:1.4; margin-top:3px;">${esc(statusSummary)}</div>` : ''}
+        ${scaleContextHtml}
         ${actionRowsHtml}
         ${nextWeekSection}
 <details data-details-key="${isTodaySlot ? 'today_coach_pillars' : 'body_coach_pillars'}" style="margin-top:9px; background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.07); border-radius:8px; overflow:hidden;">
@@ -3138,7 +3147,7 @@ ${sugarNudgeHtml}
       renderWeeklyCoachReviewCard(cached);
       const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
       const genDate = cached && cached.metrics_snapshot ? cached.metrics_snapshot.generated_date : '';
-      if (!cached || !cached.actions || !cached.pillars || (todayIso && genDate && genDate !== todayIso)) {
+      if (!cached || !cached.actions || !cached.pillars || !cached.scale_context || (todayIso && genDate && genDate !== todayIso)) {
         if (typeof generateWeeklyCoachReview === 'function') {
           try { generateWeeklyCoachReview(false, win); } catch (e) {}
         }
@@ -3194,7 +3203,7 @@ ${sugarNudgeHtml}
         const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
         const genDate = rev && rev.metrics_snapshot ? rev.metrics_snapshot.generated_date : '';
         const needsFreshPost = !force && !_coachAutoGenAttempted[win] && (
-          !rev || !rev.actions || !rev.pillars || (todayIso && genDate && genDate !== todayIso)
+          !rev || !rev.actions || !rev.pillars || !rev.scale_context || (todayIso && genDate && genDate !== todayIso)
         );
         if (needsFreshPost) {
           _coachAutoGenAttempted[win] = true;
@@ -4125,7 +4134,7 @@ ${sugarNudgeHtml}
       const _cachedCoach = _readCachedWeeklyCoachReview(_curWinCoach);
       const _todayCoachIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
       const _cachedGenDate = _cachedCoach && _cachedCoach.metrics_snapshot ? _cachedCoach.metrics_snapshot.generated_date : '';
-      if (!_coachReviewHydrated && (!_cachedCoach || !_cachedCoach.actions || !_cachedCoach.pillars || (_todayCoachIso && _cachedGenDate !== _todayCoachIso)) && typeof generateWeeklyCoachReview === 'function') {
+      if (!_coachReviewHydrated && (!_cachedCoach || !_cachedCoach.actions || !_cachedCoach.pillars || !_cachedCoach.scale_context || (_todayCoachIso && _cachedGenDate !== _todayCoachIso)) && typeof generateWeeklyCoachReview === 'function') {
         _coachReviewHydrated = true;
         try { generateWeeklyCoachReview(false, _curWinCoach); } catch (e) {}
       }

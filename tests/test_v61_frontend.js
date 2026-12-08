@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.28`), `index.html missing ./${s}?v=6.28`);
+        assert(indexHtml.includes(`./${s}?v=6.29`), `index.html missing ./${s}?v=6.29`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.28'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.28'), 'index.html boot splash must display v6.28');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.28'), 'index.html Settings modal must display v6.28');
+      assert(indexHtml.includes('./css/styles.css?v=6.29'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.29'), 'index.html boot splash must display v6.29');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.29'), 'index.html Settings modal must display v6.29');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.28-20261208');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.29-20261208');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.28-20261208');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.29-20261208');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4352,6 +4352,7 @@ async function runAllTests() {
                 recovery: 'Sleep avg 82/100',
                 trajectory: '-0.9kg over 14d'
               },
+              scale_context: { is_spike: false, explanation: '' },
               highlights: ['6/6 strength days'],
               next_week_focus: ['Stay consistent'],
               metrics_snapshot: { generated_date: today14Iso }
@@ -4377,6 +4378,53 @@ async function runAllTests() {
       app.localStorage.clear();
       app.eval('window.BAKED_LIVE_STATE.session_history = []; recentActivitiesData = []; if (window.BAKED_LIVE_STATE.garmin) window.BAKED_LIVE_STATE.garmin.today_activities = [];');
       console.log('PASS [44] v6.28 Unified Overall Coach Assessment on Today Tab (7D/14D Toggle & 4-Pillar Evidence)');
+    }
+
+    // [45] v6.29 Overnight Scale-Spike Context Callout in Overall Coach Assessment
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      app.ctx.renderTodayTrainingRecommendations();
+
+      const spikeReview = {
+        engine: 'deterministic',
+        window_days: 7,
+        generated_at: '2026-12-08T15:00:00+00:00',
+        headline: '97.6kg (17.2% BF) — 2.9kg fat left to 15.0% target',
+        status: { level: 'green', label: 'On Track', summary: 'Strong 7D execution.' },
+        actions: { keep: 'Whole foods', add: 'Oily fish', dial_back: 'No back-off needed' },
+        pillars: {
+          food: '7d avg 2,420 kcal',
+          training: '3/3 strength days',
+          recovery: 'Sleep avg 81/100',
+          trajectory: 'Scale 97.6kg'
+        },
+        scale_context: {
+          is_spike: true,
+          overnight_delta_kg: 0.7,
+          culprit_foods: ['Spinach & Ricotta Tortellini 250g'],
+          explanation: 'Scale is +0.7kg overnight (97.6kg vs 96.9kg) — likely temporary water & glycogen retention from yesterday\'s higher carbs (295g, incl. Spinach & Ricotta Tortellini 250g) <img src=x onerror=alert(1)>, not fat gain.'
+        },
+        highlights: ['3/3 strength days'],
+        next_week_focus: ['Stay consistent'],
+        metrics_snapshot: { generated_date: app.ctx.getLocalDateStr() }
+      };
+      app.ctx.renderWeeklyCoachReviewCard(spikeReview);
+      const spikeHtml = app.document.getElementById('todayCoachAssessmentSlot').innerHTML;
+      assert(spikeHtml.includes('id="todayCoachScaleNote"'), 'Spike review must render #todayCoachScaleNote');
+      assert(spikeHtml.includes('💧 Scale Context:') && spikeHtml.includes('Spinach &amp; Ricotta Tortellini 250g'), `Missing Scale Context content: ${spikeHtml}`);
+      assert.strictEqual(spikeHtml.includes('<img '), false, 'Scale Context note must HTML-escape hostile tags');
+
+      // Non-spike review must NOT render #todayCoachScaleNote
+      const calmReview = Object.assign({}, spikeReview, {
+        scale_context: { is_spike: false, overnight_delta_kg: 0.1, explanation: '' }
+      });
+      app.ctx.renderWeeklyCoachReviewCard(calmReview);
+      const calmHtml = app.document.getElementById('todayCoachAssessmentSlot').innerHTML;
+      assert.strictEqual(calmHtml.includes('id="todayCoachScaleNote"'), false, 'Non-spike review must NOT render #todayCoachScaleNote');
+
+      app.localStorage.clear();
+      console.log('PASS [45] v6.29 Overnight Scale-Spike Context Callout in Overall Coach Assessment');
     }
   } finally {
     app.cleanupTimers();

@@ -3,7 +3,7 @@ import logging
 import os
 import re
 from contextlib import closing
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 import analytics_service
@@ -29,6 +29,225 @@ _PROCESSED_RX = re.compile(
     r"flap\s*jack|protein bar|cheese bar|\bbar\b|whey|isolate|powder|shake|cookie|brownie|crisp|sweet|candy|chocolate|syrup|sauce|noodle|processed",
     re.IGNORECASE,
 )
+_STARCHY_GLYCOGEN_RX = re.compile(
+    r"pasta|ravioli|tortellini|gnocchi|lasagn|rice|noodle|bread|bagel|pizza|potato|chips|fries|oats|porridge|wrap|tortilla|couscous|cereal",
+    re.IGNORECASE,
+)
+_SALTY_FOOD_RX = re.compile(
+    r"ricotta|cheese|feta|halloumi|parmesan|pasta|ravioli|tortellini|soy sauce|teriyaki|bacon|ham|sausage|cured|pizza|takeaway|soup|stock|pickle|olives|crisps|noodle",
+    re.IGNORECASE,
+)
+
+
+def _analyze_scale_spike_context(
+    recent_r: List[Dict[str, Any]],
+    renpho: Dict[str, Any],
+    weight_kg: Optional[float],
+    today_d: date,
+    mnd_days: List[Dict[str, Any]],
+    nutrition_rows: List[Dict[str, Any]],
+    avg_carbs: Optional[int],
+    active_kcal_by_date: Dict[str, float],
+    strength_dates: Any,
+) -> Dict[str, Any]:
+    by_date: Dict[str, float] = {}
+    for r in (recent_r or []):
+        d_s = str(r.get("date_str") or "")[:10]
+        w_v = analytics_service._finite_float(r.get("weight_kg"))
+        if len(d_s) == 10 and w_v is not None:
+            by_date[d_s] = float(w_v)
+
+    if weight_kg is not None:
+        live_ts = renpho.get("weight_synced_at") or renpho.get("last_synced") if isinstance(renpho, dict) else None
+        live_dt = parse_uk_ts(live_ts) if live_ts else None
+        live_d = live_dt.date().isoformat() if live_dt is not None else (today_d.isoformat() if not by_date else None)
+        if live_d:
+            by_date[live_d] = float(weight_kg)
+
+    daily_weights = sorted(by_date.items())
+    if len(daily_weights) < 2:
+        return {
+            "is_spike": False,
+            "latest_weight_kg": round(weight_kg, 2) if weight_kg is not None else None,
+            "overnight_delta_kg": None,
+            "vs_7d_avg_kg": None,
+            "drivers": [],
+            "culprit_foods": [],
+            "explanation": "",
+        }
+
+    latest_date_s, latest_w = daily_weights[-1]
+    prev_date_s, prev_w = daily_weights[-2]
+    try:
+        latest_dt = date.fromisoformat(latest_date_s)
+        prev_dt = date.fromisoformat(prev_date_s)
+    except ValueError:
+        return {
+            "is_spike": False,
+            "latest_weight_kg": round(latest_w, 2),
+            "overnight_delta_kg": None,
+            "vs_7d_avg_kg": None,
+            "drivers": [],
+            "culprit_foods": [],
+            "explanation": "",
+        }
+
+    if (today_d - latest_dt).days > 1:
+        return {
+            "is_spike": False,
+            "latest_weight_kg": round(latest_w, 2),
+            "overnight_delta_kg": None,
+            "vs_7d_avg_kg": None,
+            "drivers": [],
+            "culprit_foods": [],
+            "explanation": "",
+        }
+
+    overnight_delta_kg: Optional[float] = (
+        round(latest_w - prev_w, 2) if 1 <= (latest_dt - prev_dt).days <= 3 else None
+    )
+
+    prev_7_weights: List[float] = []
+    for d_s, w_v in daily_weights[:-1]:
+        try:
+            d_obj = date.fromisoformat(d_s)
+        except ValueError:
+            continue
+        gap = (latest_dt - d_obj).days
+        if 1 <= gap <= 10:
+            prev_7_weights.append(w_v)
+    prev_7_weights = prev_7_weights[-7:]
+    vs_7d_avg_kg: Optional[float] = (
+        round(latest_w - (sum(prev_7_weights) / len(prev_7_weights)), 2) if prev_7_weights else None
+    )
+
+    is_spike = bool(
+        (overnight_delta_kg is not None and overnight_delta_kg >= 0.4)
+        or (vs_7d_avg_kg is not None and vs_7d_avg_kg >= 0.5)
+    )
+    if not is_spike:
+        return {
+            "is_spike": False,
+            "latest_weight_kg": round(latest_w, 2),
+            "overnight_delta_kg": overnight_delta_kg,
+            "vs_7d_avg_kg": vs_7d_avg_kg,
+            "drivers": [],
+            "culprit_foods": [],
+            "explanation": "",
+        }
+
+    prior_iso = (latest_dt - timedelta(days=1)).isoformat()
+    prior_mnd: Optional[Dict[str, Any]] = None
+    for d in (mnd_days or []):
+        if isinstance(d, dict) and str(d.get("date") or "")[:10] == prior_iso:
+            prior_mnd = d
+            break
+    if prior_mnd is None:
+        for n in (nutrition_rows or []):
+            if isinstance(n, dict) and str(n.get("date_str") or "")[:10] == prior_iso:
+                prior_mnd = {
+                    "date": prior_iso,
+                    "carbs": n.get("carbs_g"),
+                    "fiber": n.get("fiber_g"),
+                    "sodium": n.get("sodium_mg"),
+                    "items": [],
+                }
+                break
+
+    sodium_samples = [
+        float(d.get("sodium") if d.get("sodium") is not None else d.get("sodium_mg"))
+        for d in (mnd_days or [])
+        if isinstance(d, dict)
+        and (d.get("sodium") is not None or d.get("sodium_mg") is not None)
+        and (analytics_service._finite_float(d.get("sodium") if d.get("sodium") is not None else d.get("sodium_mg")) or 0) > 0
+    ]
+    avg_sodium = round(sum(sodium_samples) / len(sodium_samples)) if sodium_samples else None
+
+    drivers: List[str] = []
+    culprit_foods: List[str] = []
+
+    if prior_mnd:
+        prior_carbs = analytics_service._finite_float(
+            prior_mnd.get("carbs") if prior_mnd.get("carbs") is not None else prior_mnd.get("carbs_g")
+        )
+        prior_sodium = analytics_service._finite_float(
+            prior_mnd.get("sodium") if prior_mnd.get("sodium") is not None else prior_mnd.get("sodium_mg")
+        )
+        prior_fiber = analytics_service._finite_float(
+            prior_mnd.get("fiber") if prior_mnd.get("fiber") is not None else prior_mnd.get("fiber_g")
+        )
+        raw_items = [it for it in (prior_mnd.get("items") or []) if isinstance(it, dict) and it.get("name")]
+        raw_items.sort(key=lambda x: -(analytics_service._finite_float(x.get("cals")) or 0.0))
+
+        starchy_foods: List[str] = []
+        salty_foods: List[str] = []
+        for it in raw_items:
+            nm = str(it.get("name") or "").strip()[:55]
+            if not nm:
+                continue
+            if _STARCHY_GLYCOGEN_RX.search(nm) and nm not in starchy_foods:
+                starchy_foods.append(nm)
+            if _SALTY_FOOD_RX.search(nm) and nm not in salty_foods:
+                salty_foods.append(nm)
+
+        high_carb_day = (prior_carbs is not None and (prior_carbs >= 250.0 or (avg_carbs is not None and prior_carbs >= avg_carbs + 45)))
+        if high_carb_day or starchy_foods:
+            for f_nm in starchy_foods[:2]:
+                if f_nm not in culprit_foods:
+                    culprit_foods.append(f_nm)
+            if prior_carbs is not None:
+                food_tag = f", incl. {', '.join(starchy_foods[:2])}" if starchy_foods else ""
+                drivers.append(f"higher carbs ({int(round(prior_carbs))}g{food_tag})")
+            else:
+                drivers.append(f"starchy carbs ({', '.join(starchy_foods[:2])})")
+
+        high_sodium_day = (prior_sodium is not None and (prior_sodium >= 2600.0 or (avg_sodium is not None and prior_sodium >= avg_sodium + 500)))
+        if high_sodium_day:
+            for f_nm in salty_foods[:2]:
+                if f_nm not in culprit_foods:
+                    culprit_foods.append(f_nm)
+            drivers.append(f"elevated sodium ({int(round(prior_sodium)):,} mg)")
+        elif salty_foods and not drivers:
+            for f_nm in salty_foods[:2]:
+                if f_nm not in culprit_foods:
+                    culprit_foods.append(f_nm)
+            drivers.append(f"saltier meal ({', '.join(salty_foods[:2])})")
+
+        if prior_fiber is not None and prior_fiber >= 48.0:
+            drivers.append(f"high fiber/food volume ({int(round(prior_fiber))}g)")
+
+    prior_kcal = float((active_kcal_by_date or {}).get(prior_iso, 0.0))
+    if (prior_iso in (strength_dates or ())) or prior_kcal >= 450.0:
+        if prior_kcal > 0:
+            drivers.append(f"post-workout muscle glycogen/fluid retention ({int(round(prior_kcal))} kcal session)")
+        else:
+            drivers.append("post-lifting muscle fluid retention")
+
+    if overnight_delta_kg is not None and overnight_delta_kg >= 0.4:
+        delta_phrase = f"+{overnight_delta_kg:.1f}kg overnight ({latest_w:.1f}kg vs {prev_w:.1f}kg)"
+    else:
+        delta_phrase = f"+{vs_7d_avg_kg:.1f}kg vs 7d avg ({latest_w:.1f}kg)"
+
+    if drivers:
+        explanation = (
+            f"Scale is {delta_phrase} — likely temporary water & glycogen retention from yesterday's "
+            f"{'; '.join(drivers[:3])}, not fat gain. Expect it to settle in 24–48h."
+        )
+    else:
+        explanation = (
+            f"Scale is {delta_phrase} — a single-day jump of this size is temporary water, glycogen, "
+            f"or gut-volume fluctuation rather than fat gain. Expect it to settle in 24–48h."
+        )
+
+    return {
+        "is_spike": True,
+        "latest_weight_kg": round(latest_w, 2),
+        "overnight_delta_kg": overnight_delta_kg,
+        "vs_7d_avg_kg": vs_7d_avg_kg,
+        "drivers": drivers[:4],
+        "culprit_foods": culprit_foods[:4],
+        "explanation": strip_markup(explanation)[:320],
+    }
 
 
 def _normalize_window_days(window_days: Any = 7) -> int:
@@ -56,7 +275,8 @@ class WeeklyCoachOutputSchema(BaseModel):
     pillar_food: Optional[str] = Field(default=None, max_length=280)
     pillar_training: Optional[str] = Field(default=None, max_length=280)
     pillar_recovery: Optional[str] = Field(default=None, max_length=280)
-    pillar_trajectory: Optional[str] = Field(default=None, max_length=280)
+    pillar_trajectory: Optional[str] = Field(default=None, max_length=360)
+    scale_note: Optional[str] = Field(default=None, max_length=320)
 
 
 GEMINI_COACH_RESPONSE_SCHEMA: Dict[str, Any] = {
@@ -76,6 +296,7 @@ GEMINI_COACH_RESPONSE_SCHEMA: Dict[str, Any] = {
         "pillar_training": {"type": "STRING"},
         "pillar_recovery": {"type": "STRING"},
         "pillar_trajectory": {"type": "STRING"},
+        "scale_note": {"type": "STRING"},
     },
 }
 
@@ -429,6 +650,18 @@ def build_weekly_coach_context(
     autonomic_alert_level = int(autonomic_block.get("alert_level") or 0) if autonomic_block else 0
     illness_active = bool((autonomic_block.get("illness") or {}).get("active_today")) if isinstance(autonomic_block.get("illness"), dict) else False
 
+    scale_context = _analyze_scale_spike_context(
+        recent_r=recent_r,
+        renpho=renpho,
+        weight_kg=weight_kg,
+        today_d=today_d,
+        mnd_days=mnd_days,
+        nutrition_rows=nutrition_rows,
+        avg_carbs=avg_carbs,
+        active_kcal_by_date=active_kcal_by_date,
+        strength_dates=strength_dates,
+    )
+
     return {
         "window_days": win,
         "generated_date": today_d.isoformat(),
@@ -441,6 +674,7 @@ def build_weekly_coach_context(
             "weight_delta_kg": weight_delta_kg,
             "weight_7d_delta_kg": weight_delta_kg,
             "lean_mass_delta_kg": lean_mass_delta_kg,
+            "scale_context": scale_context,
         },
         "training": {
             "window_days": win,
@@ -673,11 +907,22 @@ def generate_deterministic_weekly_review(
         f"{rec.get('avg_steps', '--')} avg steps/d."
     )
 
+    scale_context = body.get("scale_context") if isinstance(body.get("scale_context"), dict) else {
+        "is_spike": False,
+        "latest_weight_kg": w_kg,
+        "overnight_delta_kg": None,
+        "vs_7d_avg_kg": None,
+        "drivers": [],
+        "culprit_foods": [],
+        "explanation": "",
+    }
+
     if w_kg is not None:
         delta_txt = f" ({'+' if w_delta > 0 else ''}{w_delta}kg over {win}d)" if w_delta is not None else ""
         lbm_txt = f", {lbm}kg lean mass" if lbm is not None else ""
         tgt_txt = f" -> {body.get('target_weight_kg')}kg target ({ftl}kg fat left to 15.0%)" if ftl is not None else ""
-        pillar_trajectory = f"Scale {w_kg}kg{delta_txt}, {bf_pct if bf_pct is not None else '--'}% BF{lbm_txt}{tgt_txt}."
+        spike_suffix = f" {scale_context['explanation']}" if (scale_context.get("is_spike") and scale_context.get("explanation")) else ""
+        pillar_trajectory = f"Scale {w_kg}kg{delta_txt}, {bf_pct if bf_pct is not None else '--'}% BF{lbm_txt}{tgt_txt}.{spike_suffix}"
     else:
         pillar_trajectory = "Sync Renpho scale to track body weight, BF%, and lean mass trajectory."
 
@@ -714,11 +959,12 @@ def generate_deterministic_weekly_review(
             "dial_back": strip_markup(dial_back_txt)[:240],
         },
         "pillars": {
-            "food": strip_markup(pillar_food)[:280],
-            "training": strip_markup(pillar_training)[:280],
-            "recovery": strip_markup(pillar_recovery)[:280],
-            "trajectory": strip_markup(pillar_trajectory)[:280],
+            "food": strip_markup(pillar_food)[:360],
+            "training": strip_markup(pillar_training)[:360],
+            "recovery": strip_markup(pillar_recovery)[:360],
+            "trajectory": strip_markup(pillar_trajectory)[:360],
         },
+        "scale_context": scale_context,
         "highlights": [strip_markup(h)[:240] for h in highlights[:5]],
         "next_week_focus": [strip_markup(f)[:240] for f in next_week_focus[:2]],
         "metrics_snapshot": ctx,
@@ -762,7 +1008,8 @@ def generate_weekly_coach_review(
             "4. Fill status_level ('green', 'amber', or 'red'), status_label (2-4 words), status_summary (1 crisp sentence), "
             "keep (1 specific habit to continue), add (1 concrete addition/tweak), dial_back (1 explicit warning or 'No back-off needed'), "
             "and 4 short 1-2 line pillar summaries (pillar_food, pillar_training, pillar_recovery, pillar_trajectory), "
-            "plus headline, highlights (3-5 items), and next_week_focus (2 items)."
+            "plus headline, highlights (3-5 items), and next_week_focus (2 items).\n"
+            "5. If body.scale_context.is_spike is true, populate scale_note calmly explaining the overnight scale jump using the exact prior-day food, carb, sodium, fiber, or training drivers in body.scale_context — never mistake a 24h water/glycogen spike for fat gain."
         )
         user_payload = "<coach_context_json>\n" + json.dumps(ctx, allow_nan=False) + "\n</coach_context_json>"
         endpoint = f"{diagnostics_ai._GEMINI_API_BASE}/{model_id}:generateContent"
@@ -793,6 +1040,9 @@ def generate_weekly_coach_review(
                     lvl = (strip_markup(validated.status_level or "").lower() or det["status"]["level"])
                     if lvl not in ("green", "amber", "red"):
                         lvl = det["status"]["level"]
+                    gem_scale_ctx = dict(det.get("scale_context") or {})
+                    if gem_scale_ctx.get("is_spike") and strip_markup(validated.scale_note or ""):
+                        gem_scale_ctx["explanation"] = strip_markup(validated.scale_note or "")[:320]
                     review = {
                         "engine": "gemini",
                         "window_days": win,
@@ -809,11 +1059,12 @@ def generate_weekly_coach_review(
                             "dial_back": (strip_markup(validated.dial_back or "") or det["actions"]["dial_back"])[:240],
                         },
                         "pillars": {
-                            "food": (strip_markup(validated.pillar_food or "") or det["pillars"]["food"])[:280],
-                            "training": (strip_markup(validated.pillar_training or "") or det["pillars"]["training"])[:280],
-                            "recovery": (strip_markup(validated.pillar_recovery or "") or det["pillars"]["recovery"])[:280],
-                            "trajectory": (strip_markup(validated.pillar_trajectory or "") or det["pillars"]["trajectory"])[:280],
+                            "food": (strip_markup(validated.pillar_food or "") or det["pillars"]["food"])[:360],
+                            "training": (strip_markup(validated.pillar_training or "") or det["pillars"]["training"])[:360],
+                            "recovery": (strip_markup(validated.pillar_recovery or "") or det["pillars"]["recovery"])[:360],
+                            "trajectory": (strip_markup(validated.pillar_trajectory or "") or det["pillars"]["trajectory"])[:360],
                         },
+                        "scale_context": gem_scale_ctx,
                         "highlights": [strip_markup(x)[:240] for x in validated.highlights[:5] if strip_markup(x)],
                         "next_week_focus": [strip_markup(x)[:240] for x in validated.next_week_focus[:2] if strip_markup(x)],
                         "metrics_snapshot": ctx,

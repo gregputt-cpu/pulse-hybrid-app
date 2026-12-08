@@ -1601,6 +1601,72 @@ def test_6_routes_analytics_and_idempotency() -> None:
     st_get_14, _, r_get_14 = asgi_json("GET", "/api/coach/weekly-review?window_days=14")
     assert st_get_14 == 200 and r_get_14["window_days"] == 14 and r_get_14["review"]["window_days"] == 14
 
+    # v6.29 Overnight Scale-Spike & Water/Glycogen Context Explainer
+    yest_iso_29 = (today_d - timedelta(days=1)).isoformat()
+    today_iso_29 = today_d.isoformat()
+    ts_yest_29 = int((uk_now() - timedelta(days=1)).timestamp())
+    ts_today_29 = int(uk_now().timestamp())
+    db.upsert_renpho_measurements([
+        {"id": "r_spike_yest", "timeStamp": ts_yest_29, "weight": 96.9, "bodyfat": 17.0, "fatFreeWeight": 80.43},
+        {"id": "r_spike_today", "timeStamp": ts_today_29, "weight": 97.6, "bodyfat": 17.2, "fatFreeWeight": 80.81},
+    ])
+    st_spike = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    st_spike["renpho"] = {
+        "weight_kg": 97.6,
+        "body_fat_pct": 17.2,
+        "lean_mass_kg": 80.81,
+        "weight_synced_at": f"{today_iso_29} 06:00:00",
+    }
+    st_spike["garmin"]["recent_activities"] = [
+        {
+            "id": "coach_skip_yest",
+            "name": "Cardio",
+            "subTitle": "Skipping & Strength",
+            "rawDate": f"{yest_iso_29} 16:00:00",
+            "calories": 480,
+            "durationMin": 40,
+            "avgHr": 144,
+            "maxHr": 172,
+        }
+    ]
+    st_spike["mnd_history"] = {
+        "window_days": 7,
+        "days": [
+            {
+                "date": yest_iso_29,
+                "calories": 2620,
+                "protein": 195,
+                "carbs": 295,
+                "fat": 72,
+                "fiber": 52,
+                "sodium": 3200,
+                "sugar_g": 42,
+                "items": [
+                    {"name": "Spinach & Ricotta Tortellini 250g", "cals": 620, "p": 22, "c": 88, "f": 18},
+                    {"name": "Grilled Chicken Breast 150g", "cals": 240, "p": 46, "c": 0, "f": 5},
+                ],
+            }
+        ],
+    }
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+        rev_spike = coach_review.generate_weekly_coach_review(st_spike, db_module=db, window_days=7)
+    sc_spike = rev_spike.get("scale_context") or {}
+    assert sc_spike.get("is_spike") is True, f"Expected overnight spike detection: {sc_spike}"
+    assert sc_spike.get("overnight_delta_kg") == 0.7
+    assert any("Spinach & Ricotta Tortellini" in f for f in sc_spike.get("culprit_foods", []))
+    expl_l = sc_spike.get("explanation", "").lower()
+    assert "not fat gain" in expl_l and "carbs" in expl_l and "sodium" in expl_l, f"Unexpected spike explanation: {sc_spike}"
+
+    # Flat weigh-in (+0.1kg) -> no spike triggered
+    db.upsert_renpho_measurements([
+        {"id": "r_spike_today", "timeStamp": ts_today_29 + 60, "weight": 97.0, "bodyfat": 17.0, "fatFreeWeight": 80.51},
+    ])
+    st_spike["renpho"]["weight_kg"] = 97.0
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+        rev_flat = coach_review.generate_weekly_coach_review(st_spike, db_module=db, window_days=7)
+    sc_flat = rev_flat.get("scale_context") or {}
+    assert sc_flat.get("is_spike") is False and sc_flat.get("explanation") == ""
+
     # 11. v6.18 Deload/Templates/Habits Preferences + 14d Adherence + Mesocycle + Batch Garmin Reconcile + Full Backup Export
     today_d_iso = uk_today_str()
     st_pref18, _, r_pref18 = asgi_json(
