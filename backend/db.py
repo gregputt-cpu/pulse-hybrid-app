@@ -167,6 +167,7 @@ def _init_db_unlocked() -> None:
             ("rem_sleep_sec", "INTEGER"),
             ("light_sleep_sec", "INTEGER"),
             ("awake_sleep_sec", "INTEGER"),
+            ("body_battery_peak", "INTEGER"),
         ):
             if col_name not in bio_cols:
                 cursor.execute(f"ALTER TABLE daily_biometrics ADD COLUMN {col_name} {col_type}")
@@ -888,18 +889,26 @@ def upsert_daily_biometrics(
     rem_sleep_sec: Optional[int] = None,
     light_sleep_sec: Optional[int] = None,
     awake_sleep_sec: Optional[int] = None,
+    body_battery_peak: Optional[int] = None,
 ) -> None:
     if not date_str:
         return
     _ensure_initialized()
+    bb_int = _opt_finite_int(body_battery)
+    bb_peak_int = _opt_finite_int(body_battery_peak)
+    if bb_int is not None and bb_peak_int is not None:
+        eff_bb_peak = max(bb_int, bb_peak_int)
+    else:
+        eff_bb_peak = bb_peak_int if bb_peak_int is not None else bb_int
     if overwrite_nulls:
         sql = """
             INSERT INTO daily_biometrics (
                 date_str, sleep_score, resting_hr, body_battery, training_readiness, source, updated_at,
                 hrv_last_night, hrv_weekly_avg, hrv_status, hrv_baseline_low, avg_stress, sleep_avg_stress,
-                sleep_start_ts, sleep_end_ts, deep_sleep_sec, rem_sleep_sec, light_sleep_sec, awake_sleep_sec
+                sleep_start_ts, sleep_end_ts, deep_sleep_sec, rem_sleep_sec, light_sleep_sec, awake_sleep_sec,
+                body_battery_peak
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(date_str) DO UPDATE SET
                 sleep_score = CASE WHEN daily_biometrics.source = 'mnd_estimated' THEN excluded.sleep_score ELSE COALESCE(excluded.sleep_score, daily_biometrics.sleep_score) END,
                 resting_hr = CASE WHEN daily_biometrics.source = 'mnd_estimated' THEN excluded.resting_hr ELSE COALESCE(excluded.resting_hr, daily_biometrics.resting_hr) END,
@@ -917,6 +926,12 @@ def upsert_daily_biometrics(
                 rem_sleep_sec = COALESCE(excluded.rem_sleep_sec, daily_biometrics.rem_sleep_sec),
                 light_sleep_sec = COALESCE(excluded.light_sleep_sec, daily_biometrics.light_sleep_sec),
                 awake_sleep_sec = COALESCE(excluded.awake_sleep_sec, daily_biometrics.awake_sleep_sec),
+                body_battery_peak = CASE
+                    WHEN daily_biometrics.source = 'mnd_estimated' THEN excluded.body_battery_peak
+                    WHEN excluded.body_battery_peak IS NULL THEN daily_biometrics.body_battery_peak
+                    WHEN daily_biometrics.body_battery_peak IS NULL THEN excluded.body_battery_peak
+                    ELSE MAX(daily_biometrics.body_battery_peak, excluded.body_battery_peak)
+                END,
                 source = excluded.source,
                 updated_at = excluded.updated_at
         """
@@ -925,9 +940,10 @@ def upsert_daily_biometrics(
             INSERT INTO daily_biometrics (
                 date_str, sleep_score, resting_hr, body_battery, training_readiness, source, updated_at,
                 hrv_last_night, hrv_weekly_avg, hrv_status, hrv_baseline_low, avg_stress, sleep_avg_stress,
-                sleep_start_ts, sleep_end_ts, deep_sleep_sec, rem_sleep_sec, light_sleep_sec, awake_sleep_sec
+                sleep_start_ts, sleep_end_ts, deep_sleep_sec, rem_sleep_sec, light_sleep_sec, awake_sleep_sec,
+                body_battery_peak
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(date_str) DO UPDATE SET
                 sleep_score = COALESCE(excluded.sleep_score, daily_biometrics.sleep_score),
                 resting_hr = COALESCE(excluded.resting_hr, daily_biometrics.resting_hr),
@@ -945,6 +961,11 @@ def upsert_daily_biometrics(
                 rem_sleep_sec = COALESCE(excluded.rem_sleep_sec, daily_biometrics.rem_sleep_sec),
                 light_sleep_sec = COALESCE(excluded.light_sleep_sec, daily_biometrics.light_sleep_sec),
                 awake_sleep_sec = COALESCE(excluded.awake_sleep_sec, daily_biometrics.awake_sleep_sec),
+                body_battery_peak = CASE
+                    WHEN excluded.body_battery_peak IS NULL THEN daily_biometrics.body_battery_peak
+                    WHEN daily_biometrics.body_battery_peak IS NULL THEN excluded.body_battery_peak
+                    ELSE MAX(daily_biometrics.body_battery_peak, excluded.body_battery_peak)
+                END,
                 source = excluded.source,
                 updated_at = excluded.updated_at
         """
@@ -956,7 +977,7 @@ def upsert_daily_biometrics(
                 str(date_str)[:10],
                 _opt_finite_int(sleep_score),
                 _opt_finite_int(resting_hr),
-                _opt_finite_int(body_battery),
+                bb_int,
                 _opt_finite_int(training_readiness),
                 str(source or "garmin"),
                 uk_now().isoformat(),
@@ -972,6 +993,7 @@ def upsert_daily_biometrics(
                 _opt_finite_int(rem_sleep_sec),
                 _opt_finite_int(light_sleep_sec),
                 _opt_finite_int(awake_sleep_sec),
+                eff_bb_peak,
             ),
         )
 
@@ -1023,7 +1045,8 @@ def get_daily_biometrics(days: int = 28, conn: Optional[sqlite3.Connection] = No
             """
             SELECT date_str, sleep_score, resting_hr, body_battery, training_readiness, source, updated_at,
                    hrv_last_night, hrv_weekly_avg, hrv_status, hrv_baseline_low, avg_stress, sleep_avg_stress,
-                   sleep_start_ts, sleep_end_ts, deep_sleep_sec, rem_sleep_sec, light_sleep_sec, awake_sleep_sec
+                   sleep_start_ts, sleep_end_ts, deep_sleep_sec, rem_sleep_sec, light_sleep_sec, awake_sleep_sec,
+                   body_battery_peak
             FROM daily_biometrics
             WHERE date_str >= ?
             ORDER BY date_str ASC

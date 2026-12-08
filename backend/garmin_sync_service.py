@@ -1154,12 +1154,14 @@ class GarminSyncService:
                                 body_battery=garmin_state.get('body_battery'),
                                 training_readiness=garmin_state.get('training_readiness'),
                                 source='garmin_rollover',
+                                body_battery_peak=garmin_state.get('body_battery_peak') or garmin_state.get('body_battery_morning'),
                             )
                     except Exception as dbe:
                         print(f"[GarminSync] Warning saving rollover biometrics: {dbe}")
                 for stale_key in (
                     'sleep_score', 'sleep_duration', 'sleep_score_source',
-                    'body_battery', 'training_readiness', 'readiness_level',
+                    'body_battery', 'body_battery_morning', 'body_battery_peak',
+                    'training_readiness', 'readiness_level',
                     'readiness_feedback', 'today_activities', 'active_calories',
                     'workout_calories', 'steps', 'stress_avg', 'hrv_last_night',
                     'distance_miles', 'active_minutes', 'resting_hr', 'body_battery_debug',
@@ -1207,6 +1209,18 @@ class GarminSyncService:
                         garmin_state['body_battery_debug'] = body_battery_debug
                 elif summary_ok and summary.get('bodyBatteryMostRecentValue') is not None:
                     garmin_state['body_battery'] = summary.get('bodyBatteryMostRecentValue')
+
+                summary_high_bb = _parse_bb_int(summary_dict.get('bodyBatteryHighestValue')) if summary_ok else None
+                summary_wake_bb = _parse_bb_int(summary_dict.get('bodyBatteryAtWakeTime')) if summary_ok else None
+                cur_bb_val = _parse_bb_int(garmin_state.get('body_battery'))
+                prev_peak_bb = _parse_bb_int(garmin_state.get('body_battery_peak'))
+                if summary_wake_bb is not None:
+                    garmin_state['body_battery_morning'] = summary_wake_bb
+                elif summary_high_bb is not None:
+                    garmin_state['body_battery_morning'] = summary_high_bb
+                peak_candidates = [v for v in (summary_high_bb, summary_wake_bb, cur_bb_val, prev_peak_bb) if v is not None]
+                if peak_candidates:
+                    garmin_state['body_battery_peak'] = max(peak_candidates)
 
             if sleep_ok and garmin_state.get('sleep_score_manual_date') != target_date_str:
                 if sleep_score is not None:
@@ -1483,6 +1497,7 @@ class GarminSyncService:
                         rem_sleep_sec=rem_sleep_sec,
                         light_sleep_sec=light_sleep_sec,
                         awake_sleep_sec=awake_sleep_sec,
+                        body_battery_peak=garmin_state.get('body_battery_peak') or garmin_state.get('body_battery_morning'),
                     )
                     if stress_samples is not None or hr_samples is not None or sleep_stress_samples is not None:
                         db.upsert_garmin_intraday(

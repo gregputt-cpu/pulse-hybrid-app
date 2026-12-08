@@ -477,13 +477,28 @@ def build_weekly_coach_context(
 
     sleep_vals = [float(b["sleep_score"]) for b in bio_win if analytics_service._finite_float(b.get("sleep_score")) is not None]
     bb_vals = [float(b["body_battery"]) for b in bio_win if analytics_service._finite_float(b.get("body_battery")) is not None]
+    morning_bb_vals = [float(b["body_battery_peak"]) for b in bio_win if analytics_service._finite_float(b.get("body_battery_peak")) is not None]
     tr_vals = [float(b["training_readiness"]) for b in bio_win if analytics_service._finite_float(b.get("training_readiness")) is not None]
     rhr_vals = [float(b["resting_hr"]) for b in bio_win if analytics_service._finite_float(b.get("resting_hr")) is not None and float(b["resting_hr"]) > 25]
     step_vals = [float(b["steps"]) for b in bio_win if analytics_service._finite_float(b.get("steps")) is not None and float(b["steps"]) > 0]
 
-    # Incorporate live Garmin values if bio_rows doesn't cover today yet
+    # Incorporate live Garmin morning peak & today's values if not yet captured
     today_iso = today_d.isoformat()
-    if not any(str(b.get("date_str") or "").startswith(today_iso) for b in bio_win):
+    bb_debug = garmin.get("body_battery_debug") if isinstance(garmin.get("body_battery_debug"), dict) else {}
+    live_morning_bb = analytics_service._finite_float(
+        garmin.get("body_battery_peak")
+        or garmin.get("body_battery_morning")
+        or bb_debug.get("summary_at_wake")
+        or bb_debug.get("summary_high")
+    )
+    has_today_bio_row = any(str(b.get("date_str") or "").startswith(today_iso) for b in bio_win)
+    today_row_has_peak = any(
+        str(b.get("date_str") or "").startswith(today_iso) and analytics_service._finite_float(b.get("body_battery_peak")) is not None
+        for b in bio_win
+    )
+    if live_morning_bb is not None and not today_row_has_peak:
+        morning_bb_vals.append(live_morning_bb)
+    if not has_today_bio_row:
         g_sleep = analytics_service._finite_float(garmin.get("sleep_score"))
         g_bb = analytics_service._finite_float(garmin.get("body_battery"))
         g_tr = analytics_service._finite_float(garmin.get("training_readiness"))
@@ -502,6 +517,8 @@ def build_weekly_coach_context(
 
     recent_3d_sleep_avg = round(sum(sleep_vals[-3:]) / len(sleep_vals[-3:])) if sleep_vals else None
     recent_3d_bb_avg = round(sum(bb_vals[-3:]) / len(bb_vals[-3:])) if bb_vals else None
+    avg_morning_bb = round(sum(morning_bb_vals) / len(morning_bb_vals)) if morning_bb_vals else None
+    recent_3d_morning_bb_avg = round(sum(morning_bb_vals[-3:]) / len(morning_bb_vals[-3:])) if morning_bb_vals else None
     recent_3d_rhr_avg = round(sum(rhr_vals[-3:]) / len(rhr_vals[-3:])) if rhr_vals else None
 
     # Nutrition over window from mnd_history first, falling back to daily_nutrition db rows
@@ -646,7 +663,14 @@ def build_weekly_coach_context(
     active_joints = [j for j in ("lumbar", "shoulders", "knees", "elbows", "wrists", "ankles") if injuries.get(j)]
     light_retest_joints = [j for j in active_joints if isinstance(joint_meta.get(j), dict) and joint_meta[j].get("stage") == "light_retest"]
 
-    autonomic_block = ((safe_state.get("autonomic") or {}) if isinstance(safe_state.get("autonomic"), dict) else {})
+    autonomic_block = (safe_state.get("autonomic") or {}) if isinstance(safe_state.get("autonomic"), dict) else {}
+    if not autonomic_block and getattr(analytics_service, "autonomic_service", None) is not None:
+        try:
+            built_auto = analytics_service.autonomic_service.build_autonomic_summary(safe_state, today_d.isoformat())
+            if isinstance(built_auto, dict):
+                autonomic_block = built_auto
+        except Exception:
+            autonomic_block = {}
     autonomic_alert_level = int(autonomic_block.get("alert_level") or 0) if autonomic_block else 0
     illness_active = bool((autonomic_block.get("illness") or {}).get("active_today")) if isinstance(autonomic_block.get("illness"), dict) else False
 
@@ -704,6 +728,8 @@ def build_weekly_coach_context(
             "recent_3d_sleep_avg": recent_3d_sleep_avg,
             "avg_body_battery": round(sum(bb_vals) / len(bb_vals)) if bb_vals else None,
             "recent_3d_bb_avg": recent_3d_bb_avg,
+            "avg_morning_body_battery": avg_morning_bb,
+            "recent_3d_morning_bb_avg": recent_3d_morning_bb_avg,
             "avg_readiness": round(sum(tr_vals) / len(tr_vals)) if tr_vals else None,
             "avg_rhr": round(sum(rhr_vals) / len(rhr_vals)) if rhr_vals else None,
             "recent_3d_rhr_avg": recent_3d_rhr_avg,
@@ -773,6 +799,8 @@ def generate_deterministic_weekly_review(
     acwr_val = analytics_service._finite_float(tr.get("acwr"))
     acwr_status = str(tr.get("acwr_status") or "")
     sleep_avg = rec.get("avg_sleep_score")
+    morning_bb_3d = rec.get("recent_3d_morning_bb_avg")
+    morning_bb_avg = rec.get("avg_morning_body_battery")
     bb_3d = rec.get("recent_3d_bb_avg")
     bb_avg = rec.get("avg_body_battery")
     rhr_avg = rec.get("avg_rhr")
@@ -781,20 +809,29 @@ def generate_deterministic_weekly_review(
     illness_active = bool(rec.get("illness_active"))
     alert_lvl = int(rec.get("autonomic_alert_level") or 0)
     cal_diff = nut.get("avg_vs_adjusted_target_kcal")
+    hiit_bouts = int(tr.get("high_intensity_sessions") or 0)
+    hiit_cap = 5 if win == 7 else 9
 
     needs_back_off = bool(
         illness_active
         or alert_lvl >= 2
-        or acwr_status in ("overreaching", "high")
+        or acwr_status in ("deload_recommended", "overreaching", "high")
         or (acwr_val is not None and acwr_val >= 1.35)
+        or (acwr_val is not None and acwr_val >= 1.30 and (alert_lvl >= 1 or hiit_bouts >= hiit_cap))
     )
     caution_flags: List[str] = []
+    if acwr_val is not None and acwr_val >= 1.30:
+        caution_flags.append(f"ACWR {acwr_val}")
+    if hiit_bouts >= hiit_cap:
+        caution_flags.append(f"{hiit_bouts} high-intensity bouts in {win}d")
+    if alert_lvl >= 1:
+        caution_flags.append("HRV Watch active")
     if sore_skips:
         caution_flags.append(f"sore skip ({sore_skips[0]})")
     if sleep_avg is not None and sleep_avg < 72:
         caution_flags.append(f"sleep {sleep_avg}/100")
-    if bb_3d is not None and bb_3d < 58:
-        caution_flags.append(f"3d Battery avg {bb_3d}%")
+    if morning_bb_3d is not None and morning_bb_3d < 65:
+        caution_flags.append(f"3d morning Battery peak {morning_bb_3d}%")
     if rhr_avg is not None and rhr_3d is not None and (rhr_3d - rhr_avg) >= 3:
         caution_flags.append(f"RHR elevated ({rhr_3d} vs {rhr_avg} bpm)")
     if cal_diff is not None and cal_diff > 220:
@@ -900,9 +937,14 @@ def generate_deterministic_weekly_review(
         f"({conditioning_label(tr)}, {tr.get('total_duration_min', 0)}m, {tr.get('active_kcal_total', 0)} kcal{hr_note}{te_note}{acwr_note}).{sore_note}"
     )
 
+    bb_recovery_phrase = (
+        f"Morning Battery peak avg {morning_bb_avg}% (3d {morning_bb_3d if morning_bb_3d is not None else morning_bb_avg}%)"
+        if morning_bb_avg is not None
+        else f"End-of-day Battery avg {bb_avg if bb_avg is not None else '--'}% (3d {bb_3d if bb_3d is not None else '--'}%)"
+    )
     pillar_recovery = (
         f"Sleep avg {sleep_avg if sleep_avg is not None else '--'}/100 (3d {rec.get('recent_3d_sleep_avg', '--')}), "
-        f"Body Battery avg {bb_avg if bb_avg is not None else '--'}% (3d {bb_3d if bb_3d is not None else '--'}%), "
+        f"{bb_recovery_phrase}, "
         f"Readiness avg {rec.get('avg_readiness', '--')}, RHR {rhr_avg if rhr_avg is not None else '--'} bpm, "
         f"{rec.get('avg_steps', '--')} avg steps/d."
     )

@@ -3413,6 +3413,8 @@ ${sugarNudgeHtml}
               if (typeof renderFlexRefeedCard === 'function') renderFlexRefeedCard(parsed);
               if (typeof renderPostRefeedScaleShield === 'function') renderPostRefeedScaleShield(parsed);
               if (typeof renderAutonomicUi === 'function') renderAutonomicUi(parsed);
+              if (typeof renderRecompAdherenceStrip === 'function') renderRecompAdherenceStrip(parsed);
+              if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
             }
           }
         } catch (e) {}
@@ -3443,6 +3445,8 @@ ${sugarNudgeHtml}
           if (typeof renderFlexRefeedCard === 'function') renderFlexRefeedCard(data);
           if (typeof renderPostRefeedScaleShield === 'function') renderPostRefeedScaleShield(data);
           if (typeof renderAutonomicUi === 'function') renderAutonomicUi(data);
+          if (typeof renderRecompAdherenceStrip === 'function') renderRecompAdherenceStrip(data);
+          if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
         }
         return data;
       } catch (e) {

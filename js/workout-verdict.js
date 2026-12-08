@@ -2380,9 +2380,153 @@ function generateWorkoutFromGearAndGoal() {
       if (typeof pulseHaptic === 'function') pulseHaptic(15);
     };
 
+    function _getSystemicOverreachState() {
+      const summary = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY) ? window.PULSE_ANALYTICS_SUMMARY : null;
+      const ov = summary && summary.overreaching ? summary.overreaching : null;
+      const auto = summary && summary.autonomic ? summary.autonomic : null;
+
+      const acwrRaw = (ov && ov.acwr !== null && ov.acwr !== undefined && ov.acwr !== '') ? Number(ov.acwr) : null;
+      const acwr = Number.isFinite(acwrRaw) ? acwrRaw : null;
+      const acwrStatus = String((ov && ov.status) || '').toLowerCase();
+
+      const alertLevel = Number((auto && auto.alert_level) || 0) || 0;
+      const systemState = String((auto && auto.system_state) || '').toUpperCase();
+      const illnessActive = Boolean(auto && auto.illness && auto.illness.active_today);
+      const postIllnessRamp = Boolean(!illnessActive && auto && auto.illness && auto.illness.post_illness_ramp_active);
+
+      const now = new Date();
+      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const todayIso = (typeof getLocalDateStr === 'function')
+        ? getLocalDateStr()
+        : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+      const rawActs = [];
+      if (typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData)) {
+        for (const a of recentActivitiesData) {
+          if (a) rawActs.push(a);
+        }
+      }
+      if (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.garmin && Array.isArray(window.BAKED_LIVE_STATE.garmin.today_activities)) {
+        for (const a of window.BAKED_LIVE_STATE.garmin.today_activities) {
+          if (a) rawActs.push(a);
+        }
+      }
+
+      const hasRealToday = rawActs.some((a) => {
+        if (!a || (typeof _isBridgeActivity === 'function' && _isBridgeActivity(a))) return false;
+        const dStr = String(a.rawDate || a.start_time || a.startTimeLocal || a.date || '');
+        return Boolean(a.isToday || (todayIso && dStr.startsWith(todayIso)));
+      });
+
+      const seenKeys = new Set();
+      let hiitCount7d = 0;
+      for (const a of rawActs) {
+        if (!a) continue;
+        if (hasRealToday && typeof _isBridgeActivity === 'function' && _isBridgeActivity(a)) continue;
+
+        let isoDate = '';
+        const rawDateStr = String(a.rawDate || a.start_time || a.startTimeLocal || a.date || '').trim();
+        const isoMatch = rawDateStr.match(/^(\d{4}-\d{2}-\d{2})/);
+        if (isoMatch) {
+          isoDate = isoMatch[1];
+        } else if (a.timestamp) {
+          const tsMs = Number(a.timestamp) > 1e12 ? Number(a.timestamp) : Number(a.timestamp) * 1000;
+          if (Number.isFinite(tsMs) && tsMs > 0) {
+            const dt = new Date(tsMs);
+            isoDate = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+          }
+        } else if (a.isToday) {
+          isoDate = todayIso;
+        }
+        if (!isoDate) continue;
+
+        const parts = isoDate.split('-').map(Number);
+        if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) continue;
+        const actMidnight = new Date(parts[0], parts[1] - 1, parts[2]).getTime();
+        const diffDays = Math.round((todayMidnight - actMidnight) / 86400000);
+        if (diffDays < 0 || diffDays > 6) continue;
+
+        const label = String(a.subTitle || a.sub_title || a.name || a.activityName || a.type || a.typeKey || '').trim().toLowerCase();
+        const cals = Math.round(Number(a.calories || a.workout_calories || 0) || 0);
+        const dedupeKey = (a.garmin_id || a.activityId || a.id)
+          ? `id:${String(a.garmin_id || a.activityId || a.id)}`
+          : `sig:${isoDate}:${cals}:${label.slice(0, 28)}`;
+        if (seenKeys.has(dedupeKey)) continue;
+        seenKeys.add(dedupeKey);
+
+        const avgHr = Number(a.avgHr ?? a.avg_hr ?? a.averageHR ?? 0) || 0;
+        const aerobicTe = Number(a.aerobicTE ?? a.aerobic_te ?? a.aerobicTrainingEffect ?? 0) || 0;
+        const durMin = Number(a.durationMin ?? a.duration_min ?? (a.duration ? Number(a.duration) / 60 : 0)) || 0;
+        const isWalkOrMobility = /\b(walk|walking|mobility|stretch|yoga|recovery|pilates)\b/.test(label)
+          && !/\b(run|jog|hiit|skip|jump|circuit|combat)\b/.test(label);
+        const isIntenseKeyword = /\b(hiit|combat|kickbox|boxing|run|running|sprint|interval|skip|skipping|jump\s*rope|tabata|metcon|cardio\s*circuit)\b/.test(label);
+        const isHighIntensity = !isWalkOrMobility && (
+          avgHr >= 135 ||
+          aerobicTe >= 3.2 ||
+          (isIntenseKeyword && (durMin === 0 || durMin >= 8))
+        );
+        if (isHighIntensity) hiitCount7d += 1;
+      }
+
+      if (ov && Number.isFinite(Number(ov.high_intensity_7d))) {
+        hiitCount7d = Math.max(hiitCount7d, Number(ov.high_intensity_7d));
+      }
+
+      const acwrHigh = acwrStatus === 'deload_recommended' || acwrStatus === 'overreaching' || (acwr !== null && acwr >= 1.30);
+      const acwrElevated = acwrHigh || acwrStatus === 'caution' || (acwr !== null && acwr >= 1.20);
+      const hrvWatch = alertLevel >= 1 || systemState === 'WATCH' || systemState === 'CAUTION';
+      const autonomicHigh = alertLevel >= 2 || systemState === 'ACUTE_EPISODE' || systemState === 'POST_EPISODE_RECOVERY';
+      const highHiitBurst = hiitCount7d >= 5;
+
+      const needsSystemicRecovery = Boolean(
+        illnessActive ||
+        postIllnessRamp ||
+        autonomicHigh ||
+        acwrHigh ||
+        highHiitBurst ||
+        (hrvWatch && (acwrElevated || hiitCount7d >= 4))
+      );
+
+      const reasons = [];
+      if (illnessActive) {
+        reasons.push('Illness Recovery active');
+      } else if (postIllnessRamp) {
+        reasons.push('Post-Illness Return Ramp active');
+      } else if (autonomicHigh) {
+        reasons.push('Autonomic Alert active');
+      }
+      if (acwr !== null && (acwr >= 1.20 || acwrHigh)) {
+        reasons.push(`ACWR ${acwr.toFixed(2)}`);
+      } else if (acwrHigh) {
+        reasons.push('ACWR Deload active');
+      }
+      if (hiitCount7d >= 4) {
+        reasons.push(`${hiitCount7d} high-intensity bouts in 7d`);
+      }
+      if (hrvWatch && !autonomicHigh) {
+        reasons.push('HRV Watch active');
+      }
+
+      return {
+        needsSystemicRecovery,
+        acwr,
+        acwrStatus,
+        acwrHigh,
+        acwrElevated,
+        alertLevel,
+        hrvWatch,
+        autonomicHigh,
+        illnessActive,
+        postIllnessRamp,
+        hiitCount7d,
+        reasons
+      };
+    }
+
     function generateTomorrowRecommendation(completedToday, scenarioOverride = null) {
       const acts = Array.isArray(recentActivitiesData) ? recentActivitiesData.filter(Boolean) : [];
       const scen = scenarioOverride || window.tomorrowSleepScenario || 'good';
+      const sysLoad = _getSystemicOverreachState();
 
       let sleepScore = (window.athleteProfile && window.athleteProfile.sleepScore != null && Number.isFinite(Number(window.athleteProfile.sleepScore)))
         ? Number(window.athleteProfile.sleepScore)
@@ -2557,17 +2701,67 @@ function generateWorkoutFromGearAndGoal() {
             { name: '90/90 Hip & Hamstring Flossing', prescription: '2 × 10 reps/side', cue: 'Restore posterior hip capsule glide and lumbar freedom.' },
             { name: 'Deadbug Isometric Core Reset', prescription: '3 × 30s hold', cue: 'Press lower back flat into floor, slow diaphragmatic exhales.' }
           ],
-          alternative: upperFatigued
+          alternative: (upperFatigued || sysLoad.needsSystemicRecovery)
             ? {
                 presetKey: 'option_c',
                 title: 'Option C: Extended 30-Min Zone 2 Walk & Core Stability',
-                desc: 'If you feel better than expected, add 10 minutes of Zone 2 walking and gentle hip/thoracic mobility while letting upper push/pull finish remodeling.'
+                desc: 'If you feel better than expected, add 10 minutes of Zone 2 walking and gentle hip/thoracic mobility while letting systemic fatigue and upper push/pull finish remodeling.'
               }
             : {
                 presetKey: 'option_kb',
                 title: 'Option KB: Light Kettlebell Technique (2 Sets Only)',
                 desc: 'If you wake up feeling better than expected, perform 2 light sets of KB Strict Press & Rows at 3–4 RIR.'
               }
+        };
+      }
+
+      // SYSTEMIC OVERREACH / ACWR / HRV DELOAD OVERRIDE (Applies to both Good & Moderate sleep)
+      if (sysLoad.needsSystemicRecovery) {
+        const reasonSummary = escapeHtml(sysLoad.reasons.join(' • ') || 'Cumulative load & autonomic stress elevated');
+        const sleepLabel = scen === 'moderate'
+          ? `moderate sleep (65–79, est. Morning Battery ${estModBattery})`
+          : `good sleep (80+, est. Morning Battery ${estGoodBattery})`;
+        return {
+          presetKey: 'option_c',
+          title: 'Option C: Zone 2 Recovery Walk & Parasympathetic Reset (Systemic Deload)',
+          subtitle: 'ACWR / HRV Systemic Deload — Zero Circuits, HIIT or Heavy Lifting',
+          durationMin: 30,
+          calories: 185,
+          estMorningBattery: scen === 'moderate' ? estModBattery : estGoodBattery,
+          estReadiness: scen === 'moderate' ? estModReadiness : estGoodReadiness,
+          fatigueImpact: '0h CNS Debt • Systemic Reset',
+          equipment: 'Walking Shoes, Foam Roller & Resistance Band',
+          badge: 'SYSTEMIC DELOAD • ACWR / HRV PROTECTED',
+          summary: `Even with ${sleepLabel}, your 7-day systemic load guard is active (${reasonSummary}). Override circuits, skipping, and heavy loading tomorrow in favour of 25–30 min Zone 2 walking (&lt;115 bpm) and gentle mobility so ACWR cools below 1.25 and HRV rebounds cleanly to Calm while protecting ${leanMassStr}.`,
+          reasoning: [
+            {
+              title: 'Systemic Load & Overreaching Guard',
+              desc: `Triggered by <strong>${reasonSummary}</strong>. Stacking another high-output circuit or barbell block tomorrow compounds sympathetic stress even after a single good night's sleep.`
+            },
+            {
+              title: 'Parasympathetic HRV Rebound',
+              desc: `Strict Zone 2 locomotion (100–115 bpm, nasal breathing) accelerates vagal recovery and clears residual stress after ${todaySessionDesc} without adding CNS debt.`
+            },
+            {
+              title: 'Tendon, Joint & Lean Mass Protection',
+              desc: `Gives Achilles, calves, shoulders, and nervous system a true 48h remodeling window while protein and whole foods anchor ${leanMassStr} at ${scaleWtStr} (${bfPctStr} BF).`
+            },
+            {
+              title: 'Deficit Runway Alignment',
+              desc: `Adds ~185 kcal of clean NEAT expenditure toward your ${fatToLoseStr} target without spiking cortisol or hunger hormones.`
+            }
+          ],
+          blueprint: [
+            { name: 'Zone 2 Brisk Recovery Walk', prescription: '25–30 min @ 100–115 bpm', cue: 'Nasal breathing cadence, relaxed shoulders, zero sprints or skipping.' },
+            { name: 'Banded Thoracic & Shoulder Openers', prescription: '2 × 12 reps', cue: 'Smooth overhead sweep to decompress lats, pecs, and upper back.' },
+            { name: '90/90 Hip & Achilles / Calf Flossing', prescription: '2 × 45s/side', cue: 'Gentle lower-body tendon decompression after recent cardio/skipping volume.' },
+            { name: 'Deadbug Isometric Core Reset', prescription: '3 × 30s hold', cue: 'Lumbar flat to floor, slow 4-second exhales to down-regulate heart rate.' }
+          ],
+          alternative: {
+            presetKey: 'option_c',
+            title: 'Option C: Extended 40-Min Easy Walk & Mobility Only',
+            desc: 'Hold off on circuits, skipping, or heavy barbell/KB sessions until ACWR cools and HRV Watch returns to Calm.'
+          }
         };
       }
 
@@ -3138,9 +3332,14 @@ function generateWorkoutFromGearAndGoal() {
         ? `flex:1; padding:6px 8px; border-radius:7px; font-size:10.5px; font-weight:800; background:${bgRgba}; border:1.5px solid ${borderRgba}; color:${colorHex}; cursor:pointer; text-align:center;`
         : `flex:1; padding:6px 8px; border-radius:7px; font-size:10.5px; font-weight:700; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); color:var(--text-muted); cursor:pointer; text-align:center;`;
 
+      const isSystemicDeloadBadge = String(rec.badge || '').includes('SYSTEMIC DELOAD');
+      const badgeStyle = isSystemicDeloadBadge
+        ? 'background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.42); color:#fbbf24;'
+        : 'background:var(--primary-dim, rgba(48,209,88,0.12)); border:1px solid rgba(48,209,88,0.3); color:var(--primary, #30d158);';
+
       return `
         
-<div id="tomorrowForecastCard" class="card" style="padding:16px; margin-top:10px; margin-bottom:12px; background:var(--surface-card, #14161e); border:1px solid rgba(0,229,255,0.28); border-radius:14px; position:relative; box-shadow:0 4px 20px rgba(0,0,0,0.35);">
+<div id="tomorrowForecastCard" class="card" style="padding:16px; margin-top:10px; margin-bottom:12px; background:var(--surface-card, #14161e); border:1px solid ${isSystemicDeloadBadge ? 'rgba(245,158,11,0.38)' : 'rgba(0,229,255,0.28)'}; border-radius:14px; position:relative; box-shadow:0 4px 20px rgba(0,0,0,0.35);">
           
           
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
@@ -3149,7 +3348,7 @@ function generateWorkoutFromGearAndGoal() {
                 🌙 TOMORROW'S TRAINING FORECAST
 </span>
 </div>
-<span style="background:var(--primary-dim, rgba(48,209,88,0.12)); border:1px solid rgba(48,209,88,0.3); color:var(--primary, #30d158); font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:4px; text-transform:uppercase; letter-spacing:0.04em;">
+<span style="${badgeStyle} font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:4px; text-transform:uppercase; letter-spacing:0.04em;">
               ${rec.badge}
 </span>
 </div>
@@ -3715,9 +3914,12 @@ function generateWorkoutFromGearAndGoal() {
           _autonomicState.system_state === 'POST_EPISODE_RECOVERY'
         )
       );
+      const _sysOverreach = _getSystemicOverreachState();
       if (_illnessToday) {
         mode = 'rest_day';
       } else if (_postIllnessRamp && mode !== 'rest_day') {
+        mode = 'liss_cardio';
+      } else if (_sysOverreach.needsSystemicRecovery && mode !== 'rest_day' && todayFeeling !== 'fresh') {
         mode = 'liss_cardio';
       }
 
@@ -3725,7 +3927,7 @@ function generateWorkoutFromGearAndGoal() {
         upperPush: (fatigued.h_push || fatigued.v_push) ? 'Fatigued (48h volume)' : 'Fresh & Primed',
         upperPull: fatigued.h_pull ? 'Fatigued (48h volume)' : 'Fresh & Primed',
         lowerHinge: (fatigued.hinge || fatigued.knee_dom) ? 'Fatigued (48h volume)' : 'Fresh & Primed',
-        cns: (effectiveReadiness < 65 || effectiveBodyBattery < 50 || streakNeedsDeload) ? 'Autonomic Debt' : 'Fully Recovered'
+        cns: (effectiveReadiness < 65 || effectiveBodyBattery < 50 || streakNeedsDeload || _sysOverreach.needsSystemicRecovery) ? 'Autonomic Debt' : 'Fully Recovered'
       };
 
       let archetypeKey = 'option_a';
@@ -3785,6 +3987,11 @@ function generateWorkoutFromGearAndGoal() {
           badge = '🛡️ POST-ILLNESS RETURN RAMP';
           title = 'Day-1 Gentle Flush & Mobility (75% Cap)';
           goldfishReason = 'First day back after illness: keep exertion gentle (Zone 2 flush / mobility, ~75% volume cap) and avoid solo high-intensity pushing while autonomic baseline stabilizes.';
+        } else if (_sysOverreach.needsSystemicRecovery) {
+          const _sysReasonsStr = _sysOverreach.reasons.join(' • ') || 'elevated 7-day workload & autonomic load';
+          badge = '🛡️ SYSTEMIC DELOAD • ACWR / HRV GUARD';
+          title = 'Zone 2 Recovery Walk & Mobility (Systemic Deload)';
+          goldfishReason = `Systemic load guard active (${_sysReasonsStr}). Swap heavy lifting, skipping, and HIIT circuits for 25–30 min Zone 2 walking (<115 bpm) and mobility so HRV rebounds and ACWR cools.`;
         } else if (todayFeeling === 'beat_up') {
           badge = '🛡️ SMART PLAN B • DOMS / LOW-ENERGY';
           title = 'Autoregulated Plan B: Skipping, Walk or Flush';
@@ -3975,6 +4182,10 @@ function generateWorkoutFromGearAndGoal() {
       if (_autonomicHighAlert && !_illnessToday) {
         goldfishReason = `${goldfishReason} ⚠️ Autonomic alert/recovery active — avoid solo high-risk physical exertion until normalized.`.trim();
       }
+      if (_sysOverreach.needsSystemicRecovery && todayFeeling === 'fresh' && !_illnessToday && !_postIllnessRamp) {
+        const _sysNote = _sysOverreach.reasons.join(', ') || 'elevated 7d load';
+        goldfishReason = `${goldfishReason} ⚠️ Systemic load elevated (${_sysNote}) — keep 2 reps in reserve and skip HIIT finishers.`.trim();
+      }
 
       let secondSession = null;
       if (roomForMore) {
@@ -4058,6 +4269,7 @@ function generateWorkoutFromGearAndGoal() {
         consumedCals,
         tighterCalTarget,
         isRecoveryDayMode,
+        systemicOverreach: _sysOverreach,
         bankingForTomorrow,
         tomorrowIsHeavyStrength,
         tomorrowPreviewTitle: tomorrowPreview ? tomorrowPreview.title : null,
@@ -4077,7 +4289,8 @@ function generateWorkoutFromGearAndGoal() {
       if (typeof updateArchetypeStarBadge === 'function') {
         updateArchetypeStarBadge(verdict.archetypeKey, verdict.optionLabels);
       }
-      if (!window._userManualArchetype && typeof loadDailyArchetype === 'function') {
+      const _hasInProgressWorkout = Boolean(typeof sessionLoggedSets !== 'undefined' && sessionLoggedSets && Object.values(sessionLoggedSets).some((s) => s && s.logged));
+      if (!window._userManualArchetype && !_hasInProgressWorkout && typeof loadDailyArchetype === 'function') {
         if (verdict.archetypeKey === 'option_kb' && !window._userManualKbSubMode && verdict.recommendedKbSubMode) {
           try { localStorage.setItem('pulse_kb_submode', verdict.recommendedKbSubMode); } catch(e) {}
         }

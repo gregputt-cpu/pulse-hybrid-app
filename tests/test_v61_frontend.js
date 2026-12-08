@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.29`), `index.html missing ./${s}?v=6.29`);
+        assert(indexHtml.includes(`./${s}?v=6.30`), `index.html missing ./${s}?v=6.30`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.29'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.29'), 'index.html boot splash must display v6.29');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.29'), 'index.html Settings modal must display v6.29');
+      assert(indexHtml.includes('./css/styles.css?v=6.30'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.30'), 'index.html boot splash must display v6.30');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.30'), 'index.html Settings modal must display v6.30');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.29-20261208');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.30-20261208');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.29-20261208');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.30-20261208');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4425,6 +4425,140 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [45] v6.29 Overnight Scale-Spike Context Callout in Overall Coach Assessment');
+    }
+
+    // [46] v6.30 Systemic ACWR/HRV/HIIT Deload Guard in Today Verdict, Tomorrow Forecast & Analytics Refresh
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const todayIso = app.ctx.getLocalDateStr();
+      const mkDateOffset = (daysBack) => {
+        const d = new Date();
+        d.setDate(d.getDate() - daysBack);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      };
+
+      // 1. Elevated ACWR (1.34) + HRV Watch (alert_level 1) + today's skipping must force Option C Systemic Deload
+      //    even under Good Sleep (80+) — NOT Option B circuit!
+      app.eval(`
+        window.BAKED_LIVE_STATE = {
+          date: '${todayIso}',
+          garmin: {
+            training_readiness: 76,
+            sleep_score: 82,
+            sleep_duration: '7h 50m',
+            body_battery: 78,
+            resting_hr: 49,
+            active_calories: 480,
+            steps: 9000,
+            today_activities: [
+              { id: 'skip_today_30', name: 'Cardio', subTitle: 'Skipping & Jump Rope', rawDate: '${todayIso} 11:00:00', calories: 380, durationMin: 25, avgHr: 146, isToday: true }
+            ]
+          },
+          renpho: { weight_kg: 96.65, body_fat_pct: 16.9, lean_mass_kg: 80.32, fat_to_lose_kg: 2.16, target_weight_at_15pct: 94.49 }
+        };
+        recentActivitiesData = [
+          { id: 'skip_today_30', name: 'Cardio', subTitle: 'Skipping & Jump Rope', rawDate: '${todayIso} 11:00:00', calories: 380, durationMin: 25, avgHr: 146, isToday: true }
+        ];
+        window.PULSE_ANALYTICS_SUMMARY = {
+          overreaching: { status: 'caution', acwr: 1.34, acute_7d_load: 1200, chronic_weekly_avg: 895, span_days: 28 },
+          autonomic: { alert_level: 1, system_state: 'WATCH', illness: { active_today: false, post_illness_ramp_active: false } }
+        };
+      `);
+      app.ctx.setTodayContext('feeling', 'normal');
+      const completedSkip = { title: 'Skipping & Jump Rope', calories: 380, sessionCount: 1, isLightOrNonStrength: true, isStrength: false };
+      const tomorrowGuard = app.ctx.generateTomorrowRecommendation(completedSkip, 'good');
+      assert.strictEqual(tomorrowGuard.presetKey, 'option_c', `Expected option_c systemic deload under ACWR 1.34 + HRV Watch, got ${tomorrowGuard.presetKey} (${tomorrowGuard.title})`);
+      assert(tomorrowGuard.badge.includes('SYSTEMIC DELOAD'), `Missing SYSTEMIC DELOAD badge: ${tomorrowGuard.badge}`);
+      assert(tomorrowGuard.summary.includes('ACWR 1.34') && tomorrowGuard.summary.includes('HRV Watch'), `Missing systemic trigger details: ${tomorrowGuard.summary}`);
+
+      const todayGuard = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(todayGuard.mode, 'liss_cardio', `Today verdict must route to liss_cardio on systemic deload, got ${todayGuard.mode}`);
+      assert.strictEqual(todayGuard.isRecoveryDayMode, true);
+      assert.strictEqual(todayGuard.roomForMore, false, 'roomForMore must stay false during systemic deload');
+      assert(todayGuard.badge.includes('SYSTEMIC DELOAD'), `Today badge missing SYSTEMIC DELOAD: ${todayGuard.badge}`);
+      assert.strictEqual(todayGuard.systemicOverreach && todayGuard.systemicOverreach.needsSystemicRecovery, true);
+
+      // 2. Explicit 'fresh' override honors user intent while keeping caution note
+      app.ctx.setTodayContext('feeling', 'fresh');
+      const freshOverride = app.ctx.computeTodayWorkoutVerdict();
+      assert.notStrictEqual(freshOverride.mode, 'liss_cardio', 'Explicit fresh feeling must override systemic liss_cardio');
+      assert(freshOverride.goldfishReason.includes('Systemic load elevated'), `Fresh override must retain systemic caution note: ${freshOverride.goldfishReason}`);
+      app.ctx.setTodayContext('feeling', 'normal');
+
+      // 3. 5+ high-intensity sessions in 7 days alone triggers Tomorrow Option C even with optimal ACWR
+      app.eval(`
+        window.PULSE_ANALYTICS_SUMMARY = {
+          overreaching: { status: 'optimal', acwr: 1.08, acute_7d_load: 900, chronic_weekly_avg: 833, span_days: 28 },
+          autonomic: { alert_level: 0, system_state: 'IDLE', illness: { active_today: false, post_illness_ramp_active: false } }
+        };
+        window.BAKED_LIVE_STATE.garmin.today_activities = [];
+        recentActivitiesData = [
+          { id: 'h1', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(0)} 08:00:00', calories: 320, durationMin: 22, avgHr: 145 },
+          { id: 'h2', name: 'Cardio', subTitle: 'HIIT', rawDate: '${mkDateOffset(1)} 08:00:00', calories: 350, durationMin: 25, avgHr: 148 },
+          { id: 'h3', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(2)} 08:00:00', calories: 310, durationMin: 20, avgHr: 142 },
+          { id: 'h4', name: 'Running', subTitle: 'Intervals', rawDate: '${mkDateOffset(3)} 08:00:00', calories: 420, durationMin: 30, avgHr: 152 },
+          { id: 'h5', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(4)} 08:00:00', calories: 300, durationMin: 20, avgHr: 140 }
+        ];
+      `);
+      const tomorrowHiit = app.ctx.generateTomorrowRecommendation(completedSkip, 'good');
+      assert.strictEqual(tomorrowHiit.presetKey, 'option_c', '5 high-intensity sessions in 7d must trigger Option C systemic deload');
+      assert(tomorrowHiit.summary.includes('5 high-intensity bouts in 7d'), `Missing 5-bout count in summary: ${tomorrowHiit.summary}`);
+
+      // 4. Clean baseline (optimal ACWR, alert_level 0, only 1 session) still forecasts normal workout (not Option C)
+      app.eval(`
+        recentActivitiesData = [
+          { id: 'h1', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(0)} 08:00:00', calories: 250, durationMin: 18, avgHr: 138 }
+        ];
+        window.BAKED_LIVE_STATE.garmin.today_activities = [];
+      `);
+      const tomorrowNormal = app.ctx.generateTomorrowRecommendation(completedSkip, 'good');
+      assert.notStrictEqual(tomorrowNormal.presetKey, 'option_c', `Healthy baseline should not force Option C, got ${tomorrowNormal.title}`);
+
+      // 5. fetchAnalyticsSummary(true) immediately re-renders Tomorrow Forecast with Systemic Deload
+      const appSync = createAppHarness();
+      appSync.localStorage.clear();
+      appSync.eval(`
+        window.BAKED_LIVE_STATE = {
+          date: '${todayIso}',
+          garmin: {
+            training_readiness: 76,
+            sleep_score: 82,
+            body_battery: 75,
+            active_calories: 400,
+            today_activities: [
+              { id: 'sync_skip_1', name: 'Cardio', subTitle: 'Skipping', rawDate: '${todayIso} 10:00:00', calories: 400, durationMin: 25, avgHr: 144, isToday: true }
+            ]
+          },
+          renpho: { weight_kg: 96.65, body_fat_pct: 16.9, lean_mass_kg: 80.32 }
+        };
+        recentActivitiesData = [
+          { id: 'sync_skip_1', name: 'Cardio', subTitle: 'Skipping', rawDate: '${todayIso} 10:00:00', calories: 400, durationMin: 25, avgHr: 144, isToday: true }
+        ];
+        window.PULSE_ANALYTICS_SUMMARY = null;
+      `);
+      appSync.ctx.renderTodayTrainingRecommendations();
+      appSync.setFetchHandler(async (url) => {
+        if (String(url).includes('/api/analytics/summary')) {
+          return makeMockResponse({
+            overreaching: { status: 'deload_recommended', acwr: 1.38, acute_7d_load: 1300, chronic_weekly_avg: 940, span_days: 28 },
+            autonomic: { alert_level: 1, system_state: 'WATCH', illness: { active_today: false, post_illness_ramp_active: false } }
+          }, { status: 200 });
+        }
+        return makeMockResponse({ success: true }, { status: 200 });
+      });
+      try {
+        await appSync.ctx.fetchAnalyticsSummary(true);
+        const slotHtml = appSync.document.getElementById('todayTrainingDynamicSlot').innerHTML;
+        assert(slotHtml.includes('SYSTEMIC DELOAD'), `fetchAnalyticsSummary(true) must re-render Tomorrow Forecast with SYSTEMIC DELOAD: ${slotHtml.slice(0, 400)}`);
+      } finally {
+        appSync.localStorage.clear();
+        appSync.cleanupTimers();
+      }
+
+      app.localStorage.clear();
+      app.eval('window.PULSE_ANALYTICS_SUMMARY = null; recentActivitiesData = [];');
+      console.log('PASS [46] v6.30 Systemic ACWR/HRV/HIIT Deload Guard in Today Verdict, Tomorrow Forecast & Analytics Refresh');
     }
   } finally {
     app.cleanupTimers();

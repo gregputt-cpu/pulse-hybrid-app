@@ -1667,6 +1667,58 @@ def test_6_routes_analytics_and_idempotency() -> None:
     sc_flat = rev_flat.get("scale_context") or {}
     assert sc_flat.get("is_spike") is False and sc_flat.get("explanation") == ""
 
+    # v6.30 Morning/Peak Body Battery Preservation & Systemic Overreaching Red Guard
+    d0_30 = today_d.isoformat()
+    d1_30 = (today_d - timedelta(days=1)).isoformat()
+    d2_30 = (today_d - timedelta(days=2)).isoformat()
+    db.upsert_daily_biometrics(
+        d0_30, sleep_score=84, resting_hr=49, body_battery=83, body_battery_peak=83, training_readiness=78, source="garmin"
+    )
+    # Later evening sync drains body_battery to 40, while peak must stay at 83
+    db.upsert_daily_biometrics(
+        d0_30, sleep_score=84, resting_hr=49, body_battery=40, body_battery_peak=40, training_readiness=76, source="garmin"
+    )
+    db.upsert_daily_biometrics(
+        d1_30, sleep_score=80, resting_hr=50, body_battery=38, body_battery_peak=81, training_readiness=74, source="garmin"
+    )
+    db.upsert_daily_biometrics(
+        d2_30, sleep_score=82, resting_hr=49, body_battery=36, body_battery_peak=79, training_readiness=75, source="garmin"
+    )
+    bio_check_30 = {r["date_str"]: r for r in db.get_daily_biometrics(days=7)}
+    assert bio_check_30[d0_30]["body_battery"] == 40
+    assert bio_check_30[d0_30]["body_battery_peak"] == 83, f"Expected morning peak preserved as 83, got {bio_check_30[d0_30]}"
+
+    st_30 = json.loads(json.dumps(st_spike))
+    st_30["garmin"]["body_battery"] = 40
+    st_30["garmin"]["body_battery_peak"] = 83
+    st_30["garmin"]["body_battery_morning"] = 83
+    st_30["autonomic"] = {"alert_level": 1, "system_state": "WATCH", "illness": {"active_today": False}}
+    st_30["garmin"]["recent_activities"] = [
+        {
+            "id": f"hiit_30_{i}",
+            "name": "Cardio",
+            "subTitle": "Skipping",
+            "rawDate": f"{(today_d - timedelta(days=i)).isoformat()} 10:00:00",
+            "calories": 360,
+            "durationMin": 25,
+            "avgHr": 146,
+            "maxHr": 172,
+        }
+        for i in range(6)
+    ]
+    fake_ov_30 = {"status": "caution", "acwr": 1.34, "acute_7d_load": 1240, "chronic_weekly_avg": 925, "span_days": 28}
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False), patch.object(
+        analytics_service, "compute_acwr_overreaching", return_value=fake_ov_30
+    ):
+        rev_30 = coach_review.generate_weekly_coach_review(st_30, db_module=db, window_days=7)
+    rec_30 = rev_30["metrics_snapshot"]["recovery"]
+    assert rec_30["avg_morning_body_battery"] is not None and rec_30["avg_morning_body_battery"] >= 79, f"Expected morning peak avg >=79: {rec_30}"
+    assert rec_30["recent_3d_morning_bb_avg"] is not None and rec_30["recent_3d_morning_bb_avg"] >= 79
+    assert "Morning Battery peak avg" in rev_30["pillars"]["recovery"], f"Expected morning peak wording: {rev_30['pillars']['recovery']}"
+    assert "3d Battery avg 38%" not in rev_30["status"]["summary"] and "3d Battery avg 40%" not in rev_30["status"]["summary"]
+    assert rev_30["status"]["level"] == "red", f"Expected red back-off status for ACWR 1.34 + HRV Watch + 6 HIIT bouts: {rev_30['status']}"
+    assert "Back Off" in rev_30["status"]["label"]
+
     # 11. v6.18 Deload/Templates/Habits Preferences + 14d Adherence + Mesocycle + Batch Garmin Reconcile + Full Backup Export
     today_d_iso = uk_today_str()
     st_pref18, _, r_pref18 = asgi_json(
