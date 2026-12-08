@@ -870,6 +870,62 @@ def test_4_mnd_and_renpho_sync() -> None:
     assert st_mnd_w["renpho"]["weight_source"] == "live_mynetdiary_weight"
     assert st_mnd_w["renpho"]["weight_kg"] == round(190.0 * 0.45359237, 2)
 
+    # (e) Same-day unchanged MND weight preserves weight_synced_at
+    st_mnd_w["renpho"]["weight_synced_at"] = f"{today_str} 10:27:20"
+    st_mnd_w["renpho"]["last_synced"] = f"{today_str} 10:27:20"
+    state_store.save_live_state(st_mnd_w, str(ISOLATED_LIVE_STATE_PATH))
+    mnd_svc._update_live_state(
+        {"calories": 1000, "protein": 80, "carbs": 100, "fat": 30},
+        {},
+        weight_info={"currentWeight": 190.0, "weightUnit": "lbs", "lastWeighInStatement": "Weighed in today"},
+        target_date_str=today_str,
+    )
+    st_mnd_unchanged = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    assert st_mnd_unchanged["renpho"]["weight_synced_at"] == f"{today_str} 10:27:20"
+
+    # (f) Same-day morning renpho_direct_cloud overrides later-stamped same-day live_mynetdiary_weight
+    t_today_am = int(datetime(now_dt.year, now_dt.month, now_dt.day, 5, 36, 25, tzinfo=UK_TZ).timestamp())
+    renpho_svc.client = _mock_renpho_cloud([
+        {"id": "r_today_am", "timeStamp": t_today_am, "weight": 97.0, "bodyfat": 17.1, "fatFreeWeight": 80.41, "sinew": 76.41, "water": 59.9}
+    ])
+    res_today_am = renpho_svc.sync_latest(force=True)
+    assert res_today_am.get("preserved_newer") is not True
+    assert res_today_am["metrics"]["weight_source"] == "renpho_direct_cloud"
+    assert res_today_am["metrics"]["weight_kg"] == 97.0
+    assert res_today_am["metrics"]["body_fat_pct"] == 17.1
+    assert res_today_am["metrics"]["lean_mass_kg"] == 80.41
+
+    mnd_svc._update_live_state(
+        {"calories": 1200, "protein": 100, "carbs": 110, "fat": 35},
+        {},
+        weight_info={"currentWeight": 96.8, "lastWeighInStatement": "Weighed in today"},
+        target_date_str=today_str,
+    )
+    st_after_mnd = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    assert st_after_mnd["renpho"]["weight_source"] == "renpho_direct_cloud"
+    assert st_after_mnd["renpho"]["weight_kg"] == 97.0
+    assert st_after_mnd["renpho"]["body_fat_pct"] == 17.1
+
+    # (g) Yesterday renpho_direct_cloud does NOT override today's live_mynetdiary_weight
+    st_g = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    st_g["renpho"] = {
+        "weight_kg": 96.5,
+        "weight_source": "live_mynetdiary_weight",
+        "source": "live_mynetdiary_weight",
+        "weight_synced_at": f"{today_str} 07:00:00",
+        "last_synced": f"{today_str} 07:00:00",
+    }
+    state_store.save_live_state(st_g, str(ISOLATED_LIVE_STATE_PATH))
+    t_yest_am = int((datetime(now_dt.year, now_dt.month, now_dt.day, 5, 36, 25, tzinfo=UK_TZ) - timedelta(days=1)).timestamp())
+    renpho_svc.client = _mock_renpho_cloud([
+        {"id": "r_yest_am", "timeStamp": t_yest_am, "weight": 97.2, "bodyfat": 17.2, "fatFreeWeight": 80.48}
+    ])
+    res_yest_am = renpho_svc.sync_latest(force=True)
+    assert res_yest_am.get("preserved_newer") is True
+    st_after_yest = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    assert st_after_yest["renpho"]["weight_kg"] == 96.5
+    assert st_after_yest["renpho"]["weight_source"] == "live_mynetdiary_weight"
+
     # 7. /api/renpho/manual with None LBM -> None sinew/water & derived fields
     _reset_env_state()
     st_m2, _, r_m2 = asgi_json("POST", "/api/renpho/manual", json_body={"weight_kg": 88.4})

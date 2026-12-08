@@ -1831,7 +1831,15 @@ class MyNetDiarySyncService:
                 if existing_lbm is None:
                     existing_lbm = (state.get('athlete') or {}).get('lean_mass_kg')
                 comp = analytics_service.compute_composition_from_weight(kg, existing_lbm=existing_lbm)
-                scale_ts = uk_now().strftime('%Y-%m-%d %H:%M:%S')
+                existing_w_val = analytics_service._finite_float(existing_renpho.get('weight_kg'))
+                same_day_unchanged_mnd = (
+                    existing_weight_src == 'live_mynetdiary_weight'
+                    and existing_weight_date == today_str
+                    and existing_w_val is not None
+                    and abs(existing_w_val - kg) < 1e-6
+                    and bool(existing_weight_ts)
+                )
+                scale_ts = existing_weight_ts if same_day_unchanged_mnd else uk_now().strftime('%Y-%m-%d %H:%M:%S')
 
                 renpho = state.setdefault('renpho', {})
                 for field in (

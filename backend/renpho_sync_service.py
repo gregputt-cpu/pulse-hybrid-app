@@ -165,7 +165,9 @@ class RenphoSyncService:
                     if existing_dt is not None and (incoming_dt is None or incoming_dt <= existing_dt):
                         preserve_reason = "manual_scale_entry"
                 elif existing_source == 'live_mynetdiary_weight':
-                    if existing_dt is not None and incoming_dt is not None and existing_dt > incoming_dt:
+                    # Direct Renpho cloud readings carry real BIA body composition and true scale timestamps;
+                    # only preserve a weight-only MND entry if it is from a strictly newer calendar date.
+                    if existing_dt is not None and incoming_dt is not None and existing_dt.date() > incoming_dt.date():
                         preserve_reason = "live_mynetdiary_weight"
                 elif existing_source == 'renpho_direct_cloud':
                     if existing_dt is not None and incoming_dt is not None and incoming_dt < existing_dt:
