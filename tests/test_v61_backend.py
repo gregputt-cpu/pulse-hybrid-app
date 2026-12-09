@@ -1773,6 +1773,22 @@ def test_6_routes_analytics_and_idempotency() -> None:
     assert rev_30["status"]["level"] == "red", f"Expected red back-off status for ACWR 1.34 + HRV Watch + 6 HIIT bouts: {rev_30['status']}"
     assert "Back Off" in rev_30["status"]["label"]
 
+    # v6.32 Distinct high-intensity days: 3 skipping clips on 1 day -> high_intensity_days == 1 (not 3)
+    st_32 = json.loads(json.dumps(st_30))
+    st_32["autonomic"] = {"alert_level": 0, "system_state": "IDLE", "illness": {"active_today": False}}
+    st_32["garmin"]["recent_activities"] = [
+        {"id": "clip_1", "name": "Cardio", "subTitle": "Skipping", "rawDate": f"{d1_30} 08:00:00", "calories": 160, "durationMin": 12, "avgHr": 146, "maxHr": 168},
+        {"id": "clip_2", "name": "Cardio", "subTitle": "Skipping", "rawDate": f"{d1_30} 12:30:00", "calories": 170, "durationMin": 12, "avgHr": 148, "maxHr": 170},
+        {"id": "clip_3", "name": "Cardio", "subTitle": "Skipping", "rawDate": f"{d1_30} 17:00:00", "calories": 150, "durationMin": 10, "avgHr": 145, "maxHr": 166},
+    ]
+    fake_ov_32 = {"status": "optimal", "acwr": 1.12, "acute_7d_load": 920, "chronic_weekly_avg": 820, "span_days": 28}
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False), patch.object(
+        analytics_service, "compute_acwr_overreaching", return_value=fake_ov_32
+    ):
+        rev_32 = coach_review.generate_weekly_coach_review(st_32, db_module=db, window_days=7)
+    tr_32 = rev_32["metrics_snapshot"]["training"]
+    assert tr_32["high_intensity_sessions"] == 3 and tr_32["high_intensity_days"] == 1, f"Expected 3 sessions on 1 distinct day: {tr_32}"
+
     # 11. v6.18 Deload/Templates/Habits Preferences + 14d Adherence + Mesocycle + Batch Garmin Reconcile + Full Backup Export
     today_d_iso = uk_today_str()
     st_pref18, _, r_pref18 = asgi_json(

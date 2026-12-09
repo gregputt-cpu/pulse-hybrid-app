@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.31`), `index.html missing ./${s}?v=6.31`);
+        assert(indexHtml.includes(`./${s}?v=6.32`), `index.html missing ./${s}?v=6.32`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.31'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.31'), 'index.html boot splash must display v6.31');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.31'), 'index.html Settings modal must display v6.31');
+      assert(indexHtml.includes('./css/styles.css?v=6.32'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.32'), 'index.html boot splash must display v6.32');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.32'), 'index.html Settings modal must display v6.32');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.31-20261209');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.32-20261209');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.31-20261209');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.32-20261209');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4502,8 +4502,8 @@ async function runAllTests() {
         ];
       `);
       const tomorrowHiit = app.ctx.generateTomorrowRecommendation(completedSkip, 'good');
-      assert.strictEqual(tomorrowHiit.presetKey, 'option_c', '5 high-intensity sessions in 7d must trigger Option C systemic deload');
-      assert(tomorrowHiit.summary.includes('5 high-intensity bouts in 7d'), `Missing 5-bout count in summary: ${tomorrowHiit.summary}`);
+      assert.strictEqual(tomorrowHiit.presetKey, 'option_c', '5 high-intensity days in 7d must trigger Option C systemic deload');
+      assert(tomorrowHiit.summary.includes('5 high-intensity days in 7d'), `Missing 5-day count in summary: ${tomorrowHiit.summary}`);
 
       // 4. Clean baseline (optimal ACWR, alert_level 0, only 1 session) still forecasts normal workout (not Option C)
       app.eval(`
@@ -4617,6 +4617,89 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [47] v6.31 Interim MND Estimated BF% Labeling vs Direct Renpho BIA');
+    }
+
+    // [48] v6.32 Distinct High-Intensity Days Counting & Easy Recovery Day Release (No Back-to-Back Deload Trap)
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const todayIso = app.ctx.getLocalDateStr();
+      const mkDateOffset = (daysBack) => {
+        const d = new Date();
+        d.setDate(d.getDate() - daysBack);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      };
+
+      // 1. Multiple skipping clips on ONE day (3 clips yesterday + 2 other hard days = 5 bouts, only 3 distinct days)
+      //    plus cooled ACWR (1.12) must NOT trigger Option C systemic deload
+      app.eval(`
+        window.BAKED_LIVE_STATE = {
+          date: '${todayIso}',
+          garmin: { training_readiness: 80, sleep_score: 84, body_battery: 82, resting_hr: 49, active_calories: 180, steps: 9500, today_activities: [] },
+          renpho: { weight_kg: 96.0, body_fat_pct: 16.8, lean_mass_kg: 79.87, fat_to_lose_kg: 2.04, target_weight_at_15pct: 93.96 }
+        };
+        recentActivitiesData = [
+          { id: 'c1', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(0)} 09:00:00', calories: 160, durationMin: 12, avgHr: 146 },
+          { id: 'c2', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(0)} 13:00:00', calories: 170, durationMin: 12, avgHr: 148 },
+          { id: 'c3', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(0)} 17:00:00', calories: 150, durationMin: 10, avgHr: 144 },
+          { id: 'c4', name: 'Running', subTitle: 'Intervals', rawDate: '${mkDateOffset(2)} 09:00:00', calories: 380, durationMin: 28, avgHr: 150 },
+          { id: 'c5', name: 'Cardio', subTitle: 'HIIT', rawDate: '${mkDateOffset(4)} 09:00:00', calories: 340, durationMin: 25, avgHr: 147 }
+        ];
+        window.PULSE_ANALYTICS_SUMMARY = {
+          overreaching: { status: 'optimal', acwr: 1.12, acute_7d_load: 950, chronic_weekly_avg: 848, span_days: 28 },
+          autonomic: { alert_level: 0, system_state: 'IDLE', safety_banner: { tier: 'watch', level: 0 }, illness: { active_today: false, post_illness_ramp_active: false } }
+        };
+      `);
+      const tomMultiClips = app.ctx.generateTomorrowRecommendation({ title: 'Skipping', calories: 480, sessionCount: 3, isLightOrNonStrength: true, isStrength: false }, 'good');
+      assert.notStrictEqual(tomMultiClips.presetKey, 'option_c', `3 skipping clips on 1 day + 2 other days = 3 distinct days, must NOT force Option C, got ${tomMultiClips.title}`);
+
+      // 2. 5 distinct hard days (-1..-5) + easy walk day TODAY (day 0) + cooled ACWR (1.15) -> Tomorrow unlocks!
+      app.eval(`
+        recentActivitiesData = [
+          { id: 'w0', name: 'Walking', subTitle: 'Zone 2 Walk', rawDate: '${mkDateOffset(0)} 12:00:00', calories: 180, durationMin: 30, avgHr: 108 },
+          { id: 'd1', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(1)} 10:00:00', calories: 350, durationMin: 25, avgHr: 146 },
+          { id: 'd2', name: 'Cardio', subTitle: 'HIIT', rawDate: '${mkDateOffset(2)} 10:00:00', calories: 360, durationMin: 25, avgHr: 148 },
+          { id: 'd3', name: 'Running', subTitle: 'Intervals', rawDate: '${mkDateOffset(3)} 10:00:00', calories: 400, durationMin: 30, avgHr: 152 },
+          { id: 'd4', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(4)} 10:00:00', calories: 320, durationMin: 22, avgHr: 144 },
+          { id: 'd5', name: 'Cardio', subTitle: 'Combat', rawDate: '${mkDateOffset(5)} 10:00:00', calories: 380, durationMin: 30, avgHr: 149 }
+        ];
+        window.PULSE_ANALYTICS_SUMMARY = {
+          overreaching: { status: 'optimal', acwr: 1.15, acute_7d_load: 1000, chronic_weekly_avg: 870, span_days: 28 },
+          autonomic: { alert_level: 0, system_state: 'IDLE', safety_banner: { tier: 'watch', level: 0 }, illness: { active_today: false, post_illness_ramp_active: false } }
+        };
+      `);
+      const tomAfterEasy = app.ctx.generateTomorrowRecommendation({ title: 'Zone 2 Walk', calories: 180, sessionCount: 1, isLightOrNonStrength: true, isStrength: false }, 'good');
+      assert.notStrictEqual(tomAfterEasy.presetKey, 'option_c', `Taking an easy walk day today with cooled ACWR must release Tomorrow from Option C, got ${tomAfterEasy.title}`);
+
+      // 3. Symmetry across midnight: easy day YESTERDAY (-1), 5 hard days (-2..-6), cooled ACWR -> Today unlocks too!
+      app.eval(`
+        recentActivitiesData = [
+          { id: 'w1', name: 'Walking', subTitle: 'Zone 2 Walk', rawDate: '${mkDateOffset(1)} 12:00:00', calories: 180, durationMin: 30, avgHr: 108 },
+          { id: 'e2', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(2)} 10:00:00', calories: 350, durationMin: 25, avgHr: 146 },
+          { id: 'e3', name: 'Cardio', subTitle: 'HIIT', rawDate: '${mkDateOffset(3)} 10:00:00', calories: 360, durationMin: 25, avgHr: 148 },
+          { id: 'e4', name: 'Running', subTitle: 'Intervals', rawDate: '${mkDateOffset(4)} 10:00:00', calories: 400, durationMin: 30, avgHr: 152 },
+          { id: 'e5', name: 'Cardio', subTitle: 'Skipping', rawDate: '${mkDateOffset(5)} 10:00:00', calories: 320, durationMin: 22, avgHr: 144 },
+          { id: 'e6', name: 'Cardio', subTitle: 'Combat', rawDate: '${mkDateOffset(6)} 10:00:00', calories: 380, durationMin: 30, avgHr: 149 }
+        ];
+      `);
+      app.ctx.setTodayContext('feeling', 'normal');
+      const todayAfterYestEasy = app.ctx.computeTodayWorkoutVerdict();
+      assert.strictEqual(todayAfterYestEasy.systemicOverreach && todayAfterYestEasy.systemicOverreach.recoveryDayReleased, true, 'Easy day yesterday with cooled ACWR must credit recoveryDayReleased for Today');
+      assert.notStrictEqual(todayAfterYestEasy.mode, 'liss_cardio', `Today verdict should unlock after easy day yesterday, got ${todayAfterYestEasy.mode}`);
+
+      // 4. Even after an easy day today, STILL high ACWR (>= 1.32) keeps Tomorrow protected on Option C
+      app.eval(`
+        window.PULSE_ANALYTICS_SUMMARY = {
+          overreaching: { status: 'deload_recommended', acwr: 1.34, acute_7d_load: 1280, chronic_weekly_avg: 955, span_days: 28 },
+          autonomic: { alert_level: 0, system_state: 'IDLE', illness: { active_today: false, post_illness_ramp_active: false } }
+        };
+      `);
+      const tomStillHighAcwr = app.ctx.generateTomorrowRecommendation({ title: 'Zone 2 Walk', calories: 180, sessionCount: 1, isLightOrNonStrength: true, isStrength: false }, 'good');
+      assert.strictEqual(tomStillHighAcwr.presetKey, 'option_c', 'High ACWR (1.34) must still protect Tomorrow even after one easy day');
+
+      app.localStorage.clear();
+      app.eval('window.PULSE_ANALYTICS_SUMMARY = null; recentActivitiesData = [];');
+      console.log('PASS [48] v6.32 Distinct High-Intensity Days & Easy Recovery Day Release');
     }
   } finally {
     app.cleanupTimers();

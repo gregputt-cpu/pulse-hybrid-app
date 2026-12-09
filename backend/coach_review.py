@@ -389,6 +389,7 @@ def build_weekly_coach_context(
     aero_te_samples: List[float] = []
     anaero_te_samples: List[float] = []
     high_intensity_sessions = 0
+    high_intensity_dates: set[str] = set()
 
     for a in recent_acts:
         if not isinstance(a, dict):
@@ -433,8 +434,13 @@ def build_weekly_coach_context(
         if anaero_te is not None and anaero_te > 0:
             anaero_te_samples.append(anaero_te)
 
-        if (avg_hr is not None and avg_hr >= 135) or (aero_te is not None and aero_te >= 3.2) or any(k in text for k in ("hiit", "combat", "run", "interval")):
+        if (not is_walk) and (
+            (avg_hr is not None and avg_hr >= 135)
+            or (aero_te is not None and aero_te >= 3.2)
+            or any(k in text for k in ("hiit", "combat", "run", "interval", "skip"))
+        ):
             high_intensity_sessions += 1
+            high_intensity_dates.add(d_iso)
 
     skipped_sore_exercises: List[str] = []
     all_pulse_sessions = [
@@ -721,6 +727,7 @@ def build_weekly_coach_context(
             "avg_aerobic_te": round(sum(aero_te_samples) / len(aero_te_samples), 1) if aero_te_samples else None,
             "avg_anaerobic_te": round(sum(anaero_te_samples) / len(anaero_te_samples), 1) if anaero_te_samples else None,
             "high_intensity_sessions": high_intensity_sessions,
+            "high_intensity_days": len(high_intensity_dates),
             "acwr": acwr_val,
             "acwr_status": acwr_status,
             "skipped_sore_exercises": skipped_sore_exercises[:4],
@@ -814,6 +821,7 @@ def generate_deterministic_weekly_review(
     alert_lvl = int(rec.get("autonomic_alert_level") or 0)
     cal_diff = nut.get("avg_vs_adjusted_target_kcal")
     hiit_bouts = int(tr.get("high_intensity_sessions") or 0)
+    hiit_days = int(tr.get("high_intensity_days") if tr.get("high_intensity_days") is not None else hiit_bouts)
     hiit_cap = 5 if win == 7 else 9
 
     needs_back_off = bool(
@@ -821,13 +829,13 @@ def generate_deterministic_weekly_review(
         or alert_lvl >= 2
         or acwr_status in ("deload_recommended", "overreaching", "high")
         or (acwr_val is not None and acwr_val >= 1.35)
-        or (acwr_val is not None and acwr_val >= 1.30 and (alert_lvl >= 1 or hiit_bouts >= hiit_cap))
+        or (acwr_val is not None and acwr_val >= 1.30 and (alert_lvl >= 1 or hiit_days >= hiit_cap))
     )
     caution_flags: List[str] = []
     if acwr_val is not None and acwr_val >= 1.30:
         caution_flags.append(f"ACWR {acwr_val}")
-    if hiit_bouts >= hiit_cap:
-        caution_flags.append(f"{hiit_bouts} high-intensity bouts in {win}d")
+    if hiit_days >= hiit_cap:
+        caution_flags.append(f"{hiit_days} high-intensity days in {win}d")
     if alert_lvl >= 1:
         caution_flags.append("HRV Watch active")
     if sore_skips:
@@ -901,7 +909,7 @@ def generate_deterministic_weekly_review(
     elif sore_skips:
         dial_back_txt = f"Respect {sore_skips[0]} soreness — keep movements joint-friendly and avoid stacking back-to-back lower/back stress."
     elif acwr_val is not None and acwr_val >= 1.25:
-        dial_back_txt = f"Workload ratio ACWR is {acwr_val} with {tr.get('high_intensity_sessions', 0)} high-intensity bouts — swap one hard finisher for Zone 2 walking."
+        dial_back_txt = f"Workload ratio ACWR is {acwr_val} with {hiit_days} high-intensity days — swap one hard finisher for Zone 2 walking."
     elif cal_diff is not None and cal_diff > 180:
         dial_back_txt = f"Intake averaged {nut.get('avg_calories')} kcal/d (+{cal_diff} above {win_tag} exercise-adjusted target) — trim ~200 kcal/d from snacks on rest days."
     elif avg_sugar is not None and float(avg_sugar) > 65.0:

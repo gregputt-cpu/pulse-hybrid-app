@@ -2380,7 +2380,8 @@ function generateWorkoutFromGearAndGoal() {
       if (typeof pulseHaptic === 'function') pulseHaptic(15);
     };
 
-    function _getSystemicOverreachState() {
+    function _getSystemicOverreachState(opts = {}) {
+      const forTomorrow = Boolean(opts && opts.forTomorrow);
       const summary = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY) ? window.PULSE_ANALYTICS_SUMMARY : null;
       const ov = summary && summary.overreaching ? summary.overreaching : null;
       const auto = summary && summary.autonomic ? summary.autonomic : null;
@@ -2399,6 +2400,8 @@ function generateWorkoutFromGearAndGoal() {
       const todayIso = (typeof getLocalDateStr === 'function')
         ? getLocalDateStr()
         : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      // Tomorrow's rolling 7-day window drops day -6 (keeps today + prior 5 days)
+      const maxDiffDays = forTomorrow ? 5 : 6;
 
       const rawActs = [];
       if (typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData)) {
@@ -2419,7 +2422,10 @@ function generateWorkoutFromGearAndGoal() {
       });
 
       const seenKeys = new Set();
-      let hiitCount7d = 0;
+      const hiitDaysSet = new Set();
+      let hiitBouts7d = 0;
+      let hadHighIntensityToday = false;
+      let hadHighIntensityYesterday = false;
       for (const a of rawActs) {
         if (!a) continue;
         if (hasRealToday && typeof _isBridgeActivity === 'function' && _isBridgeActivity(a)) continue;
@@ -2444,7 +2450,7 @@ function generateWorkoutFromGearAndGoal() {
         if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) continue;
         const actMidnight = new Date(parts[0], parts[1] - 1, parts[2]).getTime();
         const diffDays = Math.round((todayMidnight - actMidnight) / 86400000);
-        if (diffDays < 0 || diffDays > 6) continue;
+        if (diffDays < 0 || diffDays > maxDiffDays) continue;
 
         const label = String(a.subTitle || a.sub_title || a.name || a.activityName || a.type || a.typeKey || '').trim().toLowerCase();
         const cals = Math.round(Number(a.calories || a.workout_calories || 0) || 0);
@@ -2465,32 +2471,56 @@ function generateWorkoutFromGearAndGoal() {
           aerobicTe >= 3.2 ||
           (isIntenseKeyword && (durMin === 0 || durMin >= 8))
         );
-        if (isHighIntensity) hiitCount7d += 1;
+        if (isHighIntensity) {
+          hiitBouts7d += 1;
+          hiitDaysSet.add(isoDate);
+          if (diffDays === 0) hadHighIntensityToday = true;
+          if (diffDays === 1) hadHighIntensityYesterday = true;
+        }
       }
 
-      if (ov && Number.isFinite(Number(ov.high_intensity_7d))) {
-        hiitCount7d = Math.max(hiitCount7d, Number(ov.high_intensity_7d));
+      let hiitDays7d = hiitDaysSet.size;
+      if (ov && Number.isFinite(Number(ov.high_intensity_days_7d))) {
+        hiitDays7d = Math.max(hiitDays7d, Number(ov.high_intensity_days_7d));
       }
 
       const acwrHigh = acwrStatus === 'deload_recommended' || acwrStatus === 'overreaching' || (acwr !== null && acwr >= 1.30);
       const acwrElevated = acwrHigh || acwrStatus === 'caution' || (acwr !== null && acwr >= 1.20);
       const hrvWatch = alertLevel >= 1 || systemState === 'WATCH' || systemState === 'CAUTION';
       const autonomicHigh = alertLevel >= 2 || systemState === 'ACUTE_EPISODE' || systemState === 'POST_EPISODE_RECOVERY';
-      const highHiitBurst = hiitCount7d >= 5;
+      const highHiitBurst = hiitDays7d >= 5;
+      const tookEasyDayToday = !hadHighIntensityToday;
+      const recentRecoveryDayCredited = forTomorrow
+        ? tookEasyDayToday
+        : (!hadHighIntensityYesterday && !hadHighIntensityToday);
 
-      const needsSystemicRecovery = Boolean(
-        illnessActive ||
-        postIllnessRamp ||
-        autonomicHigh ||
-        acwrHigh ||
-        highHiitBurst ||
-        (hrvWatch && (acwrElevated || hiitCount7d >= 4))
+      // If an easy/recovery day was already taken right before the target day and ACWR has cooled (<1.25)
+      // with no active illness/high alert, release the aging 7-day count deload lock.
+      const recoveryDayReleased = Boolean(
+        recentRecoveryDayCredited &&
+        !illnessActive &&
+        !(!forTomorrow && postIllnessRamp) &&
+        !autonomicHigh &&
+        !acwrHigh &&
+        (acwr === null || acwr < 1.25) &&
+        !(hrvWatch && acwrElevated)
       );
+
+      const needsSystemicRecovery = recoveryDayReleased
+        ? false
+        : Boolean(
+            illnessActive ||
+            (!forTomorrow && postIllnessRamp) ||
+            autonomicHigh ||
+            acwrHigh ||
+            highHiitBurst ||
+            (hrvWatch && (acwrElevated || hiitDays7d >= 4))
+          );
 
       const reasons = [];
       if (illnessActive) {
         reasons.push('Illness Recovery active');
-      } else if (postIllnessRamp) {
+      } else if (!forTomorrow && postIllnessRamp) {
         reasons.push('Post-Illness Return Ramp active');
       } else if (autonomicHigh) {
         reasons.push('Autonomic Alert active');
@@ -2500,8 +2530,8 @@ function generateWorkoutFromGearAndGoal() {
       } else if (acwrHigh) {
         reasons.push('ACWR Deload active');
       }
-      if (hiitCount7d >= 4) {
-        reasons.push(`${hiitCount7d} high-intensity bouts in 7d`);
+      if (hiitDays7d >= 4) {
+        reasons.push(`${hiitDays7d} high-intensity days in 7d`);
       }
       if (hrvWatch && !autonomicHigh) {
         reasons.push('HRV Watch active');
@@ -2509,6 +2539,11 @@ function generateWorkoutFromGearAndGoal() {
 
       return {
         needsSystemicRecovery,
+        forTomorrow,
+        recoveryDayReleased,
+        tookEasyDayToday,
+        hadHighIntensityToday,
+        hadHighIntensityYesterday,
         acwr,
         acwrStatus,
         acwrHigh,
@@ -2518,7 +2553,9 @@ function generateWorkoutFromGearAndGoal() {
         autonomicHigh,
         illnessActive,
         postIllnessRamp,
-        hiitCount7d,
+        hiitDays7d,
+        hiitBouts7d,
+        hiitCount7d: hiitDays7d,
         reasons
       };
     }
@@ -2526,7 +2563,7 @@ function generateWorkoutFromGearAndGoal() {
     function generateTomorrowRecommendation(completedToday, scenarioOverride = null) {
       const acts = Array.isArray(recentActivitiesData) ? recentActivitiesData.filter(Boolean) : [];
       const scen = scenarioOverride || window.tomorrowSleepScenario || 'good';
-      const sysLoad = _getSystemicOverreachState();
+      const sysLoad = _getSystemicOverreachState({ forTomorrow: true });
 
       let sleepScore = (window.athleteProfile && window.athleteProfile.sleepScore != null && Number.isFinite(Number(window.athleteProfile.sleepScore)))
         ? Number(window.athleteProfile.sleepScore)
@@ -3914,7 +3951,7 @@ function generateWorkoutFromGearAndGoal() {
           _autonomicState.system_state === 'POST_EPISODE_RECOVERY'
         )
       );
-      const _sysOverreach = _getSystemicOverreachState();
+      const _sysOverreach = _getSystemicOverreachState({ forTomorrow: false });
       if (_illnessToday) {
         mode = 'rest_day';
       } else if (_postIllnessRamp && mode !== 'rest_day') {
