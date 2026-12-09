@@ -692,6 +692,10 @@ def build_weekly_coach_context(
         "body": {
             "weight_kg": round(weight_kg, 2) if weight_kg is not None else None,
             "body_fat_pct": round(bf_pct, 1) if bf_pct is not None else None,
+            "bf_estimated": bool(
+                renpho.get("bf_estimated")
+                or str(renpho.get("weight_source") or renpho.get("source") or "") == "live_mynetdiary_weight"
+            ),
             "lean_mass_kg": round(lean_mass_kg, 2) if lean_mass_kg is not None else None,
             "target_weight_kg": round(target_weight_kg, 2) if target_weight_kg is not None else None,
             "fat_to_lose_kg": round(fat_to_lose_kg, 2) if fat_to_lose_kg is not None else None,
@@ -851,7 +855,8 @@ def generate_deterministic_weekly_review(
         status_summary = f"Balanced {win_tag} trajectory across food quality, {tr.get('strength_days', 0)}/{target_strength_days} strength frequency, and sleep recovery."
 
     if w_kg is not None and ftl is not None:
-        headline = f"{w_kg}kg ({bf_pct if bf_pct is not None else '--'}% BF) — {ftl}kg fat left to 15.0% target"
+        bf_str = f"{bf_pct}% est. BF" if (bf_pct is not None and body.get("bf_estimated")) else f"{bf_pct if bf_pct is not None else '--'}% BF"
+        headline = f"{w_kg}kg ({bf_str}) — {ftl}kg fat left to 15.0% target"
     elif tr.get("strength_days", 0) > 0:
         headline = f"{win_tag} Review: {tr.get('strength_days')} strength days & {tr.get('workouts')} sessions logged"
     else:

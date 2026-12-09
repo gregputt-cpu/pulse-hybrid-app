@@ -1852,6 +1852,7 @@ class MyNetDiarySyncService:
 
                 renpho['weight_kg'] = kg
                 renpho['body_fat_pct'] = comp['body_fat_pct']
+                renpho['bf_estimated'] = True
                 renpho['lean_mass_kg'] = comp['lean_mass_kg']
                 renpho['target_weight_at_15pct'] = comp['target_weight_at_15pct']
                 renpho['fat_to_lose_kg'] = comp['fat_to_lose_kg']

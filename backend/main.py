@@ -1196,6 +1196,7 @@ def manual_renpho_entry(payload: ManualScalePayload):
         renpho_state.update({
             "weight_kg": weight_kg,
             "body_fat_pct": body_fat_pct,
+            "bf_estimated": bool(payload.body_fat_pct is None),
             "lean_mass_kg": lean_mass_kg,
             "muscle_mass_kg": muscle_mass_kg,
             "water_pct": water_pct,
@@ -1213,6 +1214,7 @@ def manual_renpho_entry(payload: ManualScalePayload):
         athlete_state.update({
             "weight_kg": weight_kg,
             "body_fat_pct": body_fat_pct,
+            "bf_estimated": bool(payload.body_fat_pct is None),
             "lean_mass_kg": lean_mass_kg,
             "fat_to_lose_kg": fat_to_lose_kg,
             "target_weight_at_15pct": target_weight_at_15pct,

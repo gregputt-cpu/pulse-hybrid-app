@@ -92,15 +92,41 @@ class RenphoSyncService:
 
     def sync_latest(self, force=False):
         now_ts = time.time()
-        if not force and ((self._last_sync_ts and (now_ts - self._last_sync_ts) < 3600) or now_ts < self._error_until):
-            state = state_store.load_live_state(LIVE_STATE_PATH)
-            return {
-                "success": True,
-                "throttled": True,
-                "skipped": "throttled",
-                "metrics": state.get("renpho", {}),
-                "state": state,
-            }
+        if not force:
+            if now_ts < self._error_until:
+                state = state_store.load_live_state(LIVE_STATE_PATH)
+                return {
+                    "success": True,
+                    "throttled": True,
+                    "skipped": "throttled",
+                    "metrics": state.get("renpho", {}),
+                    "state": state,
+                }
+            if self._last_sync_ts:
+                state = state_store.load_live_state(LIVE_STATE_PATH)
+                renpho_cur = state.get("renpho") if isinstance(state.get("renpho"), dict) else {}
+                cur_src = str(renpho_cur.get("weight_source") or renpho_cur.get("source") or "")
+                today_uk = time_utils.uk_today_str()
+                w_ts_str = str(renpho_cur.get("weight_synced_at") or renpho_cur.get("last_synced") or "")
+                w_dt = time_utils.parse_uk_ts(w_ts_str)
+                w_date = w_dt.date().isoformat() if w_dt else w_ts_str[:10]
+                awaiting_renpho_bia = (cur_src == "live_mynetdiary_weight" and w_date == today_uk)
+                mnd_newer_than_last_check = bool(
+                    awaiting_renpho_bia and w_dt is not None and w_dt.timestamp() > self._last_sync_ts
+                )
+                if awaiting_renpho_bia:
+                    cooldown_sec = 0.0 if mnd_newer_than_last_check else 240.0
+                else:
+                    uk_hour = time_utils.uk_now().hour
+                    cooldown_sec = 900.0 if (5 <= uk_hour < 11) else 3600.0
+                if (now_ts - self._last_sync_ts) < cooldown_sec:
+                    return {
+                        "success": True,
+                        "throttled": True,
+                        "skipped": "throttled",
+                        "metrics": renpho_cur,
+                        "state": state,
+                    }
         if not self._sync_lock.acquire(blocking=False):
             state = state_store.load_live_state(LIVE_STATE_PATH)
             return {"success": True, "skipped": "in_progress", "metrics": state.get("renpho", {}), "state": state}
@@ -247,6 +273,7 @@ class RenphoSyncService:
                     "weight_source": "renpho_direct_cloud",
                     "weight_kg": weight_kg,
                     "body_fat_pct": final_bf,
+                    "bf_estimated": bool(body_fat is None),
                     "water_pct": final_water,
                     "muscle_mass_kg": muscle_mass_kg,
                     "skeletal_muscle_pct": final_skeletal,

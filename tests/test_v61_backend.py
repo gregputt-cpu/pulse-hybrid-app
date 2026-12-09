@@ -926,6 +926,60 @@ def test_4_mnd_and_renpho_sync() -> None:
     assert st_after_yest["renpho"]["weight_kg"] == 96.5
     assert st_after_yest["renpho"]["weight_source"] == "live_mynetdiary_weight"
 
+    # (h) v6.31 Smart Renpho auto-trigger bypasses 60m throttle immediately when MND spots today's weigh-in
+    st_h = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    st_h["renpho"] = {
+        "weight_kg": 96.65,
+        "body_fat_pct": 16.9,
+        "bf_estimated": False,
+        "lean_mass_kg": 80.32,
+        "weight_source": "renpho_direct_cloud",
+        "source": "renpho_direct_cloud",
+        "weight_synced_at": f"{yesterday_str} 06:00:00",
+        "bio_synced_at": f"{yesterday_str} 06:00:00",
+        "last_synced": f"{yesterday_str} 06:00:00",
+    }
+    state_store.save_live_state(st_h, str(ISOLATED_LIVE_STATE_PATH))
+    # Simulate Renpho synced 5 min ago -> normal call is throttled
+    renpho_svc._last_sync_ts = time.time() - 300
+    renpho_svc._error_until = 0.0
+    res_throt = renpho_svc.sync_latest(force=False)
+    assert res_throt.get("throttled") is True, f"Expected normal sync to throttle within 15m: {res_throt}"
+
+    # Now MND spots today's new weight (weight_synced_at > _last_sync_ts) -> sets bf_estimated=True
+    mnd_svc._update_live_state(
+        {"calories": 500, "protein": 40, "carbs": 50, "fat": 15},
+        {},
+        weight_info={"currentWeight": 95.95, "lastWeighInStatement": "Weighed in today"},
+        target_date_str=today_str,
+    )
+    st_after_mnd_31 = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    assert st_after_mnd_31["renpho"]["weight_source"] == "live_mynetdiary_weight"
+    assert st_after_mnd_31["renpho"]["bf_estimated"] is True
+    assert st_after_mnd_31["renpho"]["body_fat_pct"] == 16.3
+
+    # Immediately calling sync_latest(force=False) MUST bypass throttle and pull real Renpho BIA
+    t_real_31 = int(now_dt.timestamp())
+    renpho_svc.client = _mock_renpho_cloud([
+        {"id": "r_real_31", "timeStamp": t_real_31, "weight": 95.95, "bodyfat": 16.8, "fatFreeWeight": 79.83, "water": 59.8}
+    ])
+    res_auto_31 = renpho_svc.sync_latest(force=False)
+    assert res_auto_31.get("throttled") is not True, f"Pending MND weigh-in must immediately bypass Renpho throttle: {res_auto_31}"
+    assert res_auto_31["metrics"]["weight_source"] == "renpho_direct_cloud"
+    assert res_auto_31["metrics"]["bf_estimated"] is False
+    assert res_auto_31["metrics"]["body_fat_pct"] == 16.8
+
+    # If Renpho cloud is delayed (still awaiting today's BIA), 240s retry window allows 5m scheduler retry
+    st_wait = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    st_wait["renpho"]["weight_source"] = "live_mynetdiary_weight"
+    st_wait["renpho"]["source"] = "live_mynetdiary_weight"
+    st_wait["renpho"]["bf_estimated"] = True
+    st_wait["renpho"]["weight_synced_at"] = f"{today_str} 06:10:00"
+    state_store.save_live_state(st_wait, str(ISOLATED_LIVE_STATE_PATH))
+    renpho_svc._last_sync_ts = time.time() - 295  # 4m55s ago (>240s pending-BIA window)
+    res_retry_31 = renpho_svc.sync_latest(force=False)
+    assert res_retry_31.get("throttled") is not True, "Pending BIA must retry on next 5m scheduler cycle (>240s)"
+
     # 7. /api/renpho/manual with None LBM -> None sinew/water & derived fields
     _reset_env_state()
     st_m2, _, r_m2 = asgi_json("POST", "/api/renpho/manual", json_body={"weight_kg": 88.4})

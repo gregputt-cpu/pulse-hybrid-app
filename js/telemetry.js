@@ -3973,6 +3973,16 @@ ${sugarNudgeHtml}
           } catch (e) {}
         }
 
+        const rWeightSrc = String(r.weight_source || r.source || '');
+        const rWeightDate = rSyncTs ? String(rSyncTs).replace('T', ' ').slice(0, 10) : '';
+        const rBioDate = r.bio_synced_at ? String(r.bio_synced_at).replace('T', ' ').slice(0, 10) : '';
+        const isMndBfEst = rWeightSrc === 'live_mynetdiary_weight';
+        const isBfEstimated = Boolean(
+          isMndBfEst ||
+          r.bf_estimated === true ||
+          (rWeightSrc === 'renpho_direct_cloud' && rBioDate && rWeightDate && rBioDate < rWeightDate)
+        );
+
         if (Number.isFinite(rWeight) && rWeight > 0 && !manualOverrideActive) {
           const el1 = document.getElementById('vitalScale');
           if (el1) el1.innerText = Number(rWeight.toFixed(2)).toString().includes('.') ? Number(rWeight.toFixed(2)).toString() : rWeight.toFixed(1);
@@ -3980,20 +3990,41 @@ ${sugarNudgeHtml}
           if (el2) el2.innerHTML = `${rWeight.toFixed(2)} <small style="font-size:13px;font-weight:400;">kg</small>`;
         }
         if (!manualOverrideActive) {
+          const elBfCap = document.getElementById('vitalScaleBfCaption');
           if (Number.isFinite(rBf) && rBf > 0) {
             const el1 = document.getElementById('vitalScaleSub');
             if (el1) el1.innerText = `${rBf.toFixed(1)}`;
+            if (elBfCap) {
+              elBfCap.innerText = isMndBfEst
+                ? 'EST. BF (AWAITING RENPHO)'
+                : (isBfEstimated ? 'EST. BF (NO BIA SCAN)' : 'SCALE BODY FAT');
+              elBfCap.style.color = isBfEstimated ? '#fbbf24' : 'var(--text-muted)';
+            }
             const el2 = document.getElementById('bodyScaleBf');
-            if (el2) el2.innerText = `${rBf.toFixed(1)}% Body Fat (${renphoSyncAgeLabel})`;
+            if (el2) {
+              el2.innerText = isMndBfEst
+                ? `${rBf.toFixed(1)}% Est. Body Fat (MND Wt • awaiting Renpho)`
+                : (isBfEstimated
+                    ? `${rBf.toFixed(1)}% Est. Body Fat (Weight-only scan)`
+                    : `${rBf.toFixed(1)}% Body Fat (${renphoSyncAgeLabel})`);
+            }
             const el3 = document.getElementById('normBfVal');
             if (el3) el3.innerText = `${rBf.toFixed(1)}%`;
             const el4 = document.getElementById('normBfBadge');
             if (el4) el4.innerText = `TOP ${rBf <= 16.7 ? '12%' : '15%'} LEAN TIER`;
             const elMeasuredLabel = document.getElementById('renphoMeasuredBfLabel');
-            if (elMeasuredLabel) elMeasuredLabel.innerText = `${rBf.toFixed(1)}% Scale Measured`;
+            if (elMeasuredLabel) {
+              elMeasuredLabel.innerText = isMndBfEst
+                ? `${rBf.toFixed(1)}% Est. (Awaiting Renpho BIA)`
+                : (isBfEstimated ? `${rBf.toFixed(1)}% Est. (No BIA Scan)` : `${rBf.toFixed(1)}% Scale Measured`);
+            }
           } else {
             const el1 = document.getElementById('vitalScaleSub');
             if (el1) el1.innerText = '--';
+            if (elBfCap) {
+              elBfCap.innerText = 'SCALE BODY FAT';
+              elBfCap.style.color = 'var(--text-muted)';
+            }
             const el2 = document.getElementById('bodyScaleBf');
             if (el2) el2.innerText = 'Pending scan';
             const el3 = document.getElementById('normBfVal');
@@ -4046,7 +4077,7 @@ ${sugarNudgeHtml}
             const datePart = parts[0];
             const timePart = (parts[1] || '').slice(0, 5);
             const dateLabel = formatSyncDate(datePart, r.last_synced);
-            if (syncEl) syncEl.innerText = `${dateLabel} • ${timePart}`;
+            if (syncEl) syncEl.innerText = isMndBfEst ? `${dateLabel} • ${timePart} • MND Wt (Syncing Scale)` : `${dateLabel} • ${timePart}`;
           } catch(e) {}
         }
       }

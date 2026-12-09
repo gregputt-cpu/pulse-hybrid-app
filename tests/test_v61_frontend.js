@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.30`), `index.html missing ./${s}?v=6.30`);
+        assert(indexHtml.includes(`./${s}?v=6.31`), `index.html missing ./${s}?v=6.31`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.30'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.30'), 'index.html boot splash must display v6.30');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.30'), 'index.html Settings modal must display v6.30');
+      assert(indexHtml.includes('./css/styles.css?v=6.31'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.31'), 'index.html boot splash must display v6.31');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.31'), 'index.html Settings modal must display v6.31');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.30-20261208');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.31-20261209');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.30-20261208');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.31-20261209');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4559,6 +4559,64 @@ async function runAllTests() {
       app.localStorage.clear();
       app.eval('window.PULSE_ANALYTICS_SUMMARY = null; recentActivitiesData = [];');
       console.log('PASS [46] v6.30 Systemic ACWR/HRV/HIIT Deload Guard in Today Verdict, Tomorrow Forecast & Analytics Refresh');
+    }
+
+    // [47] v6.31 Clear Estimated BF% Labeling for Interim MND Weight-Only Readings vs Real Renpho BIA
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const todayIso = app.ctx.getLocalDateStr();
+
+      // 1. Interim MND weight-only reading -> explicitly labeled as Estimated / Awaiting Renpho BIA
+      app.ctx.applyLiveStateToDom({
+        date: todayIso,
+        renpho: {
+          weight_kg: 95.95,
+          body_fat_pct: 16.3,
+          bf_estimated: true,
+          lean_mass_kg: 80.32,
+          fat_to_lose_kg: 1.46,
+          target_weight_at_15pct: 94.49,
+          weight_source: 'live_mynetdiary_weight',
+          source: 'live_mynetdiary_weight',
+          weight_synced_at: `${todayIso} 06:15:00`,
+          last_synced: `${todayIso} 06:15:00`,
+          bio_synced_at: '2026-12-08 06:00:00'
+        },
+        garmin: { training_readiness: 78, sleep_score: 82, body_battery: 85 }
+      });
+      assert.strictEqual(app.document.getElementById('vitalScaleSub').innerText, '16.3');
+      assert.strictEqual(app.document.getElementById('vitalScaleBfCaption').innerText, 'EST. BF (AWAITING RENPHO)');
+      assert.strictEqual(app.document.getElementById('renphoMeasuredBfLabel').innerText, '16.3% Est. (Awaiting Renpho BIA)');
+      assert(app.document.getElementById('bodyScaleBf').innerText.includes('Est. Body Fat (MND Wt'));
+      assert(app.document.getElementById('renphoSyncTime').innerText.includes('MND Wt (Syncing Scale)'));
+
+      // 2. Real Renpho BIA cloud reading arrives -> switches immediately back to Scale Measured
+      app.ctx.applyLiveStateToDom({
+        date: todayIso,
+        renpho: {
+          weight_kg: 95.95,
+          body_fat_pct: 16.8,
+          bf_estimated: false,
+          lean_mass_kg: 79.83,
+          fat_to_lose_kg: 2.03,
+          target_weight_at_15pct: 93.92,
+          weight_source: 'renpho_direct_cloud',
+          source: 'renpho_direct_cloud',
+          weight_synced_at: `${todayIso} 06:12:00`,
+          bio_synced_at: `${todayIso} 06:12:00`,
+          last_synced: `${todayIso} 06:12:00`
+        },
+        garmin: { training_readiness: 78, sleep_score: 82, body_battery: 85 }
+      });
+      assert.strictEqual(app.document.getElementById('vitalScaleSub').innerText, '16.8');
+      assert.strictEqual(app.document.getElementById('vitalScaleBfCaption').innerText, 'SCALE BODY FAT');
+      assert.strictEqual(app.document.getElementById('renphoMeasuredBfLabel').innerText, '16.8% Scale Measured');
+      assert.strictEqual(app.document.getElementById('bodyScaleBf').innerText, '16.8% Body Fat (Synced Today)');
+      assert.strictEqual(app.document.getElementById('renphoSyncTime').innerText.includes('MND Wt'), false);
+
+      app.localStorage.clear();
+      console.log('PASS [47] v6.31 Interim MND Estimated BF% Labeling vs Direct Renpho BIA');
     }
   } finally {
     app.cleanupTimers();

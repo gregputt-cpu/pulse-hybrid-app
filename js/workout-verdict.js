@@ -4723,7 +4723,7 @@ ${habitItems.map(h => {
 <div style="padding:10px 12px; border-top:1px solid rgba(255,255,255,0.05); font-size:11px; color:#cbd5e1; line-height:1.5; display:flex; flex-direction:column; gap:7px;">
 <div>
 <strong style="color:#fff;">1. Body Composition &amp; Scale Trajectory (Measured Only):</strong>
-                  Scale weight <strong>${swStr} kg</strong> • Scale-measured body fat <strong>${bfStr}%</strong> • Lean mass <strong>${lmStr} kg</strong> • Target weight at 15.0% BF: <strong>${twStr} kg</strong> • Remaining fat to lose: <strong>${fatToLoseNum !== null ? fatToLoseNum.toFixed(2) : '--'} kg</strong>${cumDeficitKcal !== null ? ` (~<strong>${cumDeficitKcal.toLocaleString()} kcal</strong> cumulative deficit)` : ''}.
+                  Scale weight <strong>${swStr} kg</strong> • ${(window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.renpho && (window.BAKED_LIVE_STATE.renpho.bf_estimated || (window.BAKED_LIVE_STATE.renpho.weight_source || window.BAKED_LIVE_STATE.renpho.source) === 'live_mynetdiary_weight')) ? 'Estimated body fat (awaiting Renpho)' : 'Scale-measured body fat'} <strong>${bfStr}%</strong> • Lean mass <strong>${lmStr} kg</strong> • Target weight at 15.0% BF: <strong>${twStr} kg</strong> • Remaining fat to lose: <strong>${fatToLoseNum !== null ? fatToLoseNum.toFixed(2) : '--'} kg</strong>${cumDeficitKcal !== null ? ` (~<strong>${cumDeficitKcal.toLocaleString()} kcal</strong> cumulative deficit)` : ''}.
 </div>
 <div>
 <strong style="color:#fff;">2. 7-Day Modality Mix (${acts7d.length} sessions • ${Math.round(totalDur7d)}m):</strong>
