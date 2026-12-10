@@ -990,6 +990,17 @@
           currentExIdx: currentExIdx,
           plan: activeWorkoutPlan,
           sets: sessionLoggedSets,
+          inlineState: (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.exId)
+            ? {
+                exId: inlineTimerState.exId,
+                format: inlineTimerState.format,
+                amrapRounds: Number(inlineTimerState.amrapRounds || 0),
+                durationSec: Number(inlineTimerState.durationSec || 0),
+                secsLeft: Number(inlineTimerState.secsLeft || 0),
+                elapsedSec: Number(inlineTimerState.elapsedSec || 0),
+                intermissionMode: inlineTimerState.intermissionMode || 'none_rest'
+              }
+            : null,
           timestamp: Date.now()
         };
         localStorage.setItem('pulse_active_session', JSON.stringify(payload));
@@ -1029,6 +1040,15 @@
           if (session.activeSessionMeta !== undefined && typeof activeSessionMeta !== 'undefined') activeSessionMeta = session.activeSessionMeta;
           const rawIdx = Number(session.currentExIdx);
           currentExIdx = Number.isFinite(rawIdx) ? Math.max(0, Math.min(Math.round(rawIdx), activeWorkoutPlan.length - 1)) : 0;
+          if (session.inlineState && typeof session.inlineState === 'object' && session.inlineState.exId && typeof inlineTimerState !== 'undefined' && inlineTimerState) {
+            inlineTimerState.exId = session.inlineState.exId;
+            if (session.inlineState.format) inlineTimerState.format = session.inlineState.format;
+            if (Number.isFinite(Number(session.inlineState.amrapRounds))) inlineTimerState.amrapRounds = Math.max(0, Number(session.inlineState.amrapRounds));
+            if (Number.isFinite(Number(session.inlineState.durationSec)) && Number(session.inlineState.durationSec) > 0) inlineTimerState.durationSec = Number(session.inlineState.durationSec);
+            if (Number.isFinite(Number(session.inlineState.secsLeft)) && Number(session.inlineState.secsLeft) >= 0) inlineTimerState.secsLeft = Number(session.inlineState.secsLeft);
+            if (Number.isFinite(Number(session.inlineState.elapsedSec)) && Number(session.inlineState.elapsedSec) >= 0) inlineTimerState.elapsedSec = Number(session.inlineState.elapsedSec);
+            if (session.inlineState.intermissionMode) inlineTimerState.intermissionMode = session.inlineState.intermissionMode;
+          }
           if (typeof window !== 'undefined') window._userManualArchetype = true;
           showToast('🔄 Restored in-progress workout session');
           return true;

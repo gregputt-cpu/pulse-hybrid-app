@@ -118,6 +118,16 @@
     }
 
     function finishSession() {
+      // Auto-commit any in-progress KB Flow / AMRAP / timed block with logged rounds or elapsed work
+      // so tapping Finish Workout directly never discards round-marker progress.
+      if (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.exId) {
+        const _inExId = inlineTimerState.exId;
+        const _hasLoggedInline = Boolean(sessionLoggedSets && sessionLoggedSets[`${_inExId}_1`]);
+        const _hasInlineWork = (Number(inlineTimerState.amrapRounds || 0) > 0) || (Number(inlineTimerState.elapsedSec || 0) >= 30);
+        if (!_hasLoggedInline && _hasInlineWork && typeof completeInlineConditioning === 'function') {
+          completeInlineConditioning(_inExId, { silentModal: true });
+        }
+      }
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
       // Immediately stop and hide rest timer
       if (restTimerInterval && typeof skipRest === 'function') skipRest();
@@ -182,6 +192,10 @@
       localStorage.removeItem('pulse_active_session');
       sessionLoggedSets = {};
       if (typeof sessionExerciseEfforts !== 'undefined') sessionExerciseEfforts = {};
+      if (typeof inlineTimerState !== 'undefined' && inlineTimerState) {
+        inlineTimerState.amrapRounds = 0;
+        inlineTimerState.elapsedSec = 0;
+      }
 
       showToast(`🏆 Workout logged! Autoregulation state saved. ~${sessionCalories} kcal added to today's fuel budget!`);
       try {

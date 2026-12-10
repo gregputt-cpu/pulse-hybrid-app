@@ -654,9 +654,9 @@
       const isCombat = /combat|box|strike|kick|martial|shadow/.test(tLower);
       const isSquat = /squat|lunge|leg press|quad/.test(tLower);
       const isPosterior = /rdl|deadlift|hinge|hamstring|back extension/.test(tLower);
-      const isPush = /bench|pushup|push-up|press|dip/.test(tLower);
+      const isPush = /bench|pushup|push-up|press|dip|tricep|overhead/.test(tLower);
       const isPull = /row|pullup|pull-up|chin|lat/.test(tLower);
-      const isKb = /kettlebell|swing|snatch|clean/.test(tLower);
+      const isKb = /\bkb\b|kettlebell|swing|snatch|clean|skyline/.test(tLower);
 
       // 1. Muscles Worked
       const muscles = [];
@@ -1153,9 +1153,9 @@
           localStorage.setItem('pulse_recent_activities', JSON.stringify(recentActivitiesData.slice(0, 60)));
         } catch(err) {}
 
-        renderHistoryList();
-        if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
-        if (typeof renderWeeklyPatternBalance === 'function') renderWeeklyPatternBalance();
+        try { renderHistoryList(); } catch (err) { console.warn('[Annotate] renderHistoryList error:', err); }
+        try { if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations(); } catch (err) { console.warn('[Annotate] renderTodayTrainingRecommendations error:', err); }
+        try { if (typeof renderWeeklyPatternBalance === 'function') renderWeeklyPatternBalance(); } catch (err) { console.warn('[Annotate] renderWeeklyPatternBalance error:', err); }
         closeAnnotateModal();
         beep(880, 0.2);
         showToast('✓ Workout details & physiological benefits analyzed!');
@@ -1279,6 +1279,8 @@
         : '';
 
       const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+      const rawSubTitle = act.subTitle || act.sub_title || act.name || '';
+      const safeSubTitle = esc(rawSubTitle);
       let recoveryPill = '';
       let primaryTakeaway = '';
 
@@ -1288,7 +1290,7 @@
           primaryTakeaway = `${act.calories} kcal active burn • High-velocity martial arts striking, rotational core torque &amp; dynamic guard/footwork conditioning (${esc(act.subTitle || act.sub_title || '')}).`;
         } else if (isKbFlowSession) {
           recoveryPill = '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Full-Body KB Flow Recovery • In Progress</span>';
-          primaryTakeaway = `${act.calories || 300} kcal active burn • ${esc((pulsePatterns && pulsePatterns.flowName) || safeSubTitle || 'Kettlebell Flow')} loaded ${esc(flowChainsLoaded.join(', '))}. Allow 24–48h before repeating heavy upper push/pull or overhead work.`;
+          primaryTakeaway = `${act.calories || 300} kcal active burn • ${esc((pulsePatterns && pulsePatterns.flowName) || rawSubTitle || 'Kettlebell Flow')} loaded ${esc(flowChainsLoaded.join(', '))}. Allow 24–48h before repeating heavy upper push/pull or overhead work.`;
         } else if (isHybridPlyoStrength) {
           recoveryPill = '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Posterior & Calf Recovery • Upper Body Fresh</span>';
           primaryTakeaway = `${act.calories} kcal active burn • ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' Jump Rope skips + ' : ''}${parsed.sets && parsed.reps ? `${parsed.sets}×${parsed.reps}` : 'Ballistic'} ${parsed.weightKg ? `@ ${parsed.weightKg}kg ` : ''}KB Swings${parsed.totalReps ? ` (${parsed.totalReps} ballistic hinges${parsed.tonnageKg ? ` • ${parsed.tonnageKg.toLocaleString()} kg volume` : ''})` : ''}. Combines elastic Achilles/calf plyometrics with explosive posterior-chain hip power.`;
@@ -1325,7 +1327,6 @@
       let achievements = [];
       const prof = (typeof window !== 'undefined' && window.athleteProfile) ? window.athleteProfile : {};
       const liveState = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
-      const safeSubTitle = esc(act.subTitle || act.sub_title || act.name || '');
       const safeCustomNote = esc(customNoteSummary);
       const lbmNum = (Number.isFinite(Number(prof.leanMassKg)) && Number(prof.leanMassKg) > 0) ? Number(prof.leanMassKg) : null;
       const lbmLabel = lbmNum !== null ? `${lbmNum.toFixed(2)} kg lean mass` : 'lean muscle mass';
@@ -1336,7 +1337,7 @@
         achievements.push(`<strong>Cardiovascular &amp; Glycolytic Conditioning:</strong> Avg HR ${esc(act.avgHr || '--')} bpm (Peak ${esc(act.maxHr || '--')} bpm). Repeated striking combinations drive VO2 stroke volume and lactate clearance without axial spinal compression.`);
         achievements.push(`<strong>Target Muscular Activation:</strong> Anterior/Lateral Deltoids (Boxer Guard), Serratus Anterior, External/Internal Obliques, Iliopsoas (Hip Flexors), Gastrocnemius/Soleus (Dynamic Footwork).`);
       } else if (isKbFlowSession) {
-        const flowTitleDisp = (pulsePatterns && pulsePatterns.flowName) ? pulsePatterns.flowName : (safeSubTitle || 'Kettlebell Flow');
+        const flowTitleDisp = (pulsePatterns && pulsePatterns.flowName) ? pulsePatterns.flowName : (rawSubTitle || 'Kettlebell Flow');
         const maxHrVal = Number(act.maxHr || 0);
         const hrMaxStr = maxHrVal > 0 ? ` (${Math.round((maxHrVal / 190) * 100)}% HRmax)` : '';
         achievements.push(`<strong>Continuous Kettlebell Density (${esc(flowTitleDisp)}):</strong> Combined unbroken ballistic &amp; grind complexes across ${esc(flowChainsLoaded.join(', '))} rather than isolated steady-state cardio.`);

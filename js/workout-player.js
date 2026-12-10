@@ -579,6 +579,7 @@
       }
       const ex = activeWorkoutPlan[currentExIdx] || getAllExercises().find(e => e.id === exId);
       if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      if (typeof saveActiveSessionToLocalStorage === 'function') saveActiveSessionToLocalStorage();
       if (typeof pulseHaptic === 'function') pulseHaptic([20, 35, 20]);
       beep(880, 0.12);
     }
@@ -646,6 +647,7 @@
       }
       const ex = activeWorkoutPlan[currentExIdx];
       if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      if (typeof saveActiveSessionToLocalStorage === 'function') saveActiveSessionToLocalStorage();
       beep(780, 0.05);
     }
 
@@ -848,7 +850,7 @@
       }
     }
 
-    function completeInlineConditioning(exId) {
+    function completeInlineConditioning(exId, opts = {}) {
       stopInlineTimer();
       const ex = activeWorkoutPlan[currentExIdx] || getAllExercises().find(e => e.id === exId);
       const st = inlineTimerState;
@@ -930,15 +932,17 @@
       if (ex) renderCurrentExercise();
       if (typeof pulseHaptic === 'function') pulseHaptic([35, 50, 35, 50, 60]);
       showToast(`✓ Logged ${ex ? ex.name : 'Conditioning'}`);
-      openSessionSummaryModal({
-        title: ex ? ex.name : 'Conditioning Block',
-        format: st.format,
-        durationSec: totalDurationSec,
-        rounds: st.format === 'kb_flow' || st.format === 'amrap' ? st.amrapRounds : st.rounds,
-        tonnageKg: totalTonnageKg,
-        estBurn,
-        note: nextMsg
-      });
+      if (!(opts && opts.silentModal)) {
+        openSessionSummaryModal({
+          title: ex ? ex.name : 'Conditioning Block',
+          format: st.format,
+          durationSec: totalDurationSec,
+          rounds: st.format === 'kb_flow' || st.format === 'amrap' ? st.amrapRounds : st.rounds,
+          tonnageKg: totalTonnageKg,
+          estBurn,
+          note: nextMsg
+        });
+      }
     }
 
     function openSessionSummaryModal(opts = {}) {

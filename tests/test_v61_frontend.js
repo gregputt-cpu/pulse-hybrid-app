@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.32`), `index.html missing ./${s}?v=6.32`);
+        assert(indexHtml.includes(`./${s}?v=6.33`), `index.html missing ./${s}?v=6.33`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.32'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.32'), 'index.html boot splash must display v6.32');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.32'), 'index.html Settings modal must display v6.32');
+      assert(indexHtml.includes('./css/styles.css?v=6.33'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.33'), 'index.html boot splash must display v6.33');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.33'), 'index.html Settings modal must display v6.33');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.32-20261209');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.33-20261210');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.32-20261209');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.33-20261210');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4700,6 +4700,78 @@ async function runAllTests() {
       app.localStorage.clear();
       app.eval('window.PULSE_ANALYTICS_SUMMARY = null; recentActivitiesData = [];');
       console.log('PASS [48] v6.32 Distinct High-Intensity Days & Easy Recovery Day Release');
+    }
+
+    // [49] v6.33 KB Flow Annotation TDZ Fix & Finish Workout Auto-Save for Round-Marker-Only Sessions
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+      const todayIso = app.ctx.getLocalDateStr();
+
+      // 1. Annotating today's Garmin HIIT workout as a 2H KB Flow must NOT throw ReferenceError on safeSubTitle,
+      //    must close #annotateModal, render cleanly in history, and POST /api/annotate_activity
+      app.eval(`
+        recentActivitiesData = [{
+          id: '25999000111',
+          name: 'Hiit',
+          subTitle: 'Hiit',
+          rawDate: '${todayIso} 06:25:00',
+          durationMin: 21.2,
+          calories: 301,
+          avgHr: 135,
+          maxHr: 162
+        }];
+      `);
+      const seenUrls = [];
+      app.setFetchHandler(async (url) => {
+        seenUrls.push(String(url));
+        return makeMockResponse({ success: true }, { status: 200 });
+      });
+      app.ctx.openAnnotateModal('25999000111');
+      assert.strictEqual(app.document.getElementById('annotateModal').classList.contains('open'), true);
+      app.document.getElementById('annotateTextInput').value =
+        '2H KB Flow Skyline (20kg, 20m, strict 1m rest) — R6+: 4 tricep ext, no OH holds, other moves 6 reps';
+      await app.ctx.submitWorkoutAnnotation();
+      assert.strictEqual(app.document.getElementById('annotateModal').classList.contains('open'), false, 'submitWorkoutAnnotation must close modal cleanly for KB Flow');
+      assert(seenUrls.some((u) => u.includes('/api/annotate_activity')), 'submitWorkoutAnnotation must POST /api/annotate_activity');
+      const histBox = app.document.getElementById('trainViewHistory');
+      const histHtml = (histBox.innerHTML || '') + (histBox.children || []).map((c) => c.innerHTML || '').join('\n');
+      assert(histHtml.includes('2H KB Flow Skyline'), `History card missing annotated KB Flow title: ${histHtml.slice(0, 300)}`);
+
+      // 2. KB Flow round-marker taps WITHOUT starting timer persist & auto-commit on finishSession()
+      app.eval(`
+        sessionLoggedSets = {};
+        athleteInjuries = { lumbar: false, shoulders: false, knees: false, elbows: false, wrists: false, ankles: false };
+      `);
+      app.ctx.setKbSubMode('flow_2h');
+      app.ctx.loadDailyArchetype('option_kb');
+      app.eval(`
+        const skyIdx = activeWorkoutPlan.findIndex((x) => x && x.id === 'kb_flow_2h_skyline_ladder');
+        if (skyIdx >= 0) currentExIdx = skyIdx;
+      `);
+      app.ctx.renderCurrentExercise();
+      app.ctx.setInlinePreset('kb_flow', 20, 0, 20);
+      // Tap round marker 7 times without ever calling toggleInlineTimer()
+      for (let r = 0; r < 7; r++) {
+        app.ctx.logInlineCondRound('kb_flow_2h_skyline_ladder');
+      }
+      assert.strictEqual(app.eval('inlineTimerState.amrapRounds'), 7);
+      const savedDraft = JSON.parse(app.localStorage.getItem('pulse_active_session') || '{}');
+      assert.strictEqual(savedDraft.inlineState && savedDraft.inlineState.amrapRounds, 7, 'Round marker taps must auto-save inlineState.amrapRounds');
+
+      // Calling finishSession() directly (without tapping Complete & Log Session) must auto-commit & save
+      seenUrls.length = 0;
+      app.ctx.finishSession();
+      const sessHist = JSON.parse(app.localStorage.getItem('pulse_session_history') || '[]');
+      assert(sessHist.length >= 1 && sessHist[0].setsLogged >= 1, `finishSession() must auto-save KB Flow round-marker workout: ${JSON.stringify(sessHist)}`);
+      const loggedEntry = sessHist[0].details && sessHist[0].details.kb_flow_2h_skyline_ladder_1;
+      assert(loggedEntry && String(loggedEntry.reps).includes('7 rds'), `Expected 7 rds auto-committed into session details: ${JSON.stringify(loggedEntry)}`);
+      assert(seenUrls.some((u) => u.includes('/api/sync_session')), 'finishSession() must sync auto-committed KB Flow session to backend');
+      assert.strictEqual(app.eval('inlineTimerState.amrapRounds'), 0, 'finishSession() must reset amrapRounds after saving');
+
+      app.localStorage.clear();
+      app.eval('recentActivitiesData = [];');
+      console.log('PASS [49] v6.33 KB Flow Annotation TDZ Fix & Finish Workout Auto-Save for Round-Marker-Only Sessions');
     }
   } finally {
     app.cleanupTimers();
