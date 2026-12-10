@@ -1093,6 +1093,20 @@ def test_5_seeds_macros_and_benefits() -> None:
     muscles_list = [m.strip() for m in b_sj["muscles_worked"].split(", ")]
     assert len(muscles_list) == len(set(muscles_list)), muscles_list
 
+    # v6.34 Exercise-accurate catalog expansion & muscle relevance in benefits_engine
+    b_sky = be.analyze_workout(
+        "2H KB Flow Skyline (20kg, 20m, strict 1m rest) — R6+: 4 tricep ext, no OH holds",
+        {"duration_min": 21.2, "calories": 301, "avg_hr": 135, "max_hr": 161, "aerobic_te": 2.6, "anaerobic_te": 2.0},
+    )
+    assert "Deltoids" in b_sky["muscles_worked"] and "Triceps" in b_sky["muscles_worked"] and "Quadriceps" in b_sky["muscles_worked"]
+    assert "Latissimus Dorsi" not in b_sky["muscles_worked"], f"Skyline has no rows/pulls: {b_sky['muscles_worked']}"
+    assert "Slow-Twitch" not in b_sky["muscles_worked"]
+    assert "Crush-Grip Overhead Press" in b_sky["biomechanics"] and "Cleans" not in b_sky["biomechanics"] and "Halos" not in b_sky["biomechanics"]
+
+    b_bench = be.analyze_workout("Barbell Bench Press 4x8 @ 65kg", {"duration_min": 25, "calories": 180, "avg_hr": 110, "max_hr": 138})
+    assert "Pectoralis" in b_bench["muscles_worked"] and "Triceps" in b_bench["muscles_worked"]
+    assert "Hamstrings" not in b_bench["muscles_worked"] and "Quadriceps" not in b_bench["muscles_worked"]
+
     print("PASS [5] Seeds, Macros & Physiological Benefits")
 
 

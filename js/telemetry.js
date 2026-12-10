@@ -645,53 +645,76 @@
       const aeroTe = parseFloat(telemetry.aerobic_te) || 2.5;
       const anaeroTe = parseFloat(telemetry.anaerobic_te) || 1.5;
 
-      const tLower = (text || "").toLowerCase();
+      const expandedFlow = (typeof _findCatalogWorkoutFromText === 'function')
+        ? _findCatalogWorkoutFromText(text)
+        : null;
+      const expandedStepsStr = (expandedFlow && Array.isArray(expandedFlow.flowSteps))
+        ? ' ' + expandedFlow.flowSteps.join(' ')
+        : '';
+      const tLower = `${text || ''}${expandedStepsStr}`.toLowerCase();
 
-      const isPlyo = /jump|plyo|hop|skip|burpee|tuck/.test(tLower);
-      const isWalk = /walk|stroll|hiking|hike/.test(tLower);
-      const isRun = /run|jog|sprint|tempo|interval/.test(tLower);
-      const isRuck = /ruck|pack|weighted walk/.test(tLower);
-      const isCombat = /combat|box|strike|kick|martial|shadow/.test(tLower);
-      const isSquat = /squat|lunge|leg press|quad/.test(tLower);
-      const isPosterior = /rdl|deadlift|hinge|hamstring|back extension/.test(tLower);
-      const isPush = /bench|pushup|push-up|press|dip|tricep|overhead/.test(tLower);
-      const isPull = /row|pullup|pull-up|chin|lat/.test(tLower);
-      const isKb = /\bkb\b|kettlebell|swing|snatch|clean|skyline/.test(tLower);
+      const isPlyo = /\b(jump|jumps|plyo|hop|hops|skip|skipping|speed\s*rope|jump\s*rope|burpee|burpees|tuck)\b/.test(tLower);
+      const isRuck = /\b(ruck|rucking|weighted\s*pack|weighted\s*walk)\b/.test(tLower);
+      const isWalk = !isRuck && !expandedFlow && /\b(walk|walking|stroll|hiking|hike)\b/.test(tLower);
+      const isRun = !expandedFlow && /\b(run|running|jog|jogging|sprint|sprints|tempo\s*run)\b/.test(tLower);
+      const isCombat = !expandedFlow && /\b(body\s*combat|combat|kickbox|boxing|strike|martial|shadow\s*box)\b/.test(tLower);
+      const isSquat = /\b(squat|squats|goblet|lunge|lunges|leg\s*press|thruster|thrusters|quad|quads)\b/.test(tLower);
+      const isPosterior = /\b(rdl|rdls|deadlift|deadlifts|hinge|hamstring|hamstrings|swing|swings|snatch|snatches|clean|cleans|good\s*morning|hip\s*thrust|kang)\b/.test(tLower);
+      const isVPush = /\b(overhead|oh\s*press|oh\s*hold|strict\s*press|push\s*press|z-?press|shoulder\s*press|landmine\s*press|thruster|thrusters|waiter|lockout\s*hold|get-?up|get-?ups)\b/.test(tLower);
+      const isHPush = /\b(bench|floor\s*press|pushup|pushups|push-up|push-ups|dip|dips|chest\s*press)\b/.test(tLower);
+      const isTriceps = /\b(tricep|triceps|skullcrusher|pushdown)\b/.test(tLower);
+      const isBiceps = /\b(bicep|biceps|curl|curls)\b/.test(tLower);
+      const isPush = isHPush || isVPush || isTriceps;
+      const isPull = /\b(row|rows|pendlay|yates|pullup|pullups|pull-up|pull-ups|chin|chins|lat|lats|high\s*pull|pullover|pullovers|face\s*pull|halo|halos|clean|cleans|snatch|snatches)\b/.test(tLower);
+      const isCore = /\b(plank|deadbug|pallof|windmill|windmills|side\s*bend|suitcase|march|carry|carries|lockout\s*hold|pull-?through|bear\s*crawl|core|ab\s*circuit|crunch)\b/.test(tLower);
+      const isKb = /\b(kb|kettlebell|kettlebells)\b/.test(tLower);
 
-      // 1. Muscles Worked
+      // 1. Muscles Worked (strictly derived from actual movements detected)
       const muscles = [];
-      if (isPlyo) {
-        muscles.push("Quadriceps (vastus medialis/lateralis)", "Calves & Achilles tendon complex (gastrocnemius/soleus)", "Gluteus Maximus", "Hip Flexors (iliopsoas)", "Rectus Abdominis");
+      if (isVPush) {
+        muscles.push("Anterior & Lateral Deltoids", "Triceps Brachii", "Serratus Anterior & Rotator Cuff");
       }
-      if (isCombat) {
-        muscles.push("Rotator cuff & Deltoids", "Obliques & Transverse Abdominis", "Serratus anterior", "Calf spring complex");
+      if (isHPush) {
+        muscles.push("Pectoralis Major/Minor", "Anterior Deltoids", "Triceps Brachii");
       }
-      if (isSquat) {
-        muscles.push("Quadriceps", "Adductor Magnus", "Gluteus Maximus", "Erector Spinae");
-      }
-      if (isPosterior) {
-        muscles.push("Biceps Femoris & Semitendinosus (Hamstrings)", "Gluteus Maximus", "Latissimus Dorsi", "Thoracolumbar fascia");
-      }
-      if (isPush) {
-        muscles.push("Pectoralis Major/Minor", "Anterior Deltoids", "Triceps Brachii", "Serratus Anterior");
+      if (isTriceps && !(isVPush || isHPush)) {
+        muscles.push("Triceps Brachii");
       }
       if (isPull) {
-        muscles.push("Latissimus Dorsi", "Rhomboids & Mid/Lower Trapezius", "Posterior Deltoids", "Biceps Brachii");
+        muscles.push("Latissimus Dorsi", "Rhomboids & Mid/Lower Trapezius", "Posterior Deltoids", "Forearm & Grip Flexors");
       }
-      if (isKb) {
-        muscles.push("Posterior chain (hamstrings/glutes)", "Latissimus dorsi", "Core brace", "Grip flexors");
+      if (isBiceps) {
+        muscles.push("Biceps Brachii");
+      }
+      if (isPosterior) {
+        muscles.push("Gluteus Maximus", "Hamstrings (Biceps Femoris/Semitendinosus)", "Erector Spinae");
+      }
+      if (isSquat) {
+        muscles.push("Quadriceps (Vastus Medialis/Lateralis)", "Gluteus Maximus", "Adductors");
+      }
+      if (isPlyo) {
+        muscles.push("Calves & Achilles Tendon Complex (Gastrocnemius/Soleus)", "Quadriceps (Vastus Medialis/Lateralis)", "Hip Flexors (Iliopsoas)");
+      }
+      if (isCombat) {
+        muscles.push("Rotator Cuff & Deltoids", "Obliques & Transverse Abdominis", "Serratus Anterior", "Calf Spring Complex");
       }
       if (isRuck) {
-        muscles.push("Upper back & Trapezius", "Erector Spinae", "Gluteus Medius/Maximus", "Soleus & Foot Arch Intrinsics");
+        muscles.push("Upper Back & Trapezius", "Erector Spinae", "Gluteus Medius/Maximus", "Soleus & Foot Arch Intrinsics");
       }
       if (isWalk && !(isPlyo || isSquat || isPosterior)) {
         muscles.push("Soleus & Gastrocnemius", "Gluteus Medius", "Postural Core Stabilizers", "Tibialis Anterior");
       }
       if (isRun && !isPlyo) {
-        muscles.push("Gastrocnemius & Soleus", "Quadriceps & Hamstrings", "Hip Extensors", "Cardiorespiratory system");
+        muscles.push("Gastrocnemius & Soleus", "Quadriceps & Hamstrings", "Hip Extensors", "Cardiorespiratory System");
+      }
+      if (isCore) {
+        muscles.push("Core Stabilizers & Obliques");
+      }
+      if (isKb && muscles.length === 0) {
+        muscles.push("Posterior Chain (Hamstrings/Glutes)", "Core Stabilizers", "Forearm & Grip Flexors");
       }
       if (muscles.length === 0) {
-        muscles.push("Cardiovascular system", "Core stabilizers", "Lower extremity kinetic chain", "Postural musculature");
+        muscles.push("Cardiovascular System", "Core Stabilizers", "Lower Extremity Kinetic Chain", "Postural Musculature");
       }
 
       const musclesStr = Array.from(new Set(muscles)).join(", ");
@@ -1171,7 +1194,16 @@
           body: JSON.stringify(annPayload),
           timeoutMs: 4000
         });
-        if (!res || !res.ok) {
+        if (res && res.ok) {
+          try {
+            const resData = await res.json();
+            if (resData && resData.activity && resData.activity.benefits && act) {
+              act.benefits = resData.activity.benefits;
+              localStorage.setItem('pulse_recent_activities', JSON.stringify(recentActivitiesData.slice(0, 60)));
+              try { renderHistoryList(); } catch (re) {}
+            }
+          } catch (je) {}
+        } else {
           if (typeof enqueueOfflineWrite === 'function' && (!res || res.status >= 500 || res.status === 0)) {
             enqueueOfflineWrite('/api/annotate_activity', annPayload, 'POST');
           }
@@ -1235,6 +1267,267 @@
       return { target, logged, achieved, remaining };
     }
 
+    const _CATALOG_WORKOUT_ALIASES = [
+      { id: 'kb_flow_2h_out_about', rx: /out\s*(?:&|and)\s*about|9-?move\s*flow|kb_flow_2h_out_about/i },
+      { id: 'kb_flow_2h_tactical_upper', rx: /tactical\s*upper|kb_flow_2h_tactical_upper/i },
+      { id: 'kb_flow_2h_gladiator_post', rx: /gladiator|kb_flow_2h_gladiator_post/i },
+      { id: 'kb_flow_2h_pyramid_1_5', rx: /pyramid|1-?to-?5|kb_flow_2h_pyramid_1_5/i },
+      { id: 'kb_flow_2h_overhead_atlas', rx: /\batlas\b|kb_flow_2h_overhead_atlas/i },
+      { id: 'kb_flow_2h_thruster_engine', rx: /thruster.*(?:carry|engine|flow)|kb_flow_2h_thruster_engine/i },
+      { id: 'kb_flow_2h_skyline_ladder', rx: /\bskyline\b|kb_flow_2h_skyline_ladder/i },
+      { id: 'kb_flow_1h_armor_chain', rx: /armor\s*(?:&|and)\s*athletic|armor\s*chain|kb_flow_1h_armor_chain/i },
+      { id: 'kb_flow_1h_viking_warrior', rx: /viking|kb_flow_1h_viking_warrior/i },
+      { id: 'kb_flow_1h_dan_john_grind', rx: /dan\s*john|kb_flow_1h_dan_john_grind/i },
+      { id: 'kb_flow_1h_combat_core', rx: /rotational\s*combat|combat\s*(?:&|and)\s*core|kb_flow_1h_combat_core/i },
+      { id: 'kb_flow_1h_waiter_iron', rx: /iron\s*waiter|waiter\s*press|kb_flow_1h_waiter_iron/i },
+      { id: 'kb_flow_1h_snatch_lockout', rx: /valkyrie|snatch\s*(?:&|and)\s*overhead|kb_flow_1h_snatch_lockout/i },
+      { id: 'kb_flow_1h_turkish_titan', rx: /turkish\s*titan|titan\s*press|kb_flow_1h_turkish_titan/i },
+      { id: 'emom_hybrid_10', rx: /10-?min\s*hybrid\s*emom|emom_hybrid/i },
+      { id: 'amrap_hybrid_10', rx: /10-?min\s*engine\s*amrap|amrap_hybrid/i },
+      { id: 'for_time_kb_chipper', rx: /conditioning\s*chipper|for_time_kb_chipper/i },
+      { id: 'speed_rope_intervals', rx: /speed\s*rope\s*intervals|speed_rope_intervals/i },
+      { id: 'tabata_rope_core', rx: /tabata\s*conditioning|tabata_rope_core/i }
+    ];
+
+    function _findCatalogWorkoutFromText(rawText) {
+      const allEx = (typeof getAllExercises === 'function') ? getAllExercises() : [];
+      if (!allEx.length || !rawText) return null;
+      const src = String(rawText);
+      for (const alias of _CATALOG_WORKOUT_ALIASES) {
+        if (alias.rx.test(src)) {
+          const found = allEx.find((e) => e && e.id === alias.id);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+
+    function _cleanFlowStepName(step) {
+      const raw = String(step || '').trim();
+      if (!raw || /^(?:switch\s*hand|hand-to-hand\s*switch|repeat\s*full)/i.test(raw)) return '';
+      return raw
+        .replace(/^(?:\d+(?:-\d+)*|\d+s|\d+m)\s+/i, '')
+        .replace(/\s*\((?:L|R|3L\s*\/\s*3R|Odd Min|Even Min|Each Side)\)\s*/gi, '')
+        .replace(/\s+After\s+Each\s+Rung$/i, '')
+        .replace(/\s*→\s*2s\s+Pause\s+Lockout/i, '')
+        .trim();
+    }
+
+    function _resolveWorkoutExerciseProfile(act, matchedPulse, pulsePatterns, rawText) {
+      const allEx = (typeof getAllExercises === 'function') ? getAllExercises() : [];
+      const performedMoves = [];
+      const addMove = (m) => {
+        const clean = String(m || '').trim();
+        if (!clean) return;
+        if (!performedMoves.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+          performedMoves.push(clean);
+        }
+      };
+
+      let matchedCatalogFlow = null;
+      const seenExObjs = [];
+      const addExById = (exId) => {
+        const cleanId = String(exId || '').trim().replace(/_\d+$/, '').replace(/_wu\d+$/, '');
+        if (!cleanId) return;
+        const found = allEx.find((e) => e && e.id === cleanId);
+        if (!found) return;
+        if (!seenExObjs.includes(found)) seenExObjs.push(found);
+        if (Array.isArray(found.flowSteps) && found.flowSteps.length > 0) {
+          if (!matchedCatalogFlow) matchedCatalogFlow = found;
+          found.flowSteps.forEach((st) => {
+            const cleaned = _cleanFlowStepName(st);
+            if (cleaned) addMove(cleaned);
+          });
+        } else if (found.name) {
+          addMove(found.name);
+        }
+      };
+
+      // 1. Authoritative logged exercises from matched PULSE session
+      if (matchedPulse && typeof matchedPulse === 'object') {
+        const details = matchedPulse.details;
+        if (details && typeof details === 'object' && !Array.isArray(details)) {
+          Object.entries(details).forEach(([k, v]) => {
+            if (!v || typeof v !== 'object') return;
+            if (v.logged === false || v.is_warmup === true) return;
+            const eid = v.exercise_id || k;
+            addExById(eid);
+            if (!allEx.some((e) => e && e.id === String(eid).replace(/_\d+$/, '')) && v.name) {
+              addMove(v.name);
+            }
+          });
+        }
+        if (performedMoves.length === 0 && pulsePatterns && Array.isArray(pulsePatterns.exerciseNames)) {
+          pulsePatterns.exerciseNames.forEach((nm) => {
+            const cat = _findCatalogWorkoutFromText(nm);
+            if (cat) {
+              addExById(cat.id);
+            } else {
+              addMove(nm);
+            }
+          });
+        }
+      }
+
+      // 2. Garmin watch matched exercises / exercise_sets
+      if (act && Array.isArray(act.matched_exercise_ids) && act.matched_exercise_ids.length > 0) {
+        act.matched_exercise_ids.forEach((eid) => addExById(eid));
+      }
+      if (performedMoves.length === 0 && act && Array.isArray(act.exercise_sets) && act.exercise_sets.length > 0) {
+        act.exercise_sets.forEach((s) => {
+          if (!s || typeof s !== 'object') return;
+          if (String(s.setType || s.type || '').toUpperCase() === 'REST') return;
+          if (s.matched_exercise_id) {
+            addExById(s.matched_exercise_id);
+          } else {
+            const nm = String(s.matched_exercise_name || s.exerciseName || s.category || '').replace(/_/g, ' ').trim();
+            if (nm && !/^(unknown|rest|other)$/i.test(nm)) {
+              const titleCase = nm.replace(/\b\w/g, (c) => c.toUpperCase());
+              addMove(titleCase);
+            }
+          }
+        });
+      }
+      if (performedMoves.length === 0 && act && act.matched_exercises_summary) {
+        String(act.matched_exercises_summary).split(/[•,|]+/).forEach((part) => {
+          const clean = part.replace(/\(\d+[^)]*\)/g, '').trim();
+          if (clean && clean.length >= 3) addMove(clean);
+        });
+      }
+
+      // 3. Catalog flow/circuit lookup from title or user annotation (e.g., "2H KB Flow Skyline")
+      if (!matchedCatalogFlow) {
+        const catHit = _findCatalogWorkoutFromText(rawText);
+        if (catHit) {
+          matchedCatalogFlow = catHit;
+          if (Array.isArray(catHit.flowSteps) && catHit.flowSteps.length > 0) {
+            catHit.flowSteps.forEach((st) => {
+              const cleaned = _cleanFlowStepName(st);
+              if (cleaned) addMove(cleaned);
+            });
+          } else if (performedMoves.length === 0 && catHit.name) {
+            addMove(catHit.name);
+          }
+        }
+      }
+
+      // Build analysis text strictly from actual resolved moves + user title/notes (never generic defaults)
+      const analysisSrc = `${performedMoves.join(' ')} ${rawText || ''}`.toLowerCase();
+      const hasFlowOrMoves = performedMoves.length > 0 || Boolean(matchedCatalogFlow);
+
+      const patterns = {
+        h_push: Boolean(seenExObjs.some((e) => e.family === 'horizontal_push') || /\b(bench|floor\s*press|pushup|pushups|push-up|push-ups|dip|dips|chest\s*press|chest\s*fly)\b/.test(analysisSrc)),
+        v_push: Boolean(seenExObjs.some((e) => e.family === 'vertical_push') || /\b(overhead|oh\s*press|oh\s*hold|strict\s*press|push\s*press|z-?press|shoulder\s*press|landmine\s*press|thruster|thrusters|waiter|lockout\s*hold|get-?up|get-?ups)\b/.test(analysisSrc)),
+        triceps_iso: Boolean(/\b(tricep|triceps|skullcrusher|pushdown)\b/.test(analysisSrc)),
+        biceps_iso: Boolean(/\b(bicep|biceps|curl|curls)\b/.test(analysisSrc)),
+        h_pull: Boolean(seenExObjs.some((e) => e.family === 'pull') || /\b(row|rows|pendlay|yates|pullup|pullups|pull-up|pull-ups|chin|chins|lat\s*pulldown|high\s*pull|high\s*pulls|pullover|pullovers|face\s*pull|halo|halos|clean|cleans|snatch|snatches)\b/.test(analysisSrc)),
+        hinge: Boolean(seenExObjs.some((e) => e.family === 'hip_hinge') || /\b(rdl|rdls|deadlift|deadlifts|hinge|hamstring|hamstrings|swing|swings|clean|cleans|snatch|snatches|good\s*morning|hip\s*thrust|kang\s*squat)\b/.test(analysisSrc)),
+        knee_dom: Boolean(seenExObjs.some((e) => e.family === 'squat') || /\b(squat|squats|goblet|lunge|lunges|split\s*squat|leg\s*press|thruster|thrusters|step-?up)\b/.test(analysisSrc)),
+        plyo: Boolean(/\b(jump|jumps|plyo|hop|hops|skip|skipping|speed\s*rope|jump\s*rope|tuck\s*jump|box\s*jump|burpee|burpees)\b/.test(analysisSrc)),
+        core_carry: Boolean(seenExObjs.some((e) => e.family === 'core') || /\b(plank|deadbug|pallof|windmill|windmills|side\s*bend|suitcase|march|carry|carries|lockout\s*hold|pull-?through|bear\s*crawl|ab\s*circuit|crunch)\b/.test(analysisSrc)),
+        combat: Boolean(!hasFlowOrMoves && /\b(body\s*combat|bodycombat|kickbox|boxing|shadow\s*box|martial|muay\s*thai)\b/.test(analysisSrc)),
+        ruck: Boolean(/\b(ruck|rucking|weighted\s*pack)\b/.test(analysisSrc)),
+        run: Boolean(!hasFlowOrMoves && /\b(run|running|sprint|sprints|jog|jogging|treadmill)\b/.test(analysisSrc)),
+        walk: Boolean(!hasFlowOrMoves && !/\b(ruck|rucking|weighted\s*pack)\b/.test(analysisSrc) && /\b(walk|walking|stroll|hike|hiking)\b/.test(analysisSrc))
+      };
+
+      const chainsLoaded = [];
+      if (patterns.h_push && patterns.v_push) {
+        chainsLoaded.push('Upper Push (Chest, Shoulders & Triceps)');
+      } else if (patterns.h_push) {
+        chainsLoaded.push('Upper Push (Chest & Triceps)');
+      } else if (patterns.v_push) {
+        chainsLoaded.push('Overhead Shoulders & Triceps');
+      } else if (patterns.triceps_iso) {
+        chainsLoaded.push('Triceps');
+      }
+      if (patterns.h_pull) chainsLoaded.push('Upper Pull (Lats, Back & Grip)');
+      if (patterns.biceps_iso && !patterns.h_pull) chainsLoaded.push('Biceps & Forearms');
+      if (patterns.hinge) chainsLoaded.push('Posterior Chain Hinge');
+      if (patterns.knee_dom) chainsLoaded.push('Quads & Glutes');
+      if (patterns.plyo) chainsLoaded.push('Calves & Elastic Plyometrics');
+      if (patterns.core_carry) chainsLoaded.push('Core & Trunk Bracing');
+
+      const upperPushHit = Boolean(patterns.h_push || patterns.v_push || patterns.triceps_iso);
+      const upperPullHit = Boolean(patterns.h_pull || patterns.biceps_iso);
+      const lowerHit = Boolean(patterns.hinge || patterns.knee_dom || patterns.plyo);
+
+      const chainsFresh = [];
+      if (!upperPushHit) chainsFresh.push('Upper Push (Bench / Overhead)');
+      if (!upperPullHit) chainsFresh.push('Upper Pull (Rows / Pull-Ups)');
+      if (!lowerHit) chainsFresh.push('Lower Body (Squats / RDLs / Walks)');
+
+      const muscles = [];
+      const addMuscle = (m) => { if (m && !muscles.includes(m)) muscles.push(m); };
+      if (patterns.v_push) {
+        addMuscle('Anterior & Lateral Deltoids');
+        addMuscle('Triceps Brachii');
+        addMuscle('Serratus Anterior & Rotator Cuff');
+      }
+      if (patterns.h_push) {
+        addMuscle('Pectoralis Major/Minor');
+        addMuscle('Anterior Deltoids');
+        addMuscle('Triceps Brachii');
+      }
+      if (patterns.triceps_iso) addMuscle('Triceps Brachii');
+      if (patterns.h_pull) {
+        addMuscle('Latissimus Dorsi');
+        addMuscle('Rhomboids & Mid/Lower Trapezius');
+        addMuscle('Posterior Deltoids');
+        addMuscle('Forearm & Grip Flexors');
+      }
+      if (patterns.biceps_iso) addMuscle('Biceps Brachii');
+      if (patterns.hinge) {
+        addMuscle('Gluteus Maximus');
+        addMuscle('Hamstrings (Biceps Femoris/Semitendinosus)');
+        addMuscle('Erector Spinae');
+      }
+      if (patterns.knee_dom) {
+        addMuscle('Quadriceps (Vastus Medialis/Lateralis)');
+        addMuscle('Gluteus Maximus');
+        addMuscle('Adductors');
+      }
+      if (patterns.plyo) {
+        addMuscle('Calves & Achilles Tendon Complex');
+        addMuscle('Quadriceps (Vastus Medialis/Lateralis)');
+        addMuscle('Hip Flexors (Iliopsoas)');
+      }
+      if (patterns.combat) {
+        addMuscle('Anterior Deltoids & Serratus Anterior');
+        addMuscle('Internal/External Obliques');
+        addMuscle('Hip Flexors & Calves');
+      }
+      if (patterns.ruck) {
+        addMuscle('Upper Trapezius & Scapular Stabilizers');
+        addMuscle('Erector Spinae');
+        addMuscle('Glutes & Calves');
+      }
+      if (patterns.run) {
+        addMuscle('Gastrocnemius & Soleus (Calves)');
+        addMuscle('Quadriceps & Hamstrings');
+        addMuscle('Gluteus Medius');
+      }
+      if (patterns.walk) {
+        addMuscle('Soleus & Gastrocnemius');
+        addMuscle('Gluteus Medius');
+        addMuscle('Postural Core Stabilizers');
+      }
+      if (patterns.core_carry) addMuscle('Core Stabilizers & Obliques');
+
+      return {
+        matchedCatalogFlow,
+        performedMoves,
+        patterns,
+        chainsLoaded,
+        chainsFresh,
+        muscles,
+        upperPushHit,
+        upperPullHit,
+        upperHit: upperPushHit || upperPullHit,
+        lowerHit
+      };
+    }
+
     function getEgmWorkoutBreakdown(act, isToday, matchedPulse = null) {
       const pulsePatterns = (matchedPulse && typeof classifyPulseSessionPatterns === 'function')
         ? classifyPulseSessionPatterns(matchedPulse)
@@ -1245,33 +1538,36 @@
       const rawText = `${act.name || ''} ${act.subTitle || act.sub_title || ''} ${act.matched_exercises_summary || ''}${pulseExtraText}`;
       const text = rawText.toLowerCase();
       const parsed = parseWorkoutNoteDetails(rawText, act);
+      const profile = _resolveWorkoutExerciseProfile(act, matchedPulse, pulsePatterns, rawText);
       const isKbFlowSession = Boolean(
         (pulsePatterns && pulsePatterns.isKbFlow)
+        || (profile.matchedCatalogFlow && profile.matchedCatalogFlow.format === 'kb_flow')
         || /kb_flow_|kettlebell\s+flow|\bkb\s+flow\b/i.test(rawText)
       );
-      const isHybridPlyoStrength = !isKbFlowSession && parsed.hasJumpRope && (parsed.hasKbSwing || parsed.hasHinge || parsed.hasSquat || parsed.hasPush || parsed.hasPull);
+      const isHybridPlyoStrength = !isKbFlowSession && (
+        (parsed.hasJumpRope && (parsed.hasKbSwing || parsed.hasHinge || parsed.hasSquat || parsed.hasPush || parsed.hasPull || profile.patterns.hinge || profile.patterns.knee_dom || profile.patterns.h_push))
+        || Boolean(profile.matchedCatalogFlow && ['emom', 'amrap', 'for_time'].includes(profile.matchedCatalogFlow.format))
+      );
       const isNativeStrengthAct = /strength/i.test(`${act.activity_type_key || ''} ${act.name || ''}`) || (Array.isArray(act.exercise_sets) && act.exercise_sets.length > 0);
-      const isBodyCombat = parsed.hasBodyCombat && !isNativeStrengthAct && !isKbFlowSession;
+      const isBodyCombat = parsed.hasBodyCombat && !isNativeStrengthAct && !isKbFlowSession && !profile.matchedCatalogFlow;
       const isStrength = isKbFlowSession
         || Boolean(pulsePatterns && pulsePatterns.isStrength)
-        || text.includes('strength') || text.includes('barbell') || text.includes('lift') || text.includes('weight') || text.includes('gym') || text.includes('option_a') || text.includes('option a') || text.includes('hypertrophy') || text.includes('rdl') || text.includes('press') || parsed.hasHinge || parsed.hasSquat || parsed.hasPush || parsed.hasPull;
-      const isJump = !isKbFlowSession && (text.includes('jump') || text.includes('plyo') || text.includes('tuck') || text.includes('hop') || parsed.hasJumpRope);
-      const isWalk = !isKbFlowSession && (text.includes('walk') || text.includes('stroll'));
+        || text.includes('strength') || text.includes('barbell') || text.includes('lift') || text.includes('weight') || text.includes('gym') || text.includes('option_a') || text.includes('option a') || text.includes('hypertrophy') || text.includes('rdl') || text.includes('press') || parsed.hasHinge || parsed.hasSquat || parsed.hasPush || parsed.hasPull || profile.patterns.h_push || profile.patterns.v_push || profile.patterns.h_pull || profile.patterns.hinge || profile.patterns.knee_dom;
+      const isJump = !isKbFlowSession && !isHybridPlyoStrength && (text.includes('jump') || text.includes('plyo') || text.includes('tuck') || text.includes('hop') || parsed.hasJumpRope);
+      const isWalk = !isKbFlowSession && !isHybridPlyoStrength && !profile.matchedCatalogFlow && (text.includes('walk') || text.includes('stroll'));
       const isRuck = text.includes('ruck') || text.includes('pack');
-      const isRun = !isKbFlowSession && !isStrength && !isBodyCombat && /\b(run|running|sprint|jog|jogging|treadmill)\b/i.test(text);
+      const isRun = !isKbFlowSession && !isHybridPlyoStrength && !isStrength && !isBodyCombat && /\b(run|running|sprint|jog|jogging|treadmill)\b/i.test(text);
       const isCardio = text.includes('cardio') || isRun;
 
-      const flowChainsLoaded = [];
-      if (pulsePatterns) {
-        if (pulsePatterns.v_push || pulsePatterns.h_push) flowChainsLoaded.push('Upper Push / Overhead Shoulders');
-        if (pulsePatterns.h_pull) flowChainsLoaded.push('Upper Pull / Lats & Grip');
-        if (pulsePatterns.hinge) flowChainsLoaded.push('Posterior Chain Hinge');
-        if (pulsePatterns.knee_dom) flowChainsLoaded.push('Quads & Glutes');
-      }
-      if (isKbFlowSession && flowChainsLoaded.length === 0) {
-        flowChainsLoaded.push('Upper Push / Overhead', 'Upper Pull / Grip', 'Posterior Hinge', 'Legs & Core');
-      }
-      const flowUpperHit = Boolean(!pulsePatterns || pulsePatterns.h_push || pulsePatterns.v_push || pulsePatterns.h_pull);
+      const flowChainsLoaded = profile.chainsLoaded.length > 0
+        ? profile.chainsLoaded.slice()
+        : (isKbFlowSession ? ['Kettlebell Full-Body Conditioning', 'Core & Trunk Bracing'] : []);
+      const flowUpperHit = isKbFlowSession
+        ? (profile.chainsLoaded.length > 0 ? profile.upperHit : true)
+        : profile.upperHit;
+      const movesDisplayStr = profile.performedMoves.length > 0
+        ? profile.performedMoves.slice(0, 7).join(', ')
+        : '';
 
       const skipCountStr = act.total_reps ? `${Number(act.total_reps).toLocaleString()} skips` : (text.includes('300') ? '300 jumps' : 'high-cadence plyo');
       const customNoteSummary = (parsed.sets && parsed.reps)
@@ -1290,13 +1586,28 @@
           primaryTakeaway = `${act.calories} kcal active burn • High-velocity martial arts striking, rotational core torque &amp; dynamic guard/footwork conditioning (${esc(act.subTitle || act.sub_title || '')}).`;
         } else if (isKbFlowSession) {
           recoveryPill = '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Full-Body KB Flow Recovery • In Progress</span>';
-          primaryTakeaway = `${act.calories || 300} kcal active burn • ${esc((pulsePatterns && pulsePatterns.flowName) || rawSubTitle || 'Kettlebell Flow')} loaded ${esc(flowChainsLoaded.join(', '))}. Allow 24–48h before repeating heavy upper push/pull or overhead work.`;
+          const flowLabelToday = (pulsePatterns && pulsePatterns.flowName) || (profile.matchedCatalogFlow && profile.matchedCatalogFlow.name) || rawSubTitle || 'Kettlebell Flow';
+          const loadedChainTxt = flowChainsLoaded.join(', ');
+          primaryTakeaway = `${act.calories || 300} kcal active burn • ${esc(flowLabelToday)} loaded ${esc(loadedChainTxt)}${movesDisplayStr ? ` (${esc(movesDisplayStr)})` : ''}. Allow 24–48h before repeating heavy ${profile.upperPushHit && profile.upperPullHit ? 'upper push/pull or overhead work' : (profile.upperPushHit ? 'overhead pressing or upper push work' : (profile.upperPullHit ? 'heavy pulling or rows' : 'lower-body hinge or squat loading'))}.`;
         } else if (isHybridPlyoStrength) {
-          recoveryPill = '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Posterior & Calf Recovery • Upper Body Fresh</span>';
-          primaryTakeaway = `${act.calories} kcal active burn • ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' Jump Rope skips + ' : ''}${parsed.sets && parsed.reps ? `${parsed.sets}×${parsed.reps}` : 'Ballistic'} ${parsed.weightKg ? `@ ${parsed.weightKg}kg ` : ''}KB Swings${parsed.totalReps ? ` (${parsed.totalReps} ballistic hinges${parsed.tonnageKg ? ` • ${parsed.tonnageKg.toLocaleString()} kg volume` : ''})` : ''}. Combines elastic Achilles/calf plyometrics with explosive posterior-chain hip power.`;
+          const upperFreshHybrid = !profile.upperHit;
+          recoveryPill = upperFreshHybrid
+            ? '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Posterior & Calf Recovery • Upper Body Fresh</span>'
+            : '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Hybrid Conditioning Recovery • In Progress</span>';
+          if (movesDisplayStr) {
+            primaryTakeaway = `${act.calories} kcal active burn • Hybrid conditioning across ${esc(movesDisplayStr)} (${esc(profile.chainsLoaded.join(', ') || 'full-body conditioning')}).`;
+          } else {
+            primaryTakeaway = `${act.calories} kcal active burn • ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' Jump Rope skips + ' : ''}${parsed.sets && parsed.reps ? `${parsed.sets}×${parsed.reps}` : 'Ballistic'} ${parsed.weightKg ? `@ ${parsed.weightKg}kg ` : ''}KB Swings${parsed.totalReps ? ` (${parsed.totalReps} ballistic hinges${parsed.tonnageKg ? ` • ${parsed.tonnageKg.toLocaleString()} kg volume` : ''})` : ''}. Combines elastic Achilles/calf plyometrics with explosive posterior-chain hip power.`;
+          }
         } else if (isStrength) {
-          recoveryPill = '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Recovery Window • In Progress</span>';
-          primaryTakeaway = `${act.calories || 320} kcal active burn • ${customNoteSummary ? `Logged ${customNoteSummary} • ` : ''}High mechanical tension stimulus achieved. 24–48h required for myofibrillar protein synthesis and CNS recovery.`;
+          const strScopeSuffix = (profile.upperHit && !profile.lowerHit)
+            ? ' (Upper Body)'
+            : (profile.lowerHit && !profile.upperHit)
+              ? ' (Lower Body)'
+              : '';
+          recoveryPill = `<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Recovery Window${strScopeSuffix} • In Progress</span>`;
+          const strMovesTxt = movesDisplayStr ? `Logged ${esc(movesDisplayStr)} • ` : (customNoteSummary ? `Logged ${esc(customNoteSummary)} • ` : '');
+          primaryTakeaway = `${act.calories || 320} kcal active burn • ${strMovesTxt}High mechanical tension across ${esc(profile.chainsLoaded.join(', ') || 'loaded resistance patterns')}. 24–48h required for myofibrillar protein synthesis and local recovery.`;
         } else if (isJump) {
           recoveryPill = '<span style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; font-size:10px; font-weight:800; padding:2px 7px; border-radius:5px;">⏳ 24–48h Recovery Window • In Progress</span>';
           primaryTakeaway = `${act.calories} kcal active burn • High eccentric tendon loading (${skipCountStr}) requiring 24–48h calf/Achilles & knee extensor recovery.`;
@@ -1337,11 +1648,16 @@
         achievements.push(`<strong>Cardiovascular &amp; Glycolytic Conditioning:</strong> Avg HR ${esc(act.avgHr || '--')} bpm (Peak ${esc(act.maxHr || '--')} bpm). Repeated striking combinations drive VO2 stroke volume and lactate clearance without axial spinal compression.`);
         achievements.push(`<strong>Target Muscular Activation:</strong> Anterior/Lateral Deltoids (Boxer Guard), Serratus Anterior, External/Internal Obliques, Iliopsoas (Hip Flexors), Gastrocnemius/Soleus (Dynamic Footwork).`);
       } else if (isKbFlowSession) {
-        const flowTitleDisp = (pulsePatterns && pulsePatterns.flowName) ? pulsePatterns.flowName : (rawSubTitle || 'Kettlebell Flow');
+        const flowTitleDisp = (pulsePatterns && pulsePatterns.flowName) || (profile.matchedCatalogFlow && profile.matchedCatalogFlow.name) || rawSubTitle || 'Kettlebell Flow';
         const maxHrVal = Number(act.maxHr || 0);
         const hrMaxStr = maxHrVal > 0 ? ` (${Math.round((maxHrVal / 190) * 100)}% HRmax)` : '';
-        achievements.push(`<strong>Continuous Kettlebell Density (${esc(flowTitleDisp)}):</strong> Combined unbroken ballistic &amp; grind complexes across ${esc(flowChainsLoaded.join(', '))} rather than isolated steady-state cardio.`);
-        achievements.push(`<strong>Upper, Core &amp; Grip Work Capacity:</strong> ${flowUpperHit ? 'Pressing/overhead holds, rows, cleans, and halos placed sustained time-under-tension on deltoids, triceps, lats, forearms, and spinal stabilizers.' : 'Sustained posterior hinge, squat, and anti-rotation bracing under kettlebell load.'}`);
+        achievements.push(`<strong>Continuous Kettlebell Density (${esc(flowTitleDisp)}):</strong> Loaded ${esc(flowChainsLoaded.join(', '))} through continuous weighted complexes rather than isolated steady-state cardio.`);
+        if (movesDisplayStr) {
+          const targetShort = profile.muscles.slice(0, 6).join(', ') || flowChainsLoaded.join(', ');
+          achievements.push(`<strong>Executed Movements &amp; Muscular Work:</strong> ${esc(movesDisplayStr)} placed sustained time-under-tension on ${esc(targetShort)}.`);
+        } else {
+          achievements.push(`<strong>Kettlebell Work Capacity:</strong> Continuous kettlebell complexes built muscular endurance across ${esc(flowChainsLoaded.join(', '))} with forearm and trunk bracing.`);
+        }
         achievements.push(`<strong>Cardiovascular &amp; Metabolic Expansion:</strong> Avg HR ${esc(act.avgHr || '--')} bpm (Peak ${esc(act.maxHr || '--')} bpm${hrMaxStr}) with ${esc(act.calories || 0)} kcal active burn driven by muscular work.`);
       } else if (isHybridPlyoStrength) {
         const setsN = Number(parsed.sets || 5);
@@ -1349,34 +1665,46 @@
         const totalRepsN = Number(parsed.totalReps || (setsN * repsN));
         const maxHrVal = Number(act.maxHr || 0);
         const hrMaxStr = maxHrVal > 0 ? ` (${Math.round((maxHrVal / 190) * 100)}% HRmax)` : '';
-        achievements.push(`<strong>Ballistic Posterior-Chain & Hip Hinge Output:</strong> Completed ${setsN} sets × ${repsN} reps (${totalRepsN} total reps${parsed.weightKg ? ` @ ${parsed.weightKg}kg = ${(parsed.tonnageKg || 0).toLocaleString()} kg ballistic load` : ''}), recruiting gluteus maximus, hamstrings, latissimus dorsi, and spinal erectors alongside ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' jump rope skips' : 'cardio intervals'}.`);
-        achievements.push(`<strong>Cardiovascular & Autonomic Priming:</strong> Avg HR ${esc(act.avgHr || '--')} bpm with interval peaks to ${esc(act.maxHr || '--')} bpm${hrMaxStr}. Aerobic TE ${Number(act.aerobicTe || 0).toFixed(1)} + Anaerobic TE ${Number(act.anaerobicTe || 0).toFixed(1)} drove both mitochondrial density and fast-twitch glycolytic power.`);
-        achievements.push(`<strong>Metabolic & Lean Mass Preservation:</strong> ${esc(act.calories || 0)} kcal active expenditure expanded today's calorie runway while high-velocity KB hip extension signaled retention of your ${lbmLabel}.`);
-      } else if (isStrength) {
-        if (customNoteSummary) {
-          achievements.push(`<strong>Annotated Volume & Tonnage:</strong> Logged ${safeCustomNote} (${safeSubTitle}), delivering targeted mechanical tension.`);
+        if (movesDisplayStr) {
+          achievements.push(`<strong>Hybrid Conditioning Movements Executed:</strong> Completed ${esc(movesDisplayStr)} across ${esc(profile.chainsLoaded.join(', ') || 'mixed conditioning patterns')}.`);
+        } else {
+          achievements.push(`<strong>Ballistic Posterior-Chain &amp; Hip Hinge Output:</strong> Completed ${setsN} sets × ${repsN} reps (${totalRepsN} total reps${parsed.weightKg ? ` @ ${parsed.weightKg}kg = ${(parsed.tonnageKg || 0).toLocaleString()} kg ballistic load` : ''}), recruiting ${esc(profile.muscles.slice(0, 5).join(', ') || 'gluteus maximus, hamstrings, calves, and core')} alongside ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' jump rope skips' : 'cardio intervals'}.`);
         }
-        achievements.push(`<strong>Mechanical Tension & Lean Mass Preservation:</strong> Recruited high-threshold motor units across primary kinetic chains. High mechanical load signals your endocrine system to preserve ${lbmLabel} while oxidizing fat in your deficit.`);
-        achievements.push(`<strong>Metabolic & EPOC Expansion:</strong> ${esc(act.calories || 0)} kcal active expenditure elevated excess post-exercise oxygen consumption (EPOC) for 12–24 hours, stimulating elevated mitochondrial respiration.`);
+        achievements.push(`<strong>Cardiovascular &amp; Autonomic Priming:</strong> Avg HR ${esc(act.avgHr || '--')} bpm with interval peaks to ${esc(act.maxHr || '--')} bpm${hrMaxStr}. Aerobic TE ${Number(act.aerobicTe || 0).toFixed(1)} + Anaerobic TE ${Number(act.anaerobicTe || 0).toFixed(1)} drove both mitochondrial density and fast-twitch glycolytic power.`);
+        achievements.push(`<strong>Metabolic &amp; Lean Mass Preservation:</strong> ${esc(act.calories || 0)} kcal active expenditure expanded today's calorie runway while loaded resistance signaled retention of your ${lbmLabel}.`);
+      } else if (isStrength) {
+        if (movesDisplayStr) {
+          achievements.push(`<strong>Exercises Performed:</strong> Logged ${esc(movesDisplayStr)} — targeting ${esc(profile.chainsLoaded.join(', ') || 'strength patterns')}${customNoteSummary ? ` (${safeCustomNote})` : ''}.`);
+        } else if (customNoteSummary) {
+          achievements.push(`<strong>Annotated Volume &amp; Tonnage:</strong> Logged ${safeCustomNote} (${safeSubTitle}), delivering targeted mechanical tension.`);
+        }
+        achievements.push(`<strong>Mechanical Tension &amp; Lean Mass Preservation:</strong> Recruited high-threshold motor units across ${esc(profile.chainsLoaded.join(', ') || 'loaded resistance patterns')}. High mechanical load signals your endocrine system to preserve ${lbmLabel} while oxidizing fat in your deficit.`);
+        achievements.push(`<strong>Metabolic &amp; EPOC Expansion:</strong> ${esc(act.calories || 0)} kcal active expenditure elevated excess post-exercise oxygen consumption (EPOC) for 12–24 hours, stimulating elevated mitochondrial respiration.`);
         const maxHrVal = Number(act.maxHr || 0);
         const hrMaxStr = maxHrVal > 0 ? ` (${Math.round((maxHrVal / 190) * 100)}% HRmax)` : '';
-        achievements.push(`<strong>Cardiovascular & Autonomic Priming:</strong> Avg HR ${esc(act.avgHr || '--')} bpm with interval peaks to ${esc(act.maxHr || '--')} bpm${hrMaxStr}. Aerobic TE ${Number(act.aerobicTe || 0).toFixed(1)} + Anaerobic TE ${Number(act.anaerobicTe || 0).toFixed(1)}.`);
+        achievements.push(`<strong>Cardiovascular &amp; Autonomic Priming:</strong> Avg HR ${esc(act.avgHr || '--')} bpm with interval peaks to ${esc(act.maxHr || '--')} bpm${hrMaxStr}. Aerobic TE ${Number(act.aerobicTe || 0).toFixed(1)} + Anaerobic TE ${Number(act.anaerobicTe || 0).toFixed(1)}.`);
       } else {
         if (customNoteSummary) {
           achievements.push(`<strong>Session Breakdown:</strong> Completed ${safeCustomNote} (${safeSubTitle}).`);
         }
         const maxHrVal = Number(act.maxHr || 0);
         const hrPctStr = maxHrVal > 0 ? `, ${Math.round((maxHrVal / 190) * 100)}% HRmax` : '';
-        achievements.push(`<strong>Cardiovascular & Aerobic Capacity:</strong> Avg HR ${esc(act.avgHr || '--')} bpm (Peak ${esc(act.maxHr || '--')} bpm${hrPctStr}). Aerobic TE ${Number(act.aerobicTe || 0).toFixed(1)} expanded myocardial stroke volume and mitochondrial capillary density in slow/fast oxidative fibers.`);
+        achievements.push(`<strong>Cardiovascular &amp; Aerobic Capacity:</strong> Avg HR ${esc(act.avgHr || '--')} bpm (Peak ${esc(act.maxHr || '--')} bpm${hrPctStr}). Aerobic TE ${Number(act.aerobicTe || 0).toFixed(1)} expanded myocardial stroke volume and mitochondrial capillary density in slow/fast oxidative fibers.`);
         achievements.push(`<strong>Metabolic Fat Loss Runway:</strong> ${esc(act.calories || 0)} kcal active expenditure dynamically expanded your daily calorie runway while protecting your ${(liveState.nutrition && Number(liveState.nutrition.deficit)) || 350} kcal deficit towards 15.0% body fat. Stimulates excess post-exercise oxygen consumption (EPOC) for 4–8 hours.`);
       }
       if (!isBodyCombat) {
-        const defaultMuscles = isKbFlowSession
-          ? flowChainsLoaded.join(', ') + ', Forearms & Core Bracing'
-          : (isHybridPlyoStrength
-            ? "Gluteus Maximus, Biceps Femoris & Semitendinosus (Hamstrings), Calves & Achilles Tendon Complex, Latissimus Dorsi, Core Brace"
-            : (isStrength ? "Pectoralis Major, Triceps Brachii, Latissimus Dorsi, Posterior Hamstring Chain, Gluteus Complex" : "Cardiovascular Myocardium, Core Stabilizers, Working Slow/Fast Oxidative Fibers"));
-        const musclesRaw = (act.benefits && (act.benefits.muscles || act.benefits.muscles_worked)) || defaultMuscles;
+        const benefitMusclesRaw = (act.benefits && (act.benefits.muscles || act.benefits.muscles_worked)) || '';
+        const isGenericCardioBenefit = /slow-twitch oxidative fibers|cardiovascular myocardium/i.test(String(benefitMusclesRaw));
+        let musclesRaw = '';
+        if (profile.muscles.length > 0) {
+          musclesRaw = profile.muscles.join(', ');
+        } else if (benefitMusclesRaw && !(isGenericCardioBenefit && (isKbFlowSession || isStrength || isHybridPlyoStrength))) {
+          musclesRaw = benefitMusclesRaw;
+        } else if (isStrength) {
+          musclesRaw = 'Unlinked Strength Session (link PULSE workout or annotate lifts for exercise-specific muscles)';
+        } else {
+          musclesRaw = 'Cardiovascular Myocardium, Core Stabilizers, Working Slow/Fast Oxidative Fibers';
+        }
         achievements.push(`<strong>Target Muscular Activation:</strong> Recruited ${esc(musclesRaw)}.`);
       }
 
@@ -1386,17 +1714,41 @@
         stressors.push(`<strong>Shoulder Guard &amp; Rotational Oblique Endurance:</strong> Sustained isometric guard elevation and high-speed punch retraction create localized anterior deltoid and scapular stabilizer fatigue.`);
         stressors.push(`<strong>Dynamic Footwork &amp; Hip-Flexor Load:</strong> High-cadence directional agility and kick deceleration load the calves and iliopsoas with low-to-moderate joint shear.`);
       } else if (isKbFlowSession) {
-        stressors.push(`<strong>Multi-Pattern Kettlebell Fatigue:</strong> Continuous kettlebell complexes created cumulative local fatigue across ${esc(flowChainsLoaded.join(', '))} along with forearm/grip endurance.`);
-        stressors.push(`<strong>Connective Tissue &amp; Metabolic Load:</strong> Repeated shoulder stabilization, elbow/wrist bracing, and hip-hinge deceleration alongside glycogen depletion &amp; electrolyte sweat loss (~500–800mg sodium).`);
+        const stressTissues = [];
+        if (profile.patterns.v_push || profile.patterns.triceps_iso) stressTissues.push('overhead shoulder & tricep stabilization');
+        else if (profile.patterns.h_push) stressTissues.push('chest & tricep pressing fatigue');
+        if (profile.patterns.h_pull) stressTissues.push('upper-back & forearm/grip endurance');
+        if (profile.patterns.hinge) stressTissues.push('hip-hinge & posterior chain deceleration');
+        if (profile.patterns.knee_dom) stressTissues.push('quad & knee-extensor tension');
+        if (profile.patterns.core_carry) stressTissues.push('trunk & anti-rotation bracing');
+        const tissueSummary = stressTissues.length > 0 ? stressTissues.join(', ') : 'multi-pattern kettlebell stabilization';
+        stressors.push(`<strong>Targeted Kettlebell Fatigue:</strong> Loaded ${esc(flowChainsLoaded.join(', '))}${profile.chainsFresh.length > 0 && profile.chainsLoaded.length > 0 ? ` while sparing ${esc(profile.chainsFresh.join(' & '))}` : ''}.`);
+        stressors.push(`<strong>Connective Tissue &amp; Metabolic Load:</strong> Primary local demand on ${esc(tissueSummary)}, alongside glycogen depletion &amp; electrolyte sweat loss (~500–800mg sodium).`);
       } else if (isHybridPlyoStrength) {
         const grfLabel = athleteWt ? ` (~${Math.round(athleteWt * 3.5)}–${Math.round(athleteWt * 4.5)} kg peak ground force)` : '';
         const repsLabel = parsed.totalReps || (parsed.sets && parsed.reps ? parsed.sets * parsed.reps : 'ballistic');
-        stressors.push(`<strong>Dual Plyometric + Ballistic Hinge Load:</strong> ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' elastic skips' : 'Jump rope intervals'}${grfLabel} taxed the Achilles/patellar tendons, while ${repsLabel} ${parsed.weightKg ? parsed.weightKg + 'kg ' : ''}KB swings loaded eccentric hamstring deceleration and lumbar erectors.`);
-        stressors.push(`<strong>Targeted Local Fatigue (Upper Body Spared):</strong> Calves, ankles, and posterior hip hinge absorbed high mechanical work, whereas horizontal push (chest/shoulders/triceps) and upper-back pulling remain un-fatigued.`);
+        if (movesDisplayStr) {
+          stressors.push(`<strong>Hybrid Conditioning Load:</strong> ${esc(movesDisplayStr)} combined cardiovascular output with localized fatigue across ${esc(profile.chainsLoaded.join(', ') || 'loaded chains')}.`);
+        } else {
+          stressors.push(`<strong>Dual Plyometric + Ballistic Hinge Load:</strong> ${act.total_reps ? Number(act.total_reps).toLocaleString() + ' elastic skips' : 'Jump rope intervals'}${grfLabel} taxed the Achilles/patellar tendons, while ${repsLabel} ${parsed.weightKg ? parsed.weightKg + 'kg ' : ''}KB swings loaded eccentric hamstring deceleration and lumbar erectors.`);
+        }
+        if (!profile.upperHit) {
+          stressors.push(`<strong>Targeted Local Fatigue (Upper Body Spared):</strong> Calves, ankles, and posterior hip hinge absorbed high mechanical work, whereas horizontal push (chest/shoulders/triceps) and upper-back pulling remain un-fatigued.`);
+        } else if (profile.chainsFresh.length > 0) {
+          stressors.push(`<strong>Pattern Fatigue Split:</strong> Direct work hit ${esc(profile.chainsLoaded.join(', '))}; ${esc(profile.chainsFresh.join(' & '))} remained largely unloaded.`);
+        } else {
+          stressors.push(`<strong>Full-Body Metabolic &amp; Joint Load:</strong> Both upper and lower patterns absorbed conditioning volume — replenish glycogen &amp; electrolytes (~500–800mg sodium).`);
+        }
       } else if (isStrength) {
-        stressors.push(`<strong>Myofibrillar Microtrauma:</strong> Eccentric muscle contraction caused micro-tears in sarcomeres; requires elevated amino acid availability (${protAnchor}g protein target) for cellular remodeling.`);
-        stressors.push(`<strong>Central Nervous System (CNS) Fatigue:</strong> Heavy mechanical loading taxes sympathetic pathways and neuromuscular junctions; parasympathetic tone dips temporarily.`);
-        stressors.push(`<strong>Connective Tissue Strain:</strong> Tendinous junctions and joint capsules subjected to high tensile force; requires 24–48h recovery prior to repeating heavy axial loading on the same kinetic chain.`);
+        const loadedScope = profile.chainsLoaded.length > 0 ? profile.chainsLoaded.join(', ') : 'the trained muscle groups';
+        stressors.push(`<strong>Myofibrillar Microtrauma:</strong> Eccentric loading across ${esc(loadedScope)} caused localized muscle remodeling demand; hit ${protAnchor}g protein target for repair.`);
+        if (profile.chainsFresh.length > 0 && profile.chainsLoaded.length > 0) {
+          stressors.push(`<strong>Regional Fatigue Split:</strong> Primary mechanical stress stayed on ${esc(loadedScope)}, leaving ${esc(profile.chainsFresh.join(' & '))} fresh.`);
+        } else {
+          stressors.push(`<strong>Central Nervous System (CNS) Fatigue:</strong> Heavy mechanical loading taxes sympathetic pathways and neuromuscular junctions; parasympathetic tone dips temporarily.`);
+        }
+        const axialLoad = profile.patterns.knee_dom || profile.patterns.hinge || profile.patterns.v_push;
+        stressors.push(`<strong>Connective Tissue Strain:</strong> ${axialLoad ? 'Spinal stabilizers, tendinous junctions, and joint capsules absorbed loaded force' : 'Upper-body tendinous junctions and joint capsules absorbed high tensile force'}; allow 24–48h before repeating heavy loading on ${esc(loadedScope)}.`);
       } else if (isJump) {
         const grfLabel = athleteWt ? ` (~${Math.round(athleteWt * 3.5)}–${Math.round(athleteWt * 4.5)} kg per landing at ${athleteWt.toFixed(1)} kg)` : '';
         stressors.push(`<strong>Joint & Tendon Impact:</strong> Peak eccentric ground reaction forces reached 3.5–4.5× bodyweight${grfLabel} across ${esc(skipCountStr)}. Created significant tensile strain on the patellar tendons and Achilles spring complex.`);
@@ -1436,20 +1788,40 @@
         recoveryProtocol.push(`<strong>Optimal Strength Pairing:</strong> Because Body Combat uses high-velocity unloaded striking, it pairs ideally as a warm-up or metabolic bookend around heavy low-rep Barbell Strength (` + (isToday ? `like your ${esc(benchPrescribed)} Bench &amp; ${esc(rowPrescribed)} Row block today` : `Bench/Squat/Row`) + `).`);
         recoveryProtocol.push(`<strong>Nutritional &amp; Guard Recovery:</strong> Hit your ${protStatus.target}g daily protein target (${protStr}) and replenish electrolytes to restore deltoid/oblique endurance.`);
       } else if (isKbFlowSession) {
-        const upperMsg = flowUpperHit
-          ? 'Upper body push/pull, shoulders, and grip were directly loaded in this flow — allow 24–48 hours before heavy barbell bench press, overhead pressing, or heavy rows.'
-          : 'Posterior hinge and legs absorbed primary flow volume — keep upper push/pull crisp only if shoulders/grip feel fresh.';
+        let upperMsg = '';
+        if (profile.upperPushHit && profile.upperPullHit) {
+          upperMsg = 'Upper body push/pull, shoulders, and grip were directly loaded in this flow — allow 24–48 hours before heavy barbell bench press, overhead pressing, or heavy rows.';
+        } else if (profile.upperPushHit && !profile.upperPullHit) {
+          upperMsg = 'Overhead shoulders, triceps, and lower-body patterns were directly loaded in this flow — allow 24–48 hours before heavy overhead pressing, bench press, or heavy squats; upper pulling (rows/pull-ups) remained largely unloaded.';
+        } else if (profile.upperPullHit && !profile.upperPushHit) {
+          upperMsg = 'Upper pulling (lats/back/grip) and hinge patterns were directly loaded — allow 24–48 hours before heavy rows or pull-ups; horizontal pressing remained unloaded.';
+        } else {
+          upperMsg = 'Posterior hinge and legs absorbed primary flow volume — allow 24–48 hours before heavy RDLs or squats while upper push/pull remain fresh.';
+        }
         recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> ${upperMsg}`);
         recoveryProtocol.push(`<strong>Nutritional Action:</strong> Rehydrate with 500–750ml electrolytes and hit your ${protStatus.target}g daily protein target (${protStr}) to support connective tissue and muscle recovery.`);
-        recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Tomorrow: Easy Zone 1 / Zone 2 Recovery Walk or Mobility Flush — save heavy Barbell Strength for after a full 24–48h recovery window.`);
+        recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Tomorrow: Easy Zone 1 / Zone 2 Recovery Walk or Mobility Flush${profile.chainsFresh.length > 0 && !(profile.upperHit && profile.lowerHit) ? ` (or light ${esc(profile.chainsFresh[0])} if readiness rebounds)` : ' — save heavy Barbell Strength for after a full 24–48h recovery window'}.`);
       } else if (isHybridPlyoStrength) {
-        recoveryProtocol.push(`<strong>Kinetic Chain Recovery Status:</strong> Calves/Achilles and posterior hip hinge (hamstrings/glutes) were loaded today (allow 24–36h before high-volume ballistic hinging), while <strong>Upper Push (Bench/Overhead)</strong> and <strong>Upper Pull (Rows)</strong> remain <strong>100% fresh for tomorrow</strong>.`);
-        recoveryProtocol.push(`<strong>Nutritional Action:</strong> Hit your ${protStatus.target}g daily protein target (${protStr}) and replenish electrolytes to support tendon collagen synthesis and hamstring remodeling.`);
-        recoveryProtocol.push(`<strong>Optimal Tomorrow Pairing (Assuming Good Sleep):</strong> Heavy Upper Push/Pull Priority (Barbell Bench Press ${esc(benchPrescribed)} × 8, Pendlay Rows ${esc(rowPrescribed)} × 8, Z-Press) + Back Squats if calves feel fresh (keep RDL volume light since ${esc(kbSwingsDone)} ballistic KB swings already hit the hinge pattern).`);
+        if (!profile.upperHit) {
+          recoveryProtocol.push(`<strong>Kinetic Chain Recovery Status:</strong> Calves/Achilles and posterior hip hinge (hamstrings/glutes) were loaded today (allow 24–36h before high-volume ballistic hinging), while <strong>Upper Push (Bench/Overhead)</strong> and <strong>Upper Pull (Rows)</strong> remain <strong>100% fresh for tomorrow</strong>.`);
+          recoveryProtocol.push(`<strong>Nutritional Action:</strong> Hit your ${protStatus.target}g daily protein target (${protStr}) and replenish electrolytes to support tendon collagen synthesis and hamstring remodeling.`);
+          recoveryProtocol.push(`<strong>Optimal Tomorrow Pairing (Assuming Good Sleep):</strong> Heavy Upper Push/Pull Priority (Barbell Bench Press ${esc(benchPrescribed)} × 8, Pendlay Rows ${esc(rowPrescribed)} × 8, Z-Press) + Back Squats if calves feel fresh (keep RDL volume light since ${esc(kbSwingsDone)} ballistic KB swings already hit the hinge pattern).`);
+        } else {
+          recoveryProtocol.push(`<strong>Kinetic Chain Recovery Status:</strong> Direct conditioning volume hit ${esc(profile.chainsLoaded.join(', '))} (allow 24–48h before heavy reloading)${profile.chainsFresh.length > 0 ? `; ${esc(profile.chainsFresh.join(' & '))} remain fresh` : ''}.`);
+          recoveryProtocol.push(`<strong>Nutritional Action:</strong> Hit your ${protStatus.target}g daily protein target (${protStr}) and replenish electrolytes.`);
+          recoveryProtocol.push(`<strong>Optimal Tomorrow Pairing:</strong> ${profile.chainsFresh.length > 0 ? `Prioritize ${esc(profile.chainsFresh[0])} or an easy Zone 2 Recovery Walk.` : 'Easy Zone 2 Recovery Walk & mobility flush.'}`);
+        }
       } else if (isStrength) {
-        recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> 24–48 hours before another heavy resistance training session on the same muscle groups.`);
+        const loadedScope = profile.chainsLoaded.length > 0 ? profile.chainsLoaded.join(', ') : 'the same muscle groups';
+        recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> 24–48 hours before another heavy resistance session on ${esc(loadedScope)}.`);
         recoveryProtocol.push(`<strong>Nutritional Action:</strong> Hit your ${protStatus.target}g daily protein target (${protStr}) and consume 3–4g sodium/electrolytes with 2.5L+ hydration.`);
-        recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Tomorrow: Easy Zone 1 / Zone 2 Recovery Walk (0h CNS Debt) or light active mobility.`);
+        if (profile.upperHit && !profile.lowerHit) {
+          recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Lower-body hinge/squat work or Zone 2 walking is fresh tomorrow while upper body recovers.`);
+        } else if (profile.lowerHit && !profile.upperHit) {
+          recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Upper-body push/pull (Bench Press ${esc(benchPrescribed)}, Rows ${esc(rowPrescribed)}) is fresh tomorrow while lower body recovers.`);
+        } else {
+          recoveryProtocol.push(`<strong>Optimal Next Session Pairing:</strong> Tomorrow: Easy Zone 1 / Zone 2 Recovery Walk (0h CNS Debt) or light active mobility.`);
+        }
       } else if (isJump) {
         recoveryProtocol.push(`<strong>Recommended Recovery Window:</strong> 24–48 hours before heavy axial barbell squats or high-impact jumping to allow collagen remodeling in patellar tendons.`);
         recoveryProtocol.push(`<strong>Nutritional Action:</strong> Replenish with 500–750ml electrolyte fluid (sodium/potassium) and hit your ${protStatus.target}g protein anchor (${protStr}).`);
@@ -3797,8 +4169,15 @@ ${sugarNudgeHtml}
           garminActs.forEach(ga => {
             const existingIdx = merged.findIndex(m => String(m.id) === String(ga.id));
             if (existingIdx >= 0) {
-              const userSub = merged[existingIdx].subTitle;
-              merged[existingIdx] = { ...ga, subTitle: (userSub && userSub !== ga.name) ? userSub : ga.subTitle };
+              const localEntry = merged[existingIdx];
+              const userSub = localEntry.subTitle;
+              const keepLocalNote = Boolean(userSub && userSub !== ga.name && (!ga.subTitle || ga.subTitle === ga.name));
+              merged[existingIdx] = {
+                ...ga,
+                subTitle: keepLocalNote ? userSub : (ga.subTitle || userSub),
+                user_notes: keepLocalNote ? (localEntry.user_notes || userSub) : (ga.user_notes || localEntry.user_notes),
+                benefits: keepLocalNote && localEntry.benefits ? localEntry.benefits : (ga.benefits || localEntry.benefits)
+              };
             } else {
               merged.push(ga);
             }

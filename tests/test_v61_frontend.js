@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.33`), `index.html missing ./${s}?v=6.33`);
+        assert(indexHtml.includes(`./${s}?v=6.34`), `index.html missing ./${s}?v=6.34`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.33'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.33'), 'index.html boot splash must display v6.33');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.33'), 'index.html Settings modal must display v6.33');
+      assert(indexHtml.includes('./css/styles.css?v=6.34'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.34'), 'index.html boot splash must display v6.34');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.34'), 'index.html Settings modal must display v6.34');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.33-20261210');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.34-20261210');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.33-20261210');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.34-20261210');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4772,6 +4772,95 @@ async function runAllTests() {
       app.localStorage.clear();
       app.eval('recentActivitiesData = [];');
       console.log('PASS [49] v6.33 KB Flow Annotation TDZ Fix & Finish Workout Auto-Save for Round-Marker-Only Sessions');
+    }
+
+    // [50] v6.34 Exercise-Accurate Workout Breakdowns Across All Workout Types (No Generic Hallucinated Moves/Muscles)
+    {
+      const app = createAppHarness();
+      app.localStorage.clear();
+
+      // 1. 2H KB Flow Skyline (even with stale generic HIIT benefits attached): lists actual Skyline moves only,
+      //    never rows/cleans/halos or Slow-Twitch Oxidative Fibers
+      const egmSkyline = app.ctx.getEgmWorkoutBreakdown({
+        id: 'sky_34',
+        name: 'Hiit',
+        subTitle: '2H KB Flow Skyline (20kg, 20m, strict 1m rest) — R6+: 4 tricep ext, no OH holds',
+        calories: 301,
+        avgHr: 135,
+        maxHr: 161,
+        benefits: { muscles_worked: 'Cardiovascular Myocardium, Slow-Twitch Oxidative Fibers, Core Stabilizers' }
+      }, true, null);
+      const skyTxt = `${egmSkyline.primaryTakeaway} ${egmSkyline.achievements.join(' ')} ${egmSkyline.stressors.join(' ')} ${egmSkyline.recoveryProtocol.join(' ')}`;
+      assert(skyTxt.includes('Two-Hand Swings') && skyTxt.includes('Crush-Grip Overhead Press') && skyTxt.includes('Goblet Squats') && skyTxt.includes('Overhead Tricep Extensions'), `Skyline missing actual catalog moves: ${skyTxt}`);
+      assert.strictEqual(/\bcleans\b|\bhalos\b/i.test(skyTxt), false, `Skyline must NOT fabricate cleans or halos: ${skyTxt}`);
+      assert.strictEqual(skyTxt.includes('Slow-Twitch Oxidative Fibers'), false, `Skyline must NOT keep stale generic cardio muscles: ${skyTxt}`);
+      assert(skyTxt.includes('Anterior &amp; Lateral Deltoids') && skyTxt.includes('Triceps Brachii') && skyTxt.includes('Quadriceps'), `Skyline missing actual muscles: ${skyTxt}`);
+
+      // 2. 2H Gladiator Posterior & Trunk Flow: no overhead press / bench / cleans
+      const egmGlad = app.ctx.getEgmWorkoutBreakdown({
+        id: 'glad_34',
+        name: 'Cardio',
+        subTitle: '2H Gladiator Posterior & Trunk Flow',
+        calories: 340,
+        avgHr: 138,
+        maxHr: 160
+      }, true, null);
+      const gladTxt = `${egmGlad.achievements.join(' ')} ${egmGlad.stressors.join(' ')}`;
+      assert(gladTxt.includes('Slow KB RDLs') && gladTxt.includes('Goblet Kang Squats'), `Gladiator missing actual moves: ${gladTxt}`);
+      assert.strictEqual(/\bcleans\b|overhead press|pectoralis/i.test(gladTxt), false, `Gladiator must NOT invent pressing/cleans: ${gladTxt}`);
+
+      // 3. Upper-Only Barbell Strength (Bench + Pendlay Row): names actual lifts, zero Hamstrings/Quads, lower body fresh
+      const egmUpper = app.ctx.getEgmWorkoutBreakdown(
+        { id: 'str_up_34', name: 'Strength', subTitle: 'Strength', calories: 290, avgHr: 112, maxHr: 142 },
+        true,
+        {
+          id: 'p_up_34',
+          title: 'Upper Body Push & Pull',
+          details: {
+            barbell_bench_press_1: { exercise_id: 'barbell_bench_press', logged: true, weight: 65, reps: 8 },
+            barbell_pendlay_row_1: { exercise_id: 'barbell_pendlay_row', logged: true, weight: 80, reps: 8 }
+          }
+        }
+      );
+      const upTxt = `${egmUpper.achievements.join(' ')} ${egmUpper.stressors.join(' ')} ${egmUpper.recoveryProtocol.join(' ')}`;
+      assert(upTxt.includes('Barbell Flat Bench Press') && upTxt.includes('Pendlay Row'), `Upper strength missing logged lifts: ${upTxt}`);
+      assert(upTxt.includes('Pectoralis Major/Minor') && upTxt.includes('Latissimus Dorsi'), `Upper strength missing upper muscles: ${upTxt}`);
+      assert.strictEqual(/hamstrings|quadriceps/i.test(egmUpper.achievements.join(' ')), false, `Upper-only strength must NOT claim hamstrings/quads: ${egmUpper.achievements.join(' ')}`);
+      assert(egmUpper.recoveryProtocol.join(' ').includes('Lower-body hinge/squat work or Zone 2 walking is fresh'), `Upper-only recovery should note fresh lower body: ${egmUpper.recoveryProtocol.join(' ')}`);
+
+      // 4. Lower-Only Barbell Strength (Squat + RDL): zero Pectoralis/Triceps, upper body fresh
+      const egmLower = app.ctx.getEgmWorkoutBreakdown(
+        { id: 'str_lo_34', name: 'Strength', subTitle: 'Strength', calories: 350, avgHr: 120, maxHr: 152 },
+        true,
+        {
+          id: 'p_lo_34',
+          title: 'Lower Body Strength',
+          details: {
+            barbell_squat_1: { exercise_id: 'barbell_squat', logged: true, weight: 100, reps: 8 },
+            barbell_rdl_1: { exercise_id: 'barbell_rdl', logged: true, weight: 75, reps: 8 }
+          }
+        }
+      );
+      const loAch = egmLower.achievements.join(' ');
+      assert(loAch.includes('Barbell Back Squat') && loAch.includes('Barbell Romanian Deadlift') && loAch.includes('Quadriceps') && loAch.includes('Hamstrings'), `Lower strength missing logged lifts/muscles: ${loAch}`);
+      assert.strictEqual(/pectoralis|triceps/i.test(loAch), false, `Lower-only strength must NOT claim chest/triceps: ${loAch}`);
+      assert(egmLower.recoveryProtocol.join(' ').includes('Upper-body push/pull'), `Lower-only recovery should note fresh upper body: ${egmLower.recoveryProtocol.join(' ')}`);
+
+      // 5. 10-Min Engine AMRAP (includes Push-Ups): must NOT falsely claim Upper Body Spared
+      const egmAmrap = app.ctx.getEgmWorkoutBreakdown({
+        id: 'amrap_34',
+        name: 'Cardio',
+        subTitle: '10-Min Engine AMRAP',
+        calories: 185,
+        avgHr: 148,
+        maxHr: 171
+      }, true, null);
+      const amrapTxt = `${egmAmrap.recoveryPill} ${egmAmrap.achievements.join(' ')} ${egmAmrap.stressors.join(' ')}`;
+      assert(amrapTxt.includes('Push-Ups') && amrapTxt.includes('Goblet Squats'), `AMRAP missing catalog moves: ${amrapTxt}`);
+      assert.strictEqual(amrapTxt.includes('Upper Body Spared'), false, `AMRAP with Push-Ups must NOT falsely say Upper Body Spared: ${amrapTxt}`);
+
+      app.localStorage.clear();
+      console.log('PASS [50] v6.34 Exercise-Accurate Workout Breakdowns Across All Workout Types');
     }
   } finally {
     app.cleanupTimers();
