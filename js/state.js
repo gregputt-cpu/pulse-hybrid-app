@@ -309,7 +309,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
-            timeoutMs: 4000,
+            timeoutMs: 12000,
             promptAuthOn401: false
           });
           if (!res || !res.ok) {
@@ -394,7 +394,7 @@
       try {
         const res = await pulseApiFetch('/api/preferences/state', {
           cache: 'no-store',
-          timeoutMs: 5000,
+          timeoutMs: 12000,
           promptAuthOn401: false
         });
         if (!res || !res.ok) return null;

@@ -1896,7 +1896,7 @@
       updateMndStatusBadgesUI(savedUser, Boolean(savedUser));
 
       try {
-        const res = await (typeof pulseApiFetch === 'function' ? pulseApiFetch : fetch)('/api/mnd/status', { timeoutMs: 2200, promptAuthOn401: false });
+        const res = await (typeof pulseApiFetch === 'function' ? pulseApiFetch : fetch)('/api/mnd/status', { timeoutMs: 12000, promptAuthOn401: false });
         if (!res || !res.ok) return;
         const data = await res.json();
 

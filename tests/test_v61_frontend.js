@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.34`), `index.html missing ./${s}?v=6.34`);
+        assert(indexHtml.includes(`./${s}?v=6.35`), `index.html missing ./${s}?v=6.35`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.34'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.34'), 'index.html boot splash must display v6.34');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.34'), 'index.html Settings modal must display v6.34');
+      assert(indexHtml.includes('./css/styles.css?v=6.35'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.35'), 'index.html boot splash must display v6.35');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.35'), 'index.html Settings modal must display v6.35');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.34-20261210');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.35-20261211');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.34-20261210');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.35-20261211');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4861,6 +4861,89 @@ async function runAllTests() {
 
       app.localStorage.clear();
       console.log('PASS [50] v6.34 Exercise-Accurate Workout Breakdowns Across All Workout Types');
+    }
+
+    // [51] v6.35 Sleep-Friendly Idle-Aware Polling & Automatic Post-Wake Refresh
+    {
+      const appSleep = createAppHarness();
+      try {
+        const fetchedUrls = [];
+        let liveCalls = 0;
+        let analyticsCalls = 0;
+        appSleep.setFetchHandler(async (url) => {
+          const u = String(url);
+          fetchedUrls.push(u);
+          if (u.includes('/api/live_state')) {
+            liveCalls++;
+            const wakeHdrVal = liveCalls === 1 ? '1' : '';
+            return makeMockResponse(
+              {
+                date: '2026-12-11',
+                garmin: { body_battery: liveCalls === 1 ? 45 : 78, sleep_score: 82 },
+                renpho: { weight_kg: 96.4 },
+                mynetdiary: { totals: { calories: 1200 } }
+              },
+              {
+                status: 200,
+                headers: {
+                  get(k) {
+                    const lk = String(k || '').toLowerCase();
+                    if (lk === 'x-pulse-wake-sync') return wakeHdrVal || null;
+                    if (lk === 'x-pulse-sleep-mode') return '1';
+                    return null;
+                  }
+                }
+              }
+            );
+          }
+          if (u.includes('/api/analytics/summary')) {
+            analyticsCalls++;
+            return makeMockResponse({ overreaching: { status: 'optimal', acwr: 1.05 } }, { status: 200 });
+          }
+          return makeMockResponse({ success: true }, { status: 200 });
+        });
+
+        appSleep.triggerWindowEvent('load');
+        await flushMicrotasks();
+        if (appSleep.ctx.window._pulseWakeFollowupTimer) {
+          appSleep.ctx.clearTimeout(appSleep.ctx.window._pulseWakeFollowupTimer);
+          appSleep.ctx.window._pulseWakeFollowupTimer = null;
+        }
+
+        // 1. Idle >5m must suppress periodic polling so Railway App Sleeping can put container to sleep
+        appSleep.ctx.window._pulseLastUserActivityMs = Date.now() - (6 * 60 * 1000);
+        appSleep.document.visibilityState = 'visible';
+        assert.strictEqual(appSleep.ctx.window._isPulseUserActiveForPolling(), false, 'Idle >5m must pause background polling');
+        const beforeIdleTick = fetchedUrls.filter((u) => u.includes('/api/live_state')).length;
+        const ranIdle = appSleep.ctx.window._pulseRunIdleAwarePollTick();
+        assert.strictEqual(ranIdle, false, 'Idle tick must not trigger /api/live_state');
+        assert.strictEqual(fetchedUrls.filter((u) => u.includes('/api/live_state')).length, beforeIdleTick);
+
+        // 2. Hidden tab must suppress periodic polling even when recently active
+        appSleep.ctx.window._pulseLastUserActivityMs = Date.now();
+        appSleep.document.visibilityState = 'hidden';
+        assert.strictEqual(appSleep.ctx.window._isPulseUserActiveForPolling(), false, 'Hidden tab must pause background polling');
+        assert.strictEqual(appSleep.ctx.window._pulseRunIdleAwarePollTick(), false);
+
+        // 3. Active + visible tab allows polling tick
+        appSleep.document.visibilityState = 'visible';
+        appSleep.ctx.window._pulseLastUserActivityMs = Date.now();
+        assert.strictEqual(appSleep.ctx.window._isPulseUserActiveForPolling(), true);
+
+        // 4. X-Pulse-Wake-Sync: 1 triggers exactly ONE automatic post-wake follow-up + analytics refresh
+        liveCalls = 0;
+        analyticsCalls = 0;
+        appSleep.ctx.window._pulseWakeFollowupDelayMs = 20;
+        await appSleep.ctx.loadLiveState({ silent: true });
+        assert.strictEqual(liveCalls, 1, 'Initial wake call should hit /api/live_state once');
+        await new Promise((r) => setTimeout(r, 90));
+        assert.strictEqual(liveCalls, 2, 'X-Pulse-Wake-Sync: 1 must trigger exactly one follow-up /api/live_state refresh');
+        assert(analyticsCalls >= 1, 'Post-wake follow-up must also refresh /api/analytics/summary');
+      } finally {
+        appSleep.localStorage.clear();
+        appSleep.cleanupTimers();
+      }
+      console.log('PASS [51] v6.35 Sleep-Friendly Idle-Aware Polling & Automatic Post-Wake Refresh');
     }
   } finally {
     app.cleanupTimers();

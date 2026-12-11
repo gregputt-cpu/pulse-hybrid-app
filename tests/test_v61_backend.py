@@ -1880,6 +1880,80 @@ def test_6_routes_analytics_and_idempotency() -> None:
     csv_text = raw_bk_c.decode("utf-8")
     assert "record_type,date,name_or_exercise" in csv_text
 
+    # 12. v6.35 Railway Free Plan Sleep-Friendly Mode & Debounced Wake Sync
+    orig_sf_env = os.environ.get("PULSE_SLEEP_FRIENDLY")
+    orig_rw_env = os.environ.get("RAILWAY_ENVIRONMENT")
+    orig_wake_ts = main._last_wake_sync_ts
+    orig_wake_running = main._wake_sync_running
+    try:
+        os.environ.pop("PULSE_SLEEP_FRIENDLY", None)
+        os.environ.pop("RAILWAY_ENVIRONMENT", None)
+        assert main._is_sleep_friendly_mode() is False, "Local dev without env flags should default to standard scheduler"
+
+        os.environ["RAILWAY_ENVIRONMENT"] = "production"
+        assert main._is_sleep_friendly_mode() is True, "Railway environment must default to sleep-friendly mode"
+
+        os.environ["PULSE_SLEEP_FRIENDLY"] = "0"
+        assert main._is_sleep_friendly_mode() is False, "Explicit PULSE_SLEEP_FRIENDLY=0 must override Railway default"
+
+        os.environ["PULSE_SLEEP_FRIENDLY"] = "1"
+        os.environ.pop("RAILWAY_ENVIRONMENT", None)
+        assert main._is_sleep_friendly_mode() is True
+
+        main._last_wake_sync_ts = 0.0
+        main._wake_sync_running = False
+        sync_started = threading.Event()
+        release_sync = threading.Event()
+        sync_calls = []
+
+        def _fake_wake_sync():
+            sync_calls.append(time.time())
+            sync_started.set()
+            release_sync.wait(timeout=3.0)
+
+        with patch.object(main, "run_scheduled_sync", side_effect=_fake_wake_sync):
+            # /api/health must report sleep_friendly=True and NEVER trigger wake sync
+            st_h, _, r_h = asgi_json("GET", "/api/health", auth=False)
+            assert st_h == 200 and r_h.get("sleep_friendly") is True, r_h
+            assert len(sync_calls) == 0, "/api/health must never trigger background wake sync"
+
+            # First /api/live_state triggers background wake sync and sets X-Pulse-Wake-Sync: 1
+            st_w1, hdr_w1, _ = asgi_request("GET", "/api/live_state", auth=True)
+            assert st_w1 == 200
+            assert hdr_w1.get("x-pulse-sleep-mode") == "1", hdr_w1
+            assert hdr_w1.get("x-pulse-wake-sync") == "1", hdr_w1
+            assert sync_started.wait(timeout=2.0), "Background wake sync thread did not start"
+
+            # Concurrent /api/live_state while running reports X-Pulse-Wake-Sync: running without spawning 2nd thread
+            st_w2, hdr_w2, _ = asgi_request("GET", "/api/live_state", auth=True)
+            assert st_w2 == 200
+            assert hdr_w2.get("x-pulse-wake-sync") == "running", hdr_w2
+            assert len(sync_calls) == 1, "Concurrent wake call must not duplicate sync thread"
+
+            release_sync.set()
+            deadline = time.time() + 2.0
+            while main._wake_sync_running and time.time() < deadline:
+                time.sleep(0.01)
+            assert main._wake_sync_running is False
+
+            # Immediate repeat within 300s debounce skips wake sync cleanly
+            st_w3, hdr_w3, _ = asgi_request("GET", "/api/live_state", auth=True)
+            assert st_w3 == 200
+            assert hdr_w3.get("x-pulse-sleep-mode") == "1", hdr_w3
+            assert "x-pulse-wake-sync" not in hdr_w3, f"Expected debounced skip, got {hdr_w3}"
+            assert len(sync_calls) == 1
+    finally:
+        main._last_wake_sync_ts = orig_wake_ts
+        main._wake_sync_running = orig_wake_running
+        if orig_sf_env is None:
+            os.environ.pop("PULSE_SLEEP_FRIENDLY", None)
+        else:
+            os.environ["PULSE_SLEEP_FRIENDLY"] = orig_sf_env
+        if orig_rw_env is None:
+            os.environ.pop("RAILWAY_ENVIRONMENT", None)
+        else:
+            os.environ["RAILWAY_ENVIRONMENT"] = orig_rw_env
+
     print("PASS [6] Routes, Analytics & Scoped Idempotency")
 
 

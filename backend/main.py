@@ -126,23 +126,76 @@ def _is_request_authenticated(request: Request) -> tuple[bool, bool]:
 
 scheduler = BackgroundScheduler()
 
+_WAKE_SYNC_MIN_INTERVAL_SEC = 300
+_wake_sync_lock = threading.Lock()
+_wake_sync_running = False
+_last_wake_sync_ts = 0.0
+
+
+def _is_sleep_friendly_mode() -> bool:
+    """When enabled (default on Railway), disable the continuous 5m APScheduler loop
+    so Railway App Sleeping can put the container to sleep after ~10m of idle time,
+    and instead trigger debounced non-blocking syncs when the app wakes/opens."""
+    raw = os.environ.get("PULSE_SLEEP_FRIENDLY", "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return bool(os.environ.get("RAILWAY_ENVIRONMENT"))
+
+
+def _run_wake_sync_worker() -> None:
+    global _wake_sync_running, _last_wake_sync_ts
+    try:
+        run_scheduled_sync()
+    except Exception as exc:
+        logger.warning(f"[WakeSync] Background wake sync error: {exc}")
+    finally:
+        with _wake_sync_lock:
+            _last_wake_sync_ts = time.time()
+            _wake_sync_running = False
+
+
+def maybe_trigger_wake_sync(min_interval_sec: int = _WAKE_SYNC_MIN_INTERVAL_SEC, force: bool = False) -> str:
+    """Trigger a non-blocking Garmin/MND/Renpho sync if stale and not already running.
+    Returns 'triggered', 'running', or 'skipped'."""
+    global _wake_sync_running, _last_wake_sync_ts
+    now_ts = time.time()
+    with _wake_sync_lock:
+        if _wake_sync_running:
+            return "running"
+        if not force and _last_wake_sync_ts and (now_ts - _last_wake_sync_ts) < max(0, int(min_interval_sec)):
+            return "skipped"
+        _wake_sync_running = True
+        _last_wake_sync_ts = now_ts
+    t = threading.Thread(target=_run_wake_sync_worker, name="pulse-wake-sync", daemon=True)
+    t.start()
+    logger.info("[WakeSync] Triggered non-blocking upstream sync (Garmin, MyNetDiary, Renpho).")
+    return "triggered"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
-    scheduler.add_job(
-        run_scheduled_sync,
-        "interval",
-        minutes=5,
-        id="pulse_periodic_sync",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=120,
-    )
-    if not scheduler.running:
-        scheduler.start()
-        logger.info("[Scheduler] BackgroundScheduler started via FastAPI lifespan.")
+    if _is_sleep_friendly_mode():
+        logger.info(
+            "[Scheduler] Sleep-friendly mode active (5m idle BackgroundScheduler disabled "
+            "for Railway App Sleeping; on-demand wake sync enabled on /api/live_state)."
+        )
+    else:
+        scheduler.add_job(
+            run_scheduled_sync,
+            "interval",
+            minutes=5,
+            id="pulse_periodic_sync",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=120,
+        )
+        if not scheduler.running:
+            scheduler.start()
+            logger.info("[Scheduler] BackgroundScheduler started via FastAPI lifespan.")
     try:
         yield
     finally:
@@ -166,6 +219,7 @@ app.add_middleware(
     allow_credentials=bool(_allowed_origins),
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+    expose_headers=["X-Pulse-Wake-Sync", "X-Pulse-Sleep-Mode"],
 )
 
 
@@ -469,7 +523,8 @@ def health():
     return {
         "status": "healthy",
         "timestamp": uk_now().isoformat(),
-        "state_loaded": os.path.exists(LIVE_STATE_PATH)
+        "state_loaded": os.path.exists(LIVE_STATE_PATH),
+        "sleep_friendly": _is_sleep_friendly_mode(),
     }
 
 
@@ -533,7 +588,14 @@ def auth_logout(response: Response):
 
 
 @app.get("/api/live_state")
-def get_live_state():
+def get_live_state(response: Response):
+    if _is_sleep_friendly_mode():
+        response.headers["X-Pulse-Sleep-Mode"] = "1"
+        wake_status = maybe_trigger_wake_sync()
+        if wake_status == "triggered":
+            response.headers["X-Pulse-Wake-Sync"] = "1"
+        elif wake_status == "running":
+            response.headers["X-Pulse-Wake-Sync"] = "running"
     return load_live_state()
 
 

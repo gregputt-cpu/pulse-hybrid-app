@@ -3801,7 +3801,7 @@ ${sugarNudgeHtml}
         const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
         const res = await fetcher('/api/analytics/summary', {
           cache: 'no-store',
-          timeoutMs: 6000,
+          timeoutMs: 15000,
           promptAuthOn401: false
         });
         if (!res || !res.ok) return window.PULSE_ANALYTICS_SUMMARY;
@@ -4582,15 +4582,42 @@ ${sugarNudgeHtml}
 
       try {
         let state = null;
+        let wakeSyncHdr = '';
         try {
           const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
           const res = await fetcher('/api/live_state', {
-            timeoutMs: 10000,
+            timeoutMs: 18000,
             cache: 'no-store',
             promptAuthOn401: !silent
           });
-          if (res && res.ok) state = await res.json();
+          if (res && res.ok) {
+            if (res.headers && typeof res.headers.get === 'function') {
+              wakeSyncHdr = String(res.headers.get('X-Pulse-Wake-Sync') || '').trim().toLowerCase();
+            }
+            state = await res.json();
+          }
         } catch(apiErr) {}
+
+        const wakeAttempt = Number((options && options._wakeFollowupAttempt) || 0);
+        if (
+          (wakeSyncHdr === '1' || wakeSyncHdr === 'running') &&
+          !(options && options.skipWakeFollowup) &&
+          wakeAttempt < 2
+        ) {
+          if (window._pulseWakeFollowupTimer) {
+            clearTimeout(window._pulseWakeFollowupTimer);
+            window._pulseWakeFollowupTimer = null;
+          }
+          const delayMs = Number(window._pulseWakeFollowupDelayMs || 7500);
+          window._pulseWakeFollowupTimer = setTimeout(async () => {
+            window._pulseWakeFollowupTimer = null;
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            await loadLiveState({ silent: true, _wakeFollowupAttempt: wakeAttempt + 1 });
+            if (typeof fetchAnalyticsSummary === 'function') {
+              await fetchAnalyticsSummary(true);
+            }
+          }, delayMs);
+        }
 
         if (!state && typeof window.BAKED_LIVE_STATE !== 'undefined' && window.BAKED_LIVE_STATE) {
           state = window.BAKED_LIVE_STATE;
@@ -4745,7 +4772,16 @@ ${sugarNudgeHtml}
       }).catch(() => {});
       checkMndStatus();
 
-      // Backend APScheduler handles upstream Garmin/MND/Renpho sync; frontend polls read-only /api/live_state
+      // Sleep-friendly idle-aware polling: keep data fresh while actively interacting,
+      // then stop all background HTTP requests after 5m idle / hidden so Railway App Sleeping can sleep cleanly.
+      const _IDLE_POLL_CUTOFF_MS = 5 * 60 * 1000;
+      window._pulseLastUserActivityMs = Date.now();
+      window._isPulseUserActiveForPolling = () => {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return false;
+        const lastAct = Number(window._pulseLastUserActivityMs || 0);
+        return (Date.now() - lastAct) < _IDLE_POLL_CUTOFF_MS;
+      };
+
       const _pollLiveStateThrottled = () => {
         const nowMs = Date.now();
         if (nowMs - (window._lastLiveStatePollMs || 0) <= 60 * 1000) return;
@@ -4753,26 +4789,47 @@ ${sugarNudgeHtml}
         loadLiveState({ silent: true });
       };
 
-      setInterval(() => {
-        if (document.visibilityState === 'visible') {
+      const _markPulseUserActivity = () => {
+        const nowMs = Date.now();
+        const wasIdle = (nowMs - (window._pulseLastUserActivityMs || 0)) >= _IDLE_POLL_CUTOFF_MS;
+        window._pulseLastUserActivityMs = nowMs;
+        if (wasIdle && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+          _pollLiveStateThrottled();
+        }
+      };
+
+      ['pointerdown', 'keydown', 'touchstart', 'scroll'].forEach((evName) => {
+        window.addEventListener(evName, _markPulseUserActivity, { passive: true });
+      });
+
+      window._pulseRunIdleAwarePollTick = () => {
+        if (window._isPulseUserActiveForPolling()) {
           window._lastLiveStatePollMs = Date.now();
           loadLiveState({ silent: true });
+          return true;
         }
-      }, 2 * 60 * 1000);
+        return false;
+      };
 
       setInterval(() => {
-        if (typeof renderSyncFreshnessStrip === 'function') {
+        window._pulseRunIdleAwarePollTick();
+      }, 5 * 60 * 1000);
+
+      setInterval(() => {
+        if (document.visibilityState === 'visible' && typeof renderSyncFreshnessStrip === 'function') {
           renderSyncFreshnessStrip(null, window.BAKED_LIVE_STATE);
         }
       }, 60 * 1000);
 
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
+          window._pulseLastUserActivityMs = Date.now();
           _pollLiveStateThrottled();
         }
       });
 
       window.addEventListener('focus', () => {
+        window._pulseLastUserActivityMs = Date.now();
         _pollLiveStateThrottled();
       });
 
