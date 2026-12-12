@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.35`), `index.html missing ./${s}?v=6.35`);
+        assert(indexHtml.includes(`./${s}?v=6.36`), `index.html missing ./${s}?v=6.36`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.35'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.35'), 'index.html boot splash must display v6.35');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.35'), 'index.html Settings modal must display v6.35');
+      assert(indexHtml.includes('./css/styles.css?v=6.36'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.36'), 'index.html boot splash must display v6.36');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.36'), 'index.html Settings modal must display v6.36');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.35-20261211');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.36-20261212');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.35-20261211');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.36-20261212');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4944,6 +4944,101 @@ async function runAllTests() {
         appSleep.cleanupTimers();
       }
       console.log('PASS [51] v6.35 Sleep-Friendly Idle-Aware Polling & Automatic Post-Wake Refresh');
+    }
+
+    // [52] v6.36 Overall Coach Assessment Auto-Refreshes on Live Weight / BF% Drift
+    {
+      const appCoach = createAppHarness();
+      try {
+        const todayIso52 = appCoach.ctx.getLocalDateStr();
+        const staleMorningBrief = {
+          engine: 'deterministic',
+          window_days: 7,
+          generated_at: `${todayIso52}T08:06:17+00:00`,
+          headline: '96.15kg (16.8% BF) — 2.03kg fat left to 15.0% target',
+          status: { level: 'green', label: 'On Track', summary: 'Morning brief before scale sync.' },
+          actions: { keep: 'Protein strong', add: 'Oily fish', dial_back: 'Trim sugar' },
+          pillars: { food: 'Good', training: 'Good', recovery: 'Good', trajectory: '96.15kg' },
+          scale_context: { is_spike: false, explanation: '' },
+          highlights: ['Morning brief'],
+          next_week_focus: ['Stay consistent'],
+          metrics_snapshot: {
+            generated_date: todayIso52,
+            body: { weight_kg: 96.15, body_fat_pct: 16.8, bf_estimated: false }
+          }
+        };
+        const freshWeighInBrief = {
+          ...staleMorningBrief,
+          generated_at: `${todayIso52}T08:06:30+00:00`,
+          headline: '95.8kg (16.8% BF) — 2.02kg fat left to 15.0% target',
+          metrics_snapshot: {
+            generated_date: todayIso52,
+            body: { weight_kg: 95.8, body_fat_pct: 16.8, bf_estimated: false }
+          }
+        };
+
+        // 1. Helper detects same-day weight drift, BF% drift, and estimated->direct BIA upgrade
+        assert.strictEqual(
+          appCoach.ctx.window._isCoachReviewStaleForLiveState(staleMorningBrief, { renpho: { weight_kg: 96.15, body_fat_pct: 16.8, bf_estimated: false } }),
+          false,
+          'Matching same-day weight/BF must NOT be stale'
+        );
+        assert.strictEqual(
+          appCoach.ctx.window._isCoachReviewStaleForLiveState(staleMorningBrief, { renpho: { weight_kg: 95.8, body_fat_pct: 16.8, bf_estimated: false } }),
+          true,
+          'New weight (95.8 vs 96.15) on same day MUST mark cached coach review stale'
+        );
+        assert.strictEqual(
+          appCoach.ctx.window._isCoachReviewStaleForLiveState(staleMorningBrief, { renpho: { weight_kg: 96.15, body_fat_pct: 16.5, bf_estimated: false } }),
+          true,
+          'New body_fat_pct on same day MUST mark cached coach review stale'
+        );
+        assert.strictEqual(
+          appCoach.ctx.window._isCoachReviewStaleForLiveState(
+            { ...staleMorningBrief, metrics_snapshot: { generated_date: todayIso52, body: { weight_kg: 95.8, body_fat_pct: 16.5, bf_estimated: true } } },
+            { renpho: { weight_kg: 95.8, body_fat_pct: 16.5, bf_estimated: false, weight_source: 'renpho_direct_cloud' } }
+          ),
+          true,
+          'Upgrading estimated BF% to direct Renpho BIA MUST mark cached coach review stale'
+        );
+
+        // 2. Seed stale 96.15kg morning brief in localStorage, then applyLiveStateToDom with 95.8kg -> auto-fetches fresh brief once
+        appCoach.localStorage.setItem('pulse_weekly_coach_review', JSON.stringify(staleMorningBrief));
+        let coachGetCalls = 0;
+        appCoach.setFetchHandler(async (url) => {
+          const u = String(url);
+          if (u.includes('/api/coach/weekly-review')) {
+            coachGetCalls++;
+            return makeMockResponse({ success: true, window_days: 7, review: freshWeighInBrief }, { status: 200 });
+          }
+          return makeMockResponse({ success: true }, { status: 200 });
+        });
+
+        appCoach.ctx.renderTodayTrainingRecommendations();
+        appCoach.ctx.applyLiveStateToDom({
+          date: todayIso52,
+          garmin: { body_battery: 76, sleep_score: 85, training_readiness: 78, steps: 4000, active_calories: 200, today_activities: [], recent_activities: [] },
+          renpho: { weight_kg: 95.8, body_fat_pct: 16.8, lean_mass_kg: 79.71, bf_estimated: false, weight_source: 'renpho_direct_cloud' }
+        });
+        await flushMicrotasks();
+
+        assert.strictEqual(coachGetCalls, 1, `Expected 1 auto-refresh call on weight drift, got ${coachGetCalls}`);
+        const slotHtml52 = appCoach.document.getElementById('todayCoachAssessmentSlot').innerHTML;
+        assert(slotHtml52.includes('95.8kg (16.8% BF)'), `Overall Coach Assessment must auto-update to 95.8kg: ${slotHtml52}`);
+
+        // 3. Re-applying identical 95.8kg live state must NOT trigger duplicate fetch
+        appCoach.ctx.applyLiveStateToDom({
+          date: todayIso52,
+          garmin: { body_battery: 75, sleep_score: 85, training_readiness: 78, steps: 4200, active_calories: 210, today_activities: [], recent_activities: [] },
+          renpho: { weight_kg: 95.8, body_fat_pct: 16.8, lean_mass_kg: 79.71, bf_estimated: false, weight_source: 'renpho_direct_cloud' }
+        });
+        await flushMicrotasks();
+        assert.strictEqual(coachGetCalls, 1, 'Unchanged weight/BF must not re-fetch coach review');
+      } finally {
+        appCoach.localStorage.clear();
+        appCoach.cleanupTimers();
+      }
+      console.log('PASS [52] v6.36 Overall Coach Assessment Auto-Refreshes on Live Weight / BF% Drift');
     }
   } finally {
     app.cleanupTimers();

@@ -2321,10 +2321,15 @@ def get_diagnostics_history(limit: int = 10):
 @app.get("/api/coach/weekly-review")
 def get_weekly_coach_review(window_days: int = 7):
     win = coach_review._normalize_window_days(window_days)
+    cached = coach_review.get_cached_weekly_coach_review(db, window_days=win)
+    if cached is not None:
+        live_state = load_live_state()
+        if coach_review.is_cached_review_stale_for_state(cached, live_state):
+            cached = coach_review.generate_weekly_coach_review(live_state, db_module=db, window_days=win)
     return {
         "success": True,
         "window_days": win,
-        "review": coach_review.get_cached_weekly_coach_review(db, window_days=win),
+        "review": cached,
     }
 
 

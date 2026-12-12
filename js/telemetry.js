@@ -827,8 +827,10 @@
       }
 
       const fetcher = (typeof pulseApiFetch === 'function') ? pulseApiFetch : fetch;
-      // Best-effort Renpho cloud sync so clicking Sync always pulls latest weigh-in
-      fetcher('/api/renpho/sync', { method: 'POST', promptAuthOn401: false }).catch(() => {});
+      // Best-effort Renpho cloud sync so clicking Sync always pulls latest weigh-in & refreshes state if it finishes after Garmin
+      fetcher('/api/renpho/sync', { method: 'POST', timeoutMs: 18000, promptAuthOn401: false })
+        .then((r) => { if (r && r.ok) loadLiveState({ silent: true }); })
+        .catch(() => {});
 
       try {
         const res = await fetcher('/api/garmin/sync', {
@@ -3318,6 +3320,51 @@ ${sugarNudgeHtml}
     let _coachReviewInFlight = false;
     let _coachReviewHydrated = false;
     const _coachAutoGenAttempted = { 7: false, 14: false };
+    const _coachAutoRefreshSig = { 7: '', 14: '' };
+    const _coachAutoPostSig = { 7: '', 14: '' };
+
+    function _getLiveCoachBiometricsSig(stateOpt = null) {
+      const st = stateOpt || (typeof window !== 'undefined' ? window.BAKED_LIVE_STATE : null) || {};
+      const r = (st && typeof st.renpho === 'object' && st.renpho) ? st.renpho : {};
+      const a = (st && typeof st.athlete === 'object' && st.athlete) ? st.athlete : {};
+      const rawW = (r.weight_kg !== undefined && r.weight_kg !== null) ? r.weight_kg : (a.weight_kg ?? null);
+      const rawBf = (r.body_fat_pct !== undefined && r.body_fat_pct !== null) ? r.body_fat_pct : (a.body_fat_pct ?? null);
+      const liveW = (rawW !== null && rawW !== undefined && Number.isFinite(Number(rawW)) && Number(rawW) > 0)
+        ? Number(Number(rawW).toFixed(2))
+        : null;
+      const liveBf = (rawBf !== null && rawBf !== undefined && Number.isFinite(Number(rawBf)) && Number(rawBf) > 0)
+        ? Number(Number(rawBf).toFixed(1))
+        : null;
+      const liveEst = Boolean(r.bf_estimated || String(r.weight_source || r.source || '') === 'live_mynetdiary_weight');
+      return { liveW, liveBf, liveEst, sig: `${liveW ?? ''}|${liveBf ?? ''}|${liveEst ? 1 : 0}` };
+    }
+
+    function _isCoachReviewStaleForLiveState(review, stateOpt = null) {
+      if (!review || typeof review !== 'object') return true;
+      if (!review.actions || !review.pillars || !review.scale_context) return true;
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
+      const genDate = review.metrics_snapshot ? String(review.metrics_snapshot.generated_date || '').slice(0, 10) : '';
+      if (todayIso && genDate && genDate !== todayIso) return true;
+
+      const snapBody = (review.metrics_snapshot && typeof review.metrics_snapshot.body === 'object' && review.metrics_snapshot.body)
+        ? review.metrics_snapshot.body
+        : null;
+      if (!snapBody) return false;
+
+      const { liveW, liveBf, liveEst } = _getLiveCoachBiometricsSig(stateOpt);
+      const snapW = (snapBody.weight_kg !== null && snapBody.weight_kg !== undefined && Number.isFinite(Number(snapBody.weight_kg)))
+        ? Number(Number(snapBody.weight_kg).toFixed(2))
+        : null;
+      const snapBf = (snapBody.body_fat_pct !== null && snapBody.body_fat_pct !== undefined && Number.isFinite(Number(snapBody.body_fat_pct)))
+        ? Number(Number(snapBody.body_fat_pct).toFixed(1))
+        : null;
+      const snapEst = snapBody.bf_estimated;
+
+      if (liveW !== null && (snapW === null || Math.abs(liveW - snapW) >= 0.01)) return true;
+      if (liveBf !== null && (snapBf === null || Math.abs(liveBf - snapBf) >= 0.05)) return true;
+      if (snapEst !== undefined && snapEst !== null && Boolean(snapEst) !== liveEst) return true;
+      return false;
+    }
 
     function getCoachReviewWindow() {
       if (typeof window !== 'undefined' && (window._coachReviewWindow === 7 || window._coachReviewWindow === 14)) {
@@ -3518,9 +3565,7 @@ ${sugarNudgeHtml}
       try { localStorage.setItem(COACH_WINDOW_LS_KEY, String(win)); } catch (e) {}
       const cached = _readCachedWeeklyCoachReview(win);
       renderWeeklyCoachReviewCard(cached);
-      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
-      const genDate = cached && cached.metrics_snapshot ? cached.metrics_snapshot.generated_date : '';
-      if (!cached || !cached.actions || !cached.pillars || !cached.scale_context || (todayIso && genDate && genDate !== todayIso)) {
+      if (_isCoachReviewStaleForLiveState(cached, typeof window !== 'undefined' ? window.BAKED_LIVE_STATE : null)) {
         if (typeof generateWeeklyCoachReview === 'function') {
           try { generateWeeklyCoachReview(false, win); } catch (e) {}
         }
@@ -3572,14 +3617,14 @@ ${sugarNudgeHtml}
         const data = await res.json();
         let rev = data && data.review ? data.review : null;
 
-        // If GET returned empty/stale/legacy review and we haven't auto-generated this window yet, POST silently once
+        // If GET returned empty/stale/legacy review or live weight/BF drifted, POST silently once per biometric signature
         const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
-        const genDate = rev && rev.metrics_snapshot ? rev.metrics_snapshot.generated_date : '';
-        const needsFreshPost = !force && !_coachAutoGenAttempted[win] && (
-          !rev || !rev.actions || !rev.pillars || !rev.scale_context || (todayIso && genDate && genDate !== todayIso)
-        );
+        const liveStateCur = (typeof window !== 'undefined' ? window.BAKED_LIVE_STATE : null);
+        const curBioSig = `${todayIso}|${_getLiveCoachBiometricsSig(liveStateCur).sig}`;
+        const needsFreshPost = !force && _coachAutoPostSig[win] !== curBioSig && _isCoachReviewStaleForLiveState(rev, liveStateCur);
         if (needsFreshPost) {
           _coachAutoGenAttempted[win] = true;
+          _coachAutoPostSig[win] = curBioSig;
           try {
             const postRes = await fetcher('/api/coach/weekly-review', {
               method: 'POST',
@@ -3875,6 +3920,7 @@ ${sugarNudgeHtml}
       window.renderRecompSprintCard = renderRecompSprintCard;
       window.renderWeeklyCoachReviewCard = renderWeeklyCoachReviewCard;
       window.generateWeeklyCoachReview = generateWeeklyCoachReview;
+      window._isCoachReviewStaleForLiveState = _isCoachReviewStaleForLiveState;
       window.getCoachReviewWindow = getCoachReviewWindow;
       window.setCoachReviewWindow = setCoachReviewWindow;
       window.renderAdaptiveTdeeCard = renderAdaptiveTdeeCard;
@@ -4548,9 +4594,11 @@ ${sugarNudgeHtml}
       const _curWinCoach = (typeof getCoachReviewWindow === 'function') ? getCoachReviewWindow() : 7;
       const _cachedCoach = _readCachedWeeklyCoachReview(_curWinCoach);
       const _todayCoachIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
-      const _cachedGenDate = _cachedCoach && _cachedCoach.metrics_snapshot ? _cachedCoach.metrics_snapshot.generated_date : '';
-      if (!_coachReviewHydrated && (!_cachedCoach || !_cachedCoach.actions || !_cachedCoach.pillars || !_cachedCoach.scale_context || (_todayCoachIso && _cachedGenDate !== _todayCoachIso)) && typeof generateWeeklyCoachReview === 'function') {
+      const _coachBioSig = `${_todayCoachIso}|${_getLiveCoachBiometricsSig(state).sig}`;
+      const _coachNeedsRefresh = _isCoachReviewStaleForLiveState(_cachedCoach, state);
+      if (!_coachReviewInFlight && _coachNeedsRefresh && _coachAutoRefreshSig[_curWinCoach] !== _coachBioSig && typeof generateWeeklyCoachReview === 'function') {
         _coachReviewHydrated = true;
+        _coachAutoRefreshSig[_curWinCoach] = _coachBioSig;
         try { generateWeeklyCoachReview(false, _curWinCoach); } catch (e) {}
       }
       try { fetchAnalyticsSummary(false); } catch (e) { console.warn('[Telemetry] fetchAnalyticsSummary notice:', e); }
@@ -5068,7 +5116,7 @@ ${sugarNudgeHtml}
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(scalePayload),
-            timeoutMs: 5000
+            timeoutMs: 12000
           });
           if (!res || !res.ok) {
             const shouldQueue = (typeof _shouldQueueOfflineResponse === 'function')

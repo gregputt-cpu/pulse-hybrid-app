@@ -1138,6 +1138,47 @@ def generate_weekly_coach_review(
     return review
 
 
+def is_cached_review_stale_for_state(
+    review: Optional[Dict[str, Any]],
+    state: Optional[Dict[str, Any]],
+) -> bool:
+    """Return True if a cached coach review no longer matches today's date or live
+    scale biometrics (weight, body fat %, or estimated-vs-direct BIA status)."""
+    if not isinstance(review, dict) or not isinstance(state, dict):
+        return False
+    snap = review.get("metrics_snapshot")
+    if not isinstance(snap, dict):
+        return False
+    gen_date = str(snap.get("generated_date") or "").strip()[:10]
+    if gen_date and gen_date != uk_now().date().isoformat():
+        return True
+
+    snap_body = snap.get("body")
+    if not isinstance(snap_body, dict):
+        return False
+
+    renpho = state.get("renpho") if isinstance(state.get("renpho"), dict) else {}
+    athlete = state.get("athlete") if isinstance(state.get("athlete"), dict) else {}
+    live_w = analytics_service._finite_float(renpho.get("weight_kg") or athlete.get("weight_kg"))
+    live_bf = analytics_service._finite_float(renpho.get("body_fat_pct") or athlete.get("body_fat_pct"))
+    live_est = bool(
+        renpho.get("bf_estimated")
+        or str(renpho.get("weight_source") or renpho.get("source") or "") == "live_mynetdiary_weight"
+    )
+
+    snap_w = analytics_service._finite_float(snap_body.get("weight_kg"))
+    snap_bf = analytics_service._finite_float(snap_body.get("body_fat_pct"))
+    snap_est = snap_body.get("bf_estimated")
+
+    if live_w is not None and (snap_w is None or abs(round(live_w, 2) - round(snap_w, 2)) >= 0.01):
+        return True
+    if live_bf is not None and (snap_bf is None or abs(round(live_bf, 1) - round(snap_bf, 1)) >= 0.05):
+        return True
+    if snap_est is not None and bool(snap_est) != live_est:
+        return True
+    return False
+
+
 def get_cached_weekly_coach_review(
     db_module: Any = db,
     window_days: int = 7,

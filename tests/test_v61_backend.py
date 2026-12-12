@@ -1954,6 +1954,39 @@ def test_6_routes_analytics_and_idempotency() -> None:
         else:
             os.environ["RAILWAY_ENVIRONMENT"] = orig_rw_env
 
+    # 13. v6.36 Auto-invalidate & regenerate cached Coach Assessment when live weight/BF% updates on same day
+    st_w_old = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    st_w_old["renpho"] = {
+        "weight_kg": 96.15,
+        "body_fat_pct": 16.8,
+        "lean_mass_kg": 80.0,
+        "target_weight_at_15pct": 94.12,
+        "fat_to_lose_kg": 2.03,
+        "bf_estimated": False,
+        "weight_source": "renpho_direct_cloud",
+        "last_synced": f"{uk_today_str()} 08:00:00",
+    }
+    state_store.save_live_state(st_w_old, str(ISOLATED_LIVE_STATE_PATH))
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+        st_c1, _, r_c1 = asgi_json("POST", "/api/coach/weekly-review", json_body={"window_days": 7})
+        assert st_c1 == 200 and "96.15kg" in r_c1["review"]["headline"], r_c1
+        assert coach_review.is_cached_review_stale_for_state(r_c1["review"], st_w_old) is False
+
+        # Same-day Renpho weigh-in arrives (95.8kg) -> GET /api/coach/weekly-review auto-regenerates with 95.8kg
+        st_w_new = json.loads(json.dumps(st_w_old))
+        st_w_new["renpho"]["weight_kg"] = 95.8
+        st_w_new["renpho"]["lean_mass_kg"] = 79.71
+        st_w_new["renpho"]["target_weight_at_15pct"] = 93.78
+        st_w_new["renpho"]["fat_to_lose_kg"] = 2.02
+        state_store.save_live_state(st_w_new, str(ISOLATED_LIVE_STATE_PATH))
+
+        assert coach_review.is_cached_review_stale_for_state(r_c1["review"], st_w_new) is True
+        st_c2, _, r_c2 = asgi_json("GET", "/api/coach/weekly-review?window_days=7")
+        assert st_c2 == 200 and r_c2["review"] is not None
+        assert "95.8kg" in r_c2["review"]["headline"], f"Expected auto-regenerated 95.8kg headline, got {r_c2['review']['headline']}"
+        assert r_c2["review"]["metrics_snapshot"]["body"]["weight_kg"] == 95.8
+        assert coach_review.is_cached_review_stale_for_state(r_c2["review"], st_w_new) is False
+
     print("PASS [6] Routes, Analytics & Scoped Idempotency")
 
 
