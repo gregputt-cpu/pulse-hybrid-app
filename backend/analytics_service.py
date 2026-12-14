@@ -2,7 +2,7 @@ import json
 import math
 import uuid
 from contextlib import closing
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import db
@@ -183,6 +183,35 @@ def compute_sync_freshness(
     garmin_ts = garmin_obj.get("oauth_last_synced") or garmin_obj.get("last_synced")
     garmin_entry = _entry(garmin_ts, 180)
     garmin_entry["mode"] = garmin_obj.get("garmin_sync_mode") or garmin_obj.get("source")
+    raw_watch_ts = garmin_obj.get("watch_last_synced") or (
+        (garmin_obj.get("body_battery_debug") or {}).get("summary_last_sync_gmt")
+        if isinstance(garmin_obj.get("body_battery_debug"), dict)
+        else None
+    )
+    watch_dt = None
+    if raw_watch_ts:
+        s_w = str(raw_watch_ts).strip()
+        try:
+            if s_w.endswith("Z"):
+                watch_dt = datetime.fromisoformat(s_w[:-1] + "+00:00").astimezone(UK_TZ)
+            elif "+" in s_w[10:] or "-" in s_w[10:]:
+                watch_dt = datetime.fromisoformat(s_w).astimezone(UK_TZ)
+            else:
+                # Garmin summary_last_sync_gmt is naive GMT/UTC
+                watch_dt = datetime.fromisoformat(s_w).replace(tzinfo=timezone.utc).astimezone(UK_TZ)
+        except Exception:
+            watch_dt = parse_uk_datetime(s_w)
+    if watch_dt is not None:
+        watch_age_min = max(0, int((now - watch_dt).total_seconds() // 60))
+        poll_age_min = garmin_entry.get("age_minutes")
+        watch_lag = (watch_age_min - poll_age_min) if poll_age_min is not None else watch_age_min
+        garmin_entry["watch_last_synced"] = watch_dt.isoformat()
+        garmin_entry["watch_age_minutes"] = watch_age_min
+        garmin_entry["watch_stale"] = bool(watch_age_min > 45 and watch_lag > 30)
+    else:
+        garmin_entry["watch_last_synced"] = None
+        garmin_entry["watch_age_minutes"] = None
+        garmin_entry["watch_stale"] = False
 
     renpho_obj = state.get("renpho") if isinstance(state.get("renpho"), dict) else {}
     poll_ts = renpho_obj.get("last_checked")

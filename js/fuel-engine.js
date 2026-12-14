@@ -651,6 +651,11 @@ ${removalHtml}
       window.clearPlateauEatLessLever = clearPlateauEatLessLever;
       window.renderFuelPlateauTrimBanner = renderFuelPlateauTrimBanner;
       window.renderFuelPlanPlateauCutCard = renderFuelPlanPlateauCutCard;
+      window.evaluateCanIEatThisMeal = evaluateCanIEatThisMeal;
+      window.renderFuelMealCheckerCard = renderFuelMealCheckerCard;
+      window.selectStapleForMealCheck = selectStapleForMealCheck;
+      window.checkCanIEatThisMeal = checkCanIEatThisMeal;
+      window.logCheckedMealToFuel = logCheckedMealToFuel;
     }
 
     // ==================== MYNETDIARY ENGINE & MACRO BREAKDOWN ====================
@@ -828,6 +833,7 @@ ${removalHtml}
 
       // 7.6. Evening Macro & Protein Gap Closer
       renderMacroGapCloser(totalBudget, cals, pTarget, prot);
+      renderFuelMealCheckerCard();
       _captureLocalMndFoods(myNetDiaryData.meals || {});
       renderEveningMndCloseoutCard(
         totalBudget,
@@ -2758,6 +2764,301 @@ ${removalHtml}
       window.logMacroGapCombo = logMacroGapCombo;
     }
 
+    // ==================== "CAN I EAT THIS?" MEAL CHECKER & REAL STAPLE CLOSE-OUT ====================
+    let _lastCheckedMealState = null;
+
+    function _getRealMndStaplesForChecker() {
+      const freq = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY && Array.isArray(window.PULSE_ANALYTICS_SUMMARY.frequent_mnd_foods))
+        ? window.PULSE_ANALYTICS_SUMMARY.frequent_mnd_foods
+        : [];
+      const seen = new Set();
+      const items = [];
+      for (const f of freq) {
+        if (!f || !f.name) continue;
+        const key = String(f.name).trim().toLowerCase();
+        if (!key || seen.has(key)) continue;
+        const cals = Math.round(Number(f.cals || f.calories || 0));
+        if (cals <= 20) continue;
+        seen.add(key);
+        items.push({
+          name: String(f.name).trim(),
+          cals,
+          p: Math.round(Number(f.p ?? f.protein ?? 0)),
+          c: Math.round(Number(f.c ?? f.carbs ?? 0)),
+          f: Math.round(Number(f.f ?? f.fat ?? 0)),
+          sugar: Number(f.sugar || 0),
+          count: Number(f.count || 1)
+        });
+      }
+      if (items.length === 0 && typeof myNetDiaryData !== 'undefined' && myNetDiaryData && myNetDiaryData.meals) {
+        ['breakfast', 'lunch', 'dinner', 'snacks'].forEach((slot) => {
+          const arr = (myNetDiaryData.meals[slot] && Array.isArray(myNetDiaryData.meals[slot].items)) ? myNetDiaryData.meals[slot].items : [];
+          arr.forEach((it) => {
+            if (!it || !it.name) return;
+            const key = String(it.name).trim().toLowerCase();
+            const cals = Math.round(Number(it.cals || 0));
+            if (!key || seen.has(key) || cals <= 20) return;
+            seen.add(key);
+            items.push({
+              name: String(it.name).trim(),
+              cals,
+              p: Math.round(Number(it.p || 0)),
+              c: Math.round(Number(it.c || 0)),
+              f: Math.round(Number(it.f || 0)),
+              sugar: Number(it.sugar || 0),
+              count: 1
+            });
+          });
+        });
+      }
+      return items.slice(0, 8);
+    }
+
+    function evaluateCanIEatThisMeal(mealInput = {}) {
+      const name = String(mealInput.name || 'Planned Meal').trim() || 'Planned Meal';
+      const cals = Math.max(0, Math.round(Number(mealInput.calories ?? mealInput.cals) || 0));
+      const p = Math.max(0, Math.round(Number(mealInput.protein ?? mealInput.p) || 0));
+      const c = Math.max(0, Math.round(Number(mealInput.carbs ?? mealInput.c) || 0));
+      const f = Math.max(0, Math.round(Number(mealInput.fat ?? mealInput.f) || 0));
+      const sodiumMg = Math.max(0, Math.round(Number(mealInput.sodium_mg ?? mealInput.sodium) || 0));
+      const isSalty = Boolean(mealInput.isSalty);
+
+      const totalBudget = getCanonicalDailyCalorieTarget();
+      const consumedCals = Number((typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.totals?.calories) || 0);
+      const consumedProt = Number((typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.totals?.protein) || 0);
+      const pTarget = Number((typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.targets?.protein) || athleteProteinAnchor || 200);
+      const protRemBefore = Math.max(0, pTarget - consumedProt);
+      const afterCals = consumedCals + cals;
+      const todayNet = Math.round(afterCals - totalBudget);
+
+      const rolling = computeClientRollingFuelLedger(afterCals, totalBudget);
+      const fitsToday = todayNet <= 50;
+      const fits48h = Boolean(rolling.hasYesterday && rolling.net48h !== null && rolling.net48h <= 150);
+      const fits7d = Boolean(rolling.days7d >= 3 && rolling.net7d <= 250);
+      const fitsRolling = fits48h || fits7d;
+
+      let level = 'red';
+      let label = 'Over Budget';
+      let summary = '';
+      if (fitsToday) {
+        level = 'green';
+        label = 'Green Light';
+        const leftAfter = Math.max(0, totalBudget - afterCals);
+        summary = `Fits cleanly inside today's target (${leftAfter > 0 ? `${leftAfter.toLocaleString()} kcal runway left` : 'right on target'}).`;
+      } else if (fitsRolling && todayNet <= 300) {
+        level = 'green';
+        label = 'Rolling Green Light';
+        const rollPart = fits48h
+          ? `48h net ${rolling.net48h > 0 ? '+' : ''}${rolling.net48h} kcal`
+          : `7d net ${rolling.net7d > 0 ? '+' : ''}${rolling.net7d} kcal`;
+        summary = `+${todayNet} kcal today, but your ${rollPart} stays cleanly on track.`;
+      } else if (todayNet <= 300 || fitsRolling) {
+        level = 'amber';
+        label = 'Borderline • Trim Portion';
+        summary = `Pushes today +${todayNet.toLocaleString()} kcal over target — a 2/3 portion keeps your deficit tighter.`;
+      } else {
+        level = 'red';
+        label = 'Over Budget';
+        summary = `Pushes today +${todayNet.toLocaleString()} kcal over target${rolling.hasYesterday && rolling.net48h !== null ? ` (48h net ${rolling.net48h > 0 ? '+' : ''}${rolling.net48h} kcal)` : ''}.`;
+      }
+
+      const starchyNameRx = /\b(pasta|ravioli|tortellini|noodle|pizza|lasagn|risotto|curry|takeaway|ramen|chinese|bread|bagel|wrap|chips|fries|burger)\b/i;
+      const waterSpikeRisk = Boolean(c >= 55 || sodiumMg >= 800 || isSalty || starchyNameRx.test(name));
+      const spikeDrivers = [];
+      if (c >= 55) spikeDrivers.push(`${c}g carbs`);
+      if (sodiumMg >= 800 || isSalty) spikeDrivers.push(sodiumMg >= 800 ? `${sodiumMg}mg sodium` : 'high-sodium/rich sauce');
+      if (starchyNameRx.test(name) && !spikeDrivers.length) spikeDrivers.push('refined/starchy carbs');
+      const spikeNote = waterSpikeRisk
+        ? `Expect a temporary +0.5–1.2 kg water/glycogen bump on tomorrow's scale (${spikeDrivers.join(' + ')}) — flushes in 24–48h, not fat gain.`
+        : '';
+
+      let swapNote = '';
+      if (protRemBefore >= 20 && p < 18 && cals >= 200) {
+        swapNote = `You still have ${protRemBefore}g protein left — pair with Greek yogurt or whey, or swap half the portion for lean protein.`;
+      } else if (level !== 'green' && c >= 45 && f >= 14) {
+        swapNote = 'Higher carb + fat combo — swapping for oats/rice + lean protein or halving the portion keeps recovery cleaner.';
+      }
+
+      return {
+        meal: { name, cals, p, c, f, sodium_mg: sodiumMg, isSalty },
+        level,
+        label,
+        summary,
+        todayNet,
+        afterCals,
+        totalBudget,
+        rolling,
+        waterSpikeRisk,
+        spikeNote,
+        swapNote
+      };
+    }
+
+    function _renderMealCheckerVerdict(result) {
+      const slot = typeof document !== 'undefined' ? document.getElementById('mealCheckerVerdictSlot') : null;
+      if (!slot) return;
+      if (!result) {
+        slot.innerHTML = '';
+        return;
+      }
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+      const palette = result.level === 'green'
+        ? { color: '#34d399', bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.4)' }
+        : (result.level === 'amber'
+          ? { color: '#fbbf24', bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.4)' }
+          : { color: '#fca5a5', bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.4)' });
+
+      slot.innerHTML = `
+<div style="margin-top:9px; padding:9px 10px; border-radius:9px; background:${palette.bg}; border:1px solid ${palette.border};">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+<strong style="font-size:12px; color:${palette.color};">${esc(result.label)} • ${esc(result.meal.name)}</strong>
+<span style="font-size:10.5px; font-weight:800; color:#fff; font-family:var(--font-mono);">${result.meal.cals} kcal • ${result.meal.p}P / ${result.meal.c}C / ${result.meal.f}F</span>
+</div>
+<div style="font-size:11.5px; color:#e2e8f0; margin-top:5px; line-height:1.4;">${esc(result.summary)}</div>
+${result.spikeNote ? `<div style="margin-top:6px; padding:6px 8px; border-radius:6px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.32); font-size:11px; color:#e0f2fe; line-height:1.35;"><strong style="color:#38bdf8;">💧 Scale Forecast:</strong> ${esc(result.spikeNote)}</div>` : ''}
+${result.swapNote ? `<div style="margin-top:5px; font-size:11px; color:#fde68a; line-height:1.35;"><strong>💡 Tip:</strong> ${esc(result.swapNote)}</div>` : ''}
+<button type="button" id="btnLogCheckedMeal" onclick="logCheckedMealToFuel()" style="margin-top:8px; width:100%; padding:7px 10px; border-radius:7px; border:none; background:var(--primary); color:#000; font-size:11.5px; font-weight:900; cursor:pointer;">+ Log This Meal (${result.meal.cals} kcal)</button>
+</div>
+      `;
+    }
+
+    function checkCanIEatThisMeal(overrideMeal = null) {
+      const meal = overrideMeal || {
+        name: (document.getElementById('mealCheckName')?.value || '').trim() || 'Planned Meal',
+        calories: Number(document.getElementById('mealCheckCals')?.value || 0),
+        protein: Number(document.getElementById('mealCheckProt')?.value || 0),
+        carbs: Number(document.getElementById('mealCheckCarbs')?.value || 0),
+        fat: Number(document.getElementById('mealCheckFat')?.value || 0),
+        isSalty: Boolean(document.getElementById('mealCheckSalty')?.checked)
+      };
+      if (!meal.calories && !meal.cals) {
+        if (typeof showToast === 'function') showToast('Enter calories (or tap a staple chip) to check a meal');
+        return null;
+      }
+      const res = evaluateCanIEatThisMeal(meal);
+      _lastCheckedMealState = res;
+      _renderMealCheckerVerdict(res);
+      return res;
+    }
+
+    function selectStapleForMealCheck(idx) {
+      const staples = _getRealMndStaplesForChecker();
+      const it = staples[Number(idx)];
+      if (!it) return null;
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+      setVal('mealCheckName', it.name);
+      setVal('mealCheckCals', it.cals);
+      setVal('mealCheckProt', it.p);
+      setVal('mealCheckCarbs', it.c);
+      setVal('mealCheckFat', it.f);
+      return checkCanIEatThisMeal({ name: it.name, calories: it.cals, protein: it.p, carbs: it.c, fat: it.f, isSalty: false });
+    }
+
+    function logCheckedMealToFuel() {
+      if (!_lastCheckedMealState || !_lastCheckedMealState.meal) return false;
+      const m = _lastCheckedMealState.meal;
+      const mealItem = {
+        name: m.name,
+        cals: m.cals,
+        p: m.p,
+        c: m.c,
+        f: m.f,
+        fiber: 0,
+        sugar: 0,
+        source: 'app_meal_checker'
+      };
+      if (typeof myNetDiaryData !== 'undefined' && myNetDiaryData && myNetDiaryData.meals && myNetDiaryData.meals.snacks) {
+        myNetDiaryData.meals.snacks.items.push(mealItem);
+        myNetDiaryData.meals.snacks.cals = (myNetDiaryData.meals.snacks.cals || 0) + m.cals;
+        myNetDiaryData.meals.snacks.p = (myNetDiaryData.meals.snacks.p || 0) + m.p;
+        myNetDiaryData.meals.snacks.c = (myNetDiaryData.meals.snacks.c || 0) + m.c;
+        myNetDiaryData.meals.snacks.f = (myNetDiaryData.meals.snacks.f || 0) + m.f;
+        myNetDiaryData.totals.calories = (myNetDiaryData.totals.calories || 0) + m.cals;
+        myNetDiaryData.totals.protein = (myNetDiaryData.totals.protein || 0) + m.p;
+        myNetDiaryData.totals.carbs = (myNetDiaryData.totals.carbs || 0) + m.c;
+        myNetDiaryData.totals.fat = (myNetDiaryData.totals.fat || 0) + m.f;
+        if (typeof persistMndToLocalStorage === 'function') persistMndToLocalStorage();
+        if (typeof _syncMndManualToBackend === 'function') {
+          _syncMndManualToBackend('snacks', mealItem);
+        }
+        renderMyNetDiaryEngine();
+        if (typeof showToast === 'function') showToast(`✓ Logged ${m.name} (+${m.cals} kcal)`);
+        if (typeof beep === 'function') beep(820, 0.08);
+        return true;
+      }
+      return false;
+    }
+
+    function renderFuelMealCheckerCard() {
+      const card = typeof document !== 'undefined' ? document.getElementById('fuelMealCheckerCard') : null;
+      if (!card) return;
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+      const totalBudget = getCanonicalDailyCalorieTarget();
+      const consumedCals = Number((typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.totals?.calories) || 0);
+      const remCals = Math.round(totalBudget - consumedCals);
+      const staples = _getRealMndStaplesForChecker();
+
+      // Preserve any in-progress typed values across re-renders
+      const prevName = document.getElementById('mealCheckName')?.value ?? (_lastCheckedMealState?.meal?.name || '');
+      const prevCals = document.getElementById('mealCheckCals')?.value ?? (_lastCheckedMealState?.meal?.cals || '');
+      const prevProt = document.getElementById('mealCheckProt')?.value ?? (_lastCheckedMealState?.meal?.p || '');
+      const prevCarbs = document.getElementById('mealCheckCarbs')?.value ?? (_lastCheckedMealState?.meal?.c || '');
+      const prevFat = document.getElementById('mealCheckFat')?.value ?? (_lastCheckedMealState?.meal?.f || '');
+      const prevSalty = Boolean(document.getElementById('mealCheckSalty')?.checked ?? _lastCheckedMealState?.meal?.isSalty);
+
+      const stapleChipsHtml = staples.length > 0
+        ? `<div style="margin-top:8px;">
+<div style="font-size:10px; font-weight:800; color:var(--text-muted); text-transform:uppercase; margin-bottom:4px;">★ Your MyNetDiary Staples (1-Tap Test):</div>
+<div style="display:flex; flex-wrap:wrap; gap:5px;">
+${staples.slice(0, 6).map((st, idx) => `<button type="button" onclick="selectStapleForMealCheck(${idx})" style="padding:4px 8px; border-radius:6px; border:1px solid rgba(0,229,255,0.28); background:rgba(0,229,255,0.08); color:#e0f2fe; font-size:10.5px; font-weight:700; cursor:pointer;">${esc(st.name.slice(0, 26))} (${st.cals})</button>`).join('')}
+</div>
+</div>`
+        : '';
+
+      const runwayBadge = remCals >= 0
+        ? `${remCals.toLocaleString()} kcal left`
+        : `+${Math.abs(remCals).toLocaleString()} over`;
+
+      const applyHtml = () => {
+        card.innerHTML = `
+<details class="card" data-details-key="fuel_meal_checker" style="padding:11px 13px; border:1px solid rgba(0,229,255,0.26); background:var(--surface-card, #14161e); border-radius:12px;">
+<summary style="list-style:none; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+<strong style="font-size:12px; color:#fff;">🍽️ "Can I Eat This?" Meal Check</strong>
+<span style="font-size:10.5px; font-weight:800; color:${remCals >= 0 ? 'var(--primary)' : 'var(--amber)'}; font-family:var(--font-mono);">${esc(runwayBadge)} ▾</span>
+</summary>
+<div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.07);">
+<div style="font-size:11px; color:var(--text-secondary); line-height:1.4;">Check if a meal fits today &amp; your 48h/7d deficit — plus forecast any temporary overnight water bump.</div>
+${stapleChipsHtml}
+<div style="display:grid; grid-template-columns:1fr; gap:6px; margin-top:8px;">
+<input id="mealCheckName" type="text" placeholder="Food name (e.g. Spinach &amp; Ricotta Pasta)" value="${esc(prevName)}" style="width:100%; padding:7px 9px; border-radius:7px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:12px; box-sizing:border-box;" />
+<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:5px;">
+<input id="mealCheckCals" type="number" min="0" placeholder="kcal" value="${esc(prevCals)}" style="width:100%; padding:6px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; box-sizing:border-box;" />
+<input id="mealCheckProt" type="number" min="0" placeholder="P (g)" value="${esc(prevProt)}" style="width:100%; padding:6px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; box-sizing:border-box;" />
+<input id="mealCheckCarbs" type="number" min="0" placeholder="C (g)" value="${esc(prevCarbs)}" style="width:100%; padding:6px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; box-sizing:border-box;" />
+<input id="mealCheckFat" type="number" min="0" placeholder="F (g)" value="${esc(prevFat)}" style="width:100%; padding:6px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; box-sizing:border-box;" />
+</div>
+<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+<label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-secondary); cursor:pointer;">
+<input id="mealCheckSalty" type="checkbox" ${prevSalty ? 'checked' : ''} /> Salty / restaurant meal
+</label>
+<button type="button" id="btnCheckCanIEat" onclick="checkCanIEatThisMeal()" style="padding:7px 14px; border-radius:7px; border:none; background:var(--primary); color:#000; font-size:11.5px; font-weight:900; cursor:pointer;">Check Meal</button>
+</div>
+</div>
+<div id="mealCheckerVerdictSlot"></div>
+</div>
+</details>
+        `;
+      };
+      if (typeof _withPreservedDetails === 'function') {
+        _withPreservedDetails(applyHtml);
+      } else {
+        applyHtml();
+      }
+      if (_lastCheckedMealState) {
+        _renderMealCheckerVerdict(_lastCheckedMealState);
+      }
+    }
+
     function renderMacroGapCloser(totalBudget, cals, pTarget, prot) {
       const card = document.getElementById('macroGapCloserCard');
       if (!card) return;
@@ -3792,6 +4093,7 @@ ${days.map(d => {
       if (typeof window !== 'undefined') window._lastFlexRefeedStatus = flex;
       _updateFuelTodayFlexBanner(flex);
       renderFuelPlateauTrimBanner();
+      renderFuelMealCheckerCard();
       if (flex && flex.rolling_balance) {
         try {
           if (typeof updateRunwayUI === 'function') updateRunwayUI();

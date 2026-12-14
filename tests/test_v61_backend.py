@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import MagicMock, patch
@@ -2070,6 +2070,72 @@ def test_6_routes_analytics_and_idempotency() -> None:
     st_restored_37 = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
     assert st_restored_37["nutrition"]["calorie_target"] == base_cal_37
     assert st_restored_37["nutrition"]["plateau_trim"] is None
+
+    # 15. v6.39 Garmin Watch Upload Lag Freshness & Week-over-Week Coach Delta
+    now_utc_39 = datetime.now(timezone.utc)
+    now_uk_39 = uk_now()
+    stale_watch_gmt = (now_utc_39 - timedelta(hours=3, minutes=5)).strftime("%Y-%m-%dT%H:%M:%S.000")
+    fresh_watch_gmt = (now_utc_39 - timedelta(minutes=12)).strftime("%Y-%m-%dT%H:%M:%S.000")
+    st_watch_stale = {
+        "garmin": {
+            "last_synced": (now_uk_39 - timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S"),
+            "body_battery_debug": {"summary_last_sync_gmt": stale_watch_gmt},
+        }
+    }
+    sf_stale = analytics_service.compute_sync_freshness(st_watch_stale)
+    assert sf_stale["garmin"]["stale"] is False, f"Cloud poll 2m ago should not be cloud-stale: {sf_stale['garmin']}"
+    assert sf_stale["garmin"]["watch_stale"] is True, f"Watch upload 3h ago must set watch_stale=True: {sf_stale['garmin']}"
+    assert sf_stale["garmin"]["watch_age_minutes"] >= 180, sf_stale["garmin"]
+    assert sf_stale["garmin"]["watch_last_synced"] is not None
+
+    st_watch_fresh = {
+        "garmin": {
+            "last_synced": (now_uk_39 - timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S"),
+            "watch_last_synced": fresh_watch_gmt,
+        }
+    }
+    sf_fresh = analytics_service.compute_sync_freshness(st_watch_fresh)
+    assert sf_fresh["garmin"]["watch_stale"] is False, f"Watch upload 12m ago must not be watch_stale: {sf_fresh['garmin']}"
+    assert sf_fresh["garmin"]["watch_age_minutes"] <= 15, sf_fresh["garmin"]
+
+    # Week-over-week 7D vs prior 7D comparison in Overall Coach Assessment
+    today_d_39 = uk_now().date()
+    # Seed current week [today-6..today] vs previous week [today-13..today-7]
+    ts_cur_39 = int((uk_now() - timedelta(days=1)).timestamp())
+    ts_prev_39 = int((uk_now() - timedelta(days=9)).timestamp())
+    db.upsert_renpho_measurements([
+        {"id": "wow_prev_1", "timeStamp": ts_prev_39, "weight": 97.2, "bodyfat": 17.1, "fatFreeWeight": 80.58},
+        {"id": "wow_cur_1", "timeStamp": ts_cur_39, "weight": 96.4, "bodyfat": 16.7, "fatFreeWeight": 80.30},
+    ])
+    db.upsert_daily_biometrics((today_d_39 - timedelta(days=1)).isoformat(), sleep_score=86, resting_hr=48, body_battery=82, body_battery_peak=88, training_readiness=80)
+    db.upsert_daily_biometrics((today_d_39 - timedelta(days=9)).isoformat(), sleep_score=74, resting_hr=51, body_battery=65, body_battery_peak=72, training_readiness=68)
+
+    st_wow = json.loads(json.dumps(st_restored_37))
+    st_wow["mnd_history"] = {
+        "window_days": 14,
+        "days": [
+            {"date": (today_d_39 - timedelta(days=1)).isoformat(), "calories": 2400, "protein_g": 230, "carbs_g": 220, "fat_g": 65, "sugar_g": 38, "items": []},
+            {"date": (today_d_39 - timedelta(days=2)).isoformat(), "calories": 2450, "protein_g": 220, "carbs_g": 230, "fat_g": 68, "sugar_g": 42, "items": []},
+            {"date": (today_d_39 - timedelta(days=9)).isoformat(), "calories": 2700, "protein_g": 190, "carbs_g": 290, "fat_g": 80, "sugar_g": 76, "items": []},
+            {"date": (today_d_39 - timedelta(days=10)).isoformat(), "calories": 2650, "protein_g": 200, "carbs_g": 270, "fat_g": 78, "sugar_g": 64, "items": []},
+        ],
+    }
+    st_wow["garmin"]["recent_activities"] = [
+        {"id": "wow_str_c1", "name": "Strength Training", "subTitle": "Barbell", "rawDate": f"{(today_d_39 - timedelta(days=1)).isoformat()} 08:00:00", "calories": 340, "durationMin": 45, "avgHr": 124, "maxHr": 152},
+        {"id": "wow_str_c2", "name": "Strength Training", "subTitle": "KB Flow", "rawDate": f"{(today_d_39 - timedelta(days=3)).isoformat()} 08:00:00", "calories": 320, "durationMin": 30, "avgHr": 135, "maxHr": 162},
+        {"id": "wow_str_p1", "name": "Strength Training", "subTitle": "Barbell", "rawDate": f"{(today_d_39 - timedelta(days=9)).isoformat()} 08:00:00", "calories": 330, "durationMin": 45, "avgHr": 126, "maxHr": 154},
+    ]
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+        rev_wow = coach_review.generate_weekly_coach_review(st_wow, db_module=db, window_days=7)
+    wow = rev_wow.get("week_over_week") or {}
+    assert wow.get("protein_g", {}).get("current") == 225.0 and wow.get("protein_g", {}).get("previous") == 195.0
+    assert wow.get("protein_g", {}).get("delta") == 30.0, f"Expected +30g protein WoW delta: {wow}"
+    assert wow.get("sugar_g", {}).get("current") == 40.0 and wow.get("sugar_g", {}).get("previous") == 70.0
+    assert wow.get("sugar_g", {}).get("delta") == -30.0, f"Expected -30g sugar WoW delta: {wow}"
+    assert wow.get("strength_days", {}).get("current") == 2 and wow.get("strength_days", {}).get("previous") == 1
+    assert wow.get("strength_days", {}).get("delta") == 1, f"Expected +1 strength day WoW delta: {wow}"
+    assert wow.get("sleep_score", {}).get("current") is not None and wow.get("sleep_score", {}).get("previous") is not None
+    assert wow.get("morning_bb", {}).get("current") is not None and wow.get("morning_bb", {}).get("previous") is not None
 
     print("PASS [6] Routes, Analytics & Scoped Idempotency")
 

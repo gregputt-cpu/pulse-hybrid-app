@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PULSE • Hybrid Athlete OS</title>
-  <link rel="manifest" href="/manifest.json?v=6.38">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=6.38">
-  <link rel="apple-touch-icon" href="/icon-192.png?v=6.38">
+  <link rel="manifest" href="/manifest.json?v=6.39">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=6.39">
+  <link rel="apple-touch-icon" href="/icon-192.png?v=6.39">
   <meta name="theme-color" content="#06080e">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/styles.css?v=6.38">
+  <link rel="stylesheet" href="./css/styles.css?v=6.39">
 </head>
 <body>
 
@@ -45,7 +45,7 @@
       </svg>
     </div>
     <div style="font-family:'Space Grotesk',sans-serif; font-size:24px; font-weight:700; letter-spacing:0.22em; color:#fff; margin-top:16px; text-shadow:0 0 18px rgba(0,229,255,0.45);">PULSE</div>
-    <div style="font-size:10.5px; font-weight:700; letter-spacing:0.24em; color:#00e5ff; margin-top:4px;">HYBRID ATHLETE OS • v6.38</div>
+    <div style="font-size:10.5px; font-weight:700; letter-spacing:0.24em; color:#00e5ff; margin-top:4px;">HYBRID ATHLETE OS • v6.39</div>
   </div>
 
   <div class="app-screen">
@@ -85,11 +85,12 @@
         </button>
 
         <!-- Settings Gear Trigger -->
-        <button class="header-icon-btn" id="btnSettingsTrigger" onclick="openQuickSettingsModal()" title="Settings & Audio Voice Coach">
+        <button class="header-icon-btn" id="btnSettingsTrigger" onclick="openQuickSettingsModal()" title="Settings & Audio Voice Coach" style="position:relative;">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
+          <span id="settingsBackupDot" style="display:none; position:absolute; top:3px; right:3px; width:7px; height:7px; border-radius:50%; background:var(--amber); box-shadow:0 0 6px var(--amber);"></span>
         </button>
       </div>
     </header>
@@ -762,6 +763,7 @@
           <!-- 4. EVENING MACRO & PROTEIN GAP CLOSER -->
           <div id="macroGapCloserCard"></div>
           <div id="eveningMndCloseoutCard"></div>
+          <div id="fuelMealCheckerCard"></div>
           <div id="recompAdherenceStripCard"></div>
 
         </div>
@@ -1437,7 +1439,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <div>
             <strong style="font-size:15px; font-weight:800; color:#fff;">PULSE Settings</strong>
-            <div style="font-size:11.5px; color:var(--text-muted); margin-top:1px;">Hybrid Athlete OS • v6.38</div>
+            <div style="font-size:11.5px; color:var(--text-muted); margin-top:1px;">Hybrid Athlete OS • v6.39</div>
           </div>
           <span class="btn-modal-close" onclick="closeQuickSettingsModal()" style="cursor:pointer; font-size:18px; color:var(--text-muted); padding:2px 6px;">✕</span>
         </div>
@@ -1502,7 +1504,7 @@
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--surface-elevated); padding:10px 12px; border-radius:10px; border:1px solid var(--border);">
             <div>
               <div style="font-size:13px; font-weight:700; color:#fff;">Full Data Backup</div>
-              <div style="font-size:11px; color:var(--text-muted);">Export workouts, PRs, Renpho &amp; MND</div>
+              <div id="settingsBackupStatusSub" style="font-size:11px; color:var(--text-muted);">Export workouts, PRs, Renpho &amp; MND</div>
             </div>
             <div style="display:flex; gap:5px; flex-shrink:0;">
               <button type="button" class="header-pill-btn" onclick="downloadPulseBackup('json')" style="font-size:11px; padding:4px 8px;">⬇ JSON</button>
@@ -2406,6 +2408,9 @@
       <div class="modal-card" id="sessionSummaryCard" style="max-width:360px;"></div>
     </div>
 
+    <!-- FULL-SCREEN KB FLOW STAGE HUD (ZERO-SCROLL 2M VIEW) -->
+    <div class="kb-flow-stage-overlay" id="kbFlowStageOverlay" aria-hidden="true"></div>
+
     <div class="floating-rest-pill" id="floatingRestPill">
       <div class="rest-pill-label"><span class="rest-pill-indicator"></span><span id="floatingRestNext">Next</span></div>
       <div class="rest-pill-time"><span id="floatingRestDigits">01:30</span></div>
@@ -2420,15 +2425,15 @@
   </div>
 
   <!-- JAVASCRIPT LOGIC -->
-  <script src="./js/state.js?v=6.38"></script>
-  <script src="./js/workout-catalog.js?v=6.38"></script>
-  <script src="./js/workout-verdict.js?v=6.38"></script>
-  <script src="./js/workout-player.js?v=6.38"></script>
-  <script src="./js/workout-timers.js?v=6.38"></script>
-  <script src="./js/charts.js?v=6.38"></script>
-  <script src="./js/fuel-engine.js?v=6.38"></script>
-  <script src="./js/telemetry.js?v=6.38"></script>
-  <script src="./js/diagnostics.js?v=6.38"></script>
-  <script src="./js/autonomic-tracker.js?v=6.38"></script>
+  <script src="./js/state.js?v=6.39"></script>
+  <script src="./js/workout-catalog.js?v=6.39"></script>
+  <script src="./js/workout-verdict.js?v=6.39"></script>
+  <script src="./js/workout-player.js?v=6.39"></script>
+  <script src="./js/workout-timers.js?v=6.39"></script>
+  <script src="./js/charts.js?v=6.39"></script>
+  <script src="./js/fuel-engine.js?v=6.39"></script>
+  <script src="./js/telemetry.js?v=6.39"></script>
+  <script src="./js/diagnostics.js?v=6.39"></script>
+  <script src="./js/autonomic-tracker.js?v=6.39"></script>
 </body>
 </html>

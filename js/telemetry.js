@@ -3178,13 +3178,30 @@ ${checkInHtml}
       const r = st.renpho || {};
       const gTs = g.oauth_last_synced || g.last_synced || null;
       const gAge = _calcAgeMinutesClient(gTs);
+      const gWatchTs = g.watch_last_synced || (g.body_battery_debug && g.body_battery_debug.summary_last_sync_gmt) || null;
+      const gWatchAge = gWatchTs
+        ? _calcAgeMinutesClient(
+            String(gWatchTs).includes('T') && !/[Z+-]\d{0,2}:?\d{0,2}$/.test(String(gWatchTs).trim())
+              ? `${String(gWatchTs).trim()}Z`
+              : String(gWatchTs)
+          )
+        : null;
+      const gWatchLag = (gWatchAge !== null && gAge !== null) ? (gWatchAge - gAge) : gWatchAge;
+      const gWatchStale = Boolean(gWatchAge !== null && gWatchAge > 45 && gWatchLag !== null && gWatchLag > 30);
       const rPollAge = _calcAgeMinutesClient(r.last_checked);
       const rWeighTs = r.weight_synced_at || r.last_synced || null;
       const rWeighAge = _calcAgeMinutesClient(rWeighTs);
       const mndTs = st.mnd_last_synced || (st.mnd_logged && st.mnd_logged.last_pulled) || null;
       const mAge = _calcAgeMinutesClient(mndTs);
       return {
-        garmin: { last_synced: gTs, age_minutes: gAge, stale: gAge === null || gAge > 180 },
+        garmin: {
+          last_synced: gTs,
+          age_minutes: gAge,
+          stale: gAge === null || gAge > 180,
+          watch_last_synced: gWatchTs,
+          watch_age_minutes: gWatchAge,
+          watch_stale: gWatchStale
+        },
         renpho: {
           last_checked: r.last_checked || null,
           age_minutes: rPollAge,
@@ -3207,14 +3224,21 @@ ${checkInHtml}
       const m = sf.mnd || { age_minutes: null, stale: true };
 
       const gSub = formatRelativeMinutes(g.age_minutes);
+      const hasWatchAge = g.watch_age_minutes !== null && g.watch_age_minutes !== undefined;
+      const gWatchSub = hasWatchAge ? formatRelativeMinutes(g.watch_age_minutes) : '';
+      const gWatchPart = hasWatchAge ? ` (Watch ${esc(gWatchSub)})` : '';
+      const gChipStale = Boolean(g.stale || g.watch_stale);
+      const gTitle = g.watch_stale
+        ? `Watch last uploaded to Garmin Connect ${gWatchSub} — open Garmin Connect & tap sync if steps/HR are behind`
+        : (hasWatchAge ? `Garmin Cloud polled ${gSub} • Watch uploaded ${gWatchSub}` : 'Garmin Connect Sync');
       const rPollSub = r.last_checked || r.last_synced ? formatRelativeMinutes(r.age_minutes) : 'Unpolled';
       const rWeighSub = r.weigh_in_age_hours !== null && r.weigh_in_age_hours !== undefined ? formatHoursAge(r.weigh_in_age_hours) : 'No weigh-in';
       const mSub = formatRelativeMinutes(m.age_minutes);
 
       strip.innerHTML = `
-<button type="button" class="sync-chip ${g.stale ? 'stale' : 'fresh'}" onclick="openSyncModal('garmin')" title="Garmin Connect Sync">
+<button type="button" class="sync-chip ${gChipStale ? 'stale' : 'fresh'}" onclick="openSyncModal('garmin')" title="${esc(gTitle)}">
 <span class="sync-dot"></span>
-<span>Garmin • ${esc(gSub)}</span>
+<span>Garmin • ${esc(gSub)}${gWatchPart}</span>
 </button>
 <button type="button" class="sync-chip ${r.stale ? 'stale' : 'fresh'}" onclick="openWeightModal()" title="Log Scale Weigh-In (Poll vs Last Weigh-In)">
 <span class="sync-dot"></span>
@@ -3525,6 +3549,49 @@ ${sugarNudgeHtml}
 </div>`
         : '';
 
+      const wowObj = (review.week_over_week && typeof review.week_over_week === 'object')
+        ? review.week_over_week
+        : ((review.metrics_snapshot && typeof review.metrics_snapshot.week_over_week === 'object') ? review.metrics_snapshot.week_over_week : null);
+      let wowHtml = '';
+      if (wowObj) {
+        const wowTiles = [];
+        const addWowTile = (label, curVal, unit, deltaVal, lowerIsBetter = false, decimals = 0) => {
+          if (curVal === null || curVal === undefined || !Number.isFinite(Number(curVal))) return;
+          const cNum = Number(curVal);
+          const curStr = decimals > 0 ? `${cNum.toFixed(decimals)}${unit}` : `${Math.round(cNum)}${unit}`;
+          let dStr = 'vs prev --';
+          let dColor = 'var(--text-muted)';
+          if (deltaVal !== null && deltaVal !== undefined && Number.isFinite(Number(deltaVal))) {
+            const dNum = Number(deltaVal);
+            const sign = dNum > 0 ? '+' : '';
+            const fmtD = decimals > 0 ? dNum.toFixed(decimals) : String(Math.round(dNum));
+            dStr = `${sign}${fmtD}${unit}`;
+            const improved = lowerIsBetter ? (dNum < -0.001) : (dNum > 0.001);
+            const worsened = lowerIsBetter ? (dNum > 0.001) : (dNum < -0.001);
+            dColor = improved ? '#34d399' : (worsened ? '#fbbf24' : 'var(--text-muted)');
+          }
+          wowTiles.push(`
+<div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:7px; padding:5px 6px; text-align:center;">
+<div style="font-size:9px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">${esc(label)}</div>
+<div style="font-size:12px; font-weight:800; color:#fff; font-family:var(--font-mono); margin-top:1px;">${esc(curStr)}</div>
+<div style="font-size:9.5px; font-weight:800; color:${dColor}; font-family:var(--font-mono);">${esc(dStr)}</div>
+</div>`);
+        };
+        if (wowObj.weight_kg) addWowTile('7D Weight', wowObj.weight_kg.current, 'kg', wowObj.weight_kg.delta, true, 2);
+        if (wowObj.protein_g) addWowTile('Protein', wowObj.protein_g.current, 'g', wowObj.protein_g.delta, false, 0);
+        if (wowObj.sugar_g) addWowTile('Sugar', wowObj.sugar_g.current, 'g', wowObj.sugar_g.delta, true, 0);
+        if (wowObj.strength_days) addWowTile('Strength', wowObj.strength_days.current, 'd', wowObj.strength_days.delta, false, 0);
+        if (wowObj.sleep_score) addWowTile('Sleep', wowObj.sleep_score.current, '', wowObj.sleep_score.delta, false, 0);
+        if (wowObj.morning_bb) addWowTile('AM Battery', wowObj.morning_bb.current, '%', wowObj.morning_bb.delta, false, 0);
+        if (wowTiles.length >= 2) {
+          wowHtml = `
+<div id="${isTodaySlot ? 'todayCoachWowStrip' : 'bodyCoachWowStrip'}" style="margin-top:9px; padding:8px; border-radius:8px; background:rgba(0,0,0,0.24); border:1px solid rgba(255,255,255,0.07);">
+<div style="font-size:9.5px; font-weight:800; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.05em; margin-bottom:5px;">📈 This Week vs Last Week (7D Avg)</div>
+<div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:5px;">${wowTiles.join('')}</div>
+</div>`;
+        }
+      }
+
       const outerWrapOpen = isTodaySlot
         ? `<div class="card" style="padding:14px; background:linear-gradient(180deg, rgba(20,24,36,0.96), rgba(14,17,26,0.98)); border:1px solid ${statusPalette.border}; border-radius:12px; box-shadow:0 4px 18px rgba(0,0,0,0.32);">`
         : '';
@@ -3547,6 +3614,7 @@ ${sugarNudgeHtml}
         ${statusSummary ? `<div style="font-size:11.5px; color:#cbd5e1; line-height:1.4; margin-top:3px;">${esc(statusSummary)}</div>` : ''}
         ${scaleContextHtml}
         ${actionRowsHtml}
+        ${wowHtml}
         ${nextWeekSection}
 <details data-details-key="${isTodaySlot ? 'today_coach_pillars' : 'body_coach_pillars'}" style="margin-top:9px; background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.07); border-radius:8px; overflow:hidden;">
 <summary style="font-size:10.5px; font-weight:800; color:var(--cyan); padding:7px 10px; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
@@ -3906,12 +3974,59 @@ ${sugarNudgeHtml}
           if (a.remove) a.remove();
           setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
         }
+        try {
+          localStorage.setItem('pulse_last_backup_at', new Date().toISOString());
+        } catch (e) {}
+        renderBackupReminderUi();
         if (typeof showToast === 'function') showToast(`⬇ Downloaded ${filename}`);
         return true;
       } catch (e) {
         if (typeof showToast === 'function') showToast('⚠️ Could not download backup');
         return false;
       }
+    }
+
+    function getBackupReminderStatus(nowMsOpt = null) {
+      const nowMs = Number(nowMsOpt || Date.now());
+      let lastIso = '';
+      try { lastIso = localStorage.getItem('pulse_last_backup_at') || ''; } catch (e) {}
+      if (!lastIso) {
+        return { overdue: true, daysSince: null, lastBackupAt: null };
+      }
+      const parsedMs = Date.parse(lastIso);
+      if (!Number.isFinite(parsedMs)) {
+        return { overdue: true, daysSince: null, lastBackupAt: null };
+      }
+      const daysSince = Math.max(0, Math.floor((nowMs - parsedMs) / 86400000));
+      return { overdue: daysSince >= 14, daysSince, lastBackupAt: lastIso };
+    }
+
+    function renderBackupReminderUi(nowMsOpt = null) {
+      const st = getBackupReminderStatus(nowMsOpt);
+      const dot = typeof document !== 'undefined' ? document.getElementById('settingsBackupDot') : null;
+      const sub = typeof document !== 'undefined' ? document.getElementById('settingsBackupStatusSub') : null;
+      const liveSt = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
+      const hasAnyData = Boolean(
+        (Array.isArray(liveSt.session_history) && liveSt.session_history.length > 0) ||
+        (liveSt.renpho && Number(liveSt.renpho.weight_kg) > 0) ||
+        (liveSt.garmin && (liveSt.garmin.last_synced || liveSt.garmin.oauth_last_synced))
+      );
+      if (dot) {
+        dot.style.display = (st.overdue && hasAnyData) ? 'inline-block' : 'none';
+      }
+      if (sub) {
+        if (st.daysSince === null) {
+          sub.innerText = '⚠️ No local backup yet — tap JSON to save a copy';
+          sub.style.color = 'var(--amber)';
+        } else if (st.overdue) {
+          sub.innerText = `⚠️ Last backup ${st.daysSince}d ago — tap JSON to save a fresh copy`;
+          sub.style.color = 'var(--amber)';
+        } else {
+          sub.innerText = st.daysSince === 0 ? '✓ Backed up today' : `✓ Backed up ${st.daysSince}d ago`;
+          sub.style.color = 'var(--success)';
+        }
+      }
+      return st;
     }
 
     if (typeof window !== 'undefined') {
@@ -3926,6 +4041,8 @@ ${sugarNudgeHtml}
       window.renderAdaptiveTdeeCard = renderAdaptiveTdeeCard;
       window.renderAcwrDeloadCard = renderAcwrDeloadCard;
       window.downloadPulseBackup = downloadPulseBackup;
+      window.getBackupReminderStatus = getBackupReminderStatus;
+      window.renderBackupReminderUi = renderBackupReminderUi;
     }
 
     function _isBridgeActivity(a) {
@@ -4579,6 +4696,7 @@ ${sugarNudgeHtml}
         try { renderTodayTrainingRecommendations(); } catch (e) { console.warn('[Telemetry] renderTodayTrainingRecommendations notice:', e); }
       }
       try { renderSyncFreshnessStrip(window.PULSE_ANALYTICS_SUMMARY, state); } catch (e) { console.warn('[Telemetry] renderSyncFreshnessStrip notice:', e); }
+      try { renderBackupReminderUi(); } catch (e) {}
       if (typeof renderFlexRefeedCard === 'function') {
         try { renderFlexRefeedCard(window.PULSE_ANALYTICS_SUMMARY); } catch (e) { console.warn('[Telemetry] renderFlexRefeedCard notice:', e); }
       }
@@ -5200,6 +5318,7 @@ ${sugarNudgeHtml}
 
     function openQuickSettingsModal() {
       updateGarminPlateOnlyToggleUi();
+      if (typeof renderBackupReminderUi === 'function') renderBackupReminderUi();
       const modal = document.getElementById('quickSettingsModal');
       if (modal) modal.classList.add('open');
       beep(720, 0.05);

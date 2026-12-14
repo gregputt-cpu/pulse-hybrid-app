@@ -5,7 +5,7 @@ import re
 import tempfile
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from garminconnect import Garmin, GarminConnectAuthenticationError, GarminConnectTooManyRequestsError
 from benefits_engine import PhysiologicalBenefitsEngine
 import analytics_service
@@ -1189,6 +1189,19 @@ class GarminSyncService:
                 garmin_state['oauth_failed_at'] = None
 
             if summary_ok:
+                raw_watch_sync = summary.get('lastSyncTimestampGMT')
+                if raw_watch_sync:
+                    try:
+                        s_raw = str(raw_watch_sync).strip()
+                        if s_raw.endswith('Z'):
+                            dt_w = datetime.fromisoformat(s_raw[:-1] + '+00:00')
+                        elif '+' in s_raw[10:] or '-' in s_raw[10:]:
+                            dt_w = datetime.fromisoformat(s_raw)
+                        else:
+                            dt_w = datetime.fromisoformat(s_raw).replace(tzinfo=timezone.utc)
+                        garmin_state['watch_last_synced'] = dt_w.astimezone(UK_TZ).isoformat()
+                    except Exception:
+                        garmin_state['watch_last_synced'] = str(raw_watch_sync)
                 if summary.get('totalSteps') is not None:
                     garmin_state['steps'] = int(summary.get('totalSteps'))
                 elif isinstance(summary, dict) and summary:

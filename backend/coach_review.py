@@ -692,9 +692,117 @@ def build_weekly_coach_context(
         strength_dates=strength_dates,
     )
 
+    # Week-over-Week 7D comparison: current 7d [today-6..today] vs prior 7d [today-13..today-7]
+    cur7_start = (today_d - timedelta(days=6)).isoformat()
+    prev7_start = (today_d - timedelta(days=13)).isoformat()
+    prev7_end = (today_d - timedelta(days=7)).isoformat()
+
+    def _avg_or_none(vals: List[float], digits: int = 1) -> Optional[float]:
+        if not vals:
+            return None
+        v = sum(vals) / len(vals)
+        return round(v, digits) if digits > 0 else int(round(v))
+
+    def _delta_or_none(cur_v: Optional[float], prev_v: Optional[float], digits: int = 1) -> Optional[float]:
+        if cur_v is None or prev_v is None:
+            return None
+        d = cur_v - prev_v
+        return round(d, digits) if digits > 0 else int(round(d))
+
+    cur7_w = [float(r["weight_kg"]) for r in recent_r if cur7_start <= str(r.get("date_str") or "")[:10] <= today_iso]
+    prev7_w = [float(r["weight_kg"]) for r in recent_r if prev7_start <= str(r.get("date_str") or "")[:10] <= prev7_end]
+    if not cur7_w and weight_kg is not None:
+        cur7_w = [float(weight_kg)]
+
+    all_nut_days = [d for d in mnd_days if isinstance(d, dict) and (analytics_service._finite_float(d.get("calories")) or 0) > 0]
+    if not all_nut_days and nutrition_rows:
+        all_nut_days = [
+            {
+                "date": n.get("date_str"),
+                "calories": n.get("calories"),
+                "protein_g": n.get("protein_g"),
+                "sugar_g": n.get("sugar_g"),
+            }
+            for n in nutrition_rows
+            if (analytics_service._finite_float(n.get("calories")) or 0) > 0
+        ]
+    cur7_nut = [d for d in all_nut_days if cur7_start <= str(d.get("date") or "")[:10] <= today_iso]
+    prev7_nut = [d for d in all_nut_days if prev7_start <= str(d.get("date") or "")[:10] <= prev7_end]
+
+    cur7_p = [float(d.get("protein_g") or d.get("protein") or 0) for d in cur7_nut]
+    prev7_p = [float(d.get("protein_g") or d.get("protein") or 0) for d in prev7_nut]
+    cur7_sug = [float(d.get("sugar_g") if d.get("sugar_g") is not None else d.get("sugar")) for d in cur7_nut if (d.get("sugar_g") is not None or d.get("sugar") is not None)]
+    prev7_sug = [float(d.get("sugar_g") if d.get("sugar_g") is not None else d.get("sugar")) for d in prev7_nut if (d.get("sugar_g") is not None or d.get("sugar") is not None)]
+
+    cur7_str_days = set()
+    prev7_str_days = set()
+    for a in recent_acts:
+        if not isinstance(a, dict):
+            continue
+        dt_a = parse_uk_ts(a.get("rawDate") or a.get("date"))
+        if dt_a is None:
+            continue
+        d_a = dt_a.date().isoformat()
+        txt_a = f"{a.get('name') or ''} {a.get('sub_title') or ''} {a.get('subTitle') or ''} {a.get('matched_exercises_summary') or ''}".lower()
+        if ("strength" in txt_a or "barbell" in txt_a or "kettlebell" in txt_a or re.search(r"\bkb\b", txt_a) is not None) and "combat" not in txt_a:
+            if cur7_start <= d_a <= today_iso:
+                cur7_str_days.add(d_a)
+            elif prev7_start <= d_a <= prev7_end:
+                prev7_str_days.add(d_a)
+    for sess in sessions:
+        if not isinstance(sess, dict):
+            continue
+        d_s = str(sess.get("date") or "")[:10]
+        if cur7_start <= d_s <= today_iso:
+            cur7_str_days.add(d_s)
+        elif prev7_start <= d_s <= prev7_end:
+            prev7_str_days.add(d_s)
+
+    cur7_bio = [b for b in bio_rows if cur7_start <= str(b.get("date_str") or "")[:10] <= today_iso]
+    prev7_bio = [b for b in bio_rows if prev7_start <= str(b.get("date_str") or "")[:10] <= prev7_end]
+    cur7_slp = [float(b["sleep_score"]) for b in cur7_bio if analytics_service._finite_float(b.get("sleep_score")) is not None]
+    prev7_slp = [float(b["sleep_score"]) for b in prev7_bio if analytics_service._finite_float(b.get("sleep_score")) is not None]
+    if not cur7_slp and analytics_service._finite_float(garmin.get("sleep_score")) is not None:
+        cur7_slp = [float(garmin["sleep_score"])]
+    cur7_bb = [
+        float(b.get("body_battery_peak") if analytics_service._finite_float(b.get("body_battery_peak")) is not None else b.get("body_battery"))
+        for b in cur7_bio
+        if analytics_service._finite_float(b.get("body_battery_peak") if b.get("body_battery_peak") is not None else b.get("body_battery")) is not None
+    ]
+    prev7_bb = [
+        float(b.get("body_battery_peak") if analytics_service._finite_float(b.get("body_battery_peak")) is not None else b.get("body_battery"))
+        for b in prev7_bio
+        if analytics_service._finite_float(b.get("body_battery_peak") if b.get("body_battery_peak") is not None else b.get("body_battery")) is not None
+    ]
+    if not cur7_bb and live_morning_bb is not None:
+        cur7_bb = [float(live_morning_bb)]
+
+    w_cur = _avg_or_none(cur7_w, 2)
+    w_prev = _avg_or_none(prev7_w, 2)
+    p_cur = _avg_or_none(cur7_p, 0)
+    p_prev = _avg_or_none(prev7_p, 0)
+    sug_cur = _avg_or_none(cur7_sug, 0)
+    sug_prev = _avg_or_none(prev7_sug, 0)
+    slp_cur = _avg_or_none(cur7_slp, 0)
+    slp_prev = _avg_or_none(prev7_slp, 0)
+    bb_cur = _avg_or_none(cur7_bb, 0)
+    bb_prev = _avg_or_none(prev7_bb, 0)
+    str_cur = len(cur7_str_days)
+    str_prev = len(prev7_str_days)
+
+    week_over_week = {
+        "weight_kg": {"current": w_cur, "previous": w_prev, "delta": _delta_or_none(w_cur, w_prev, 2)},
+        "protein_g": {"current": p_cur, "previous": p_prev, "delta": _delta_or_none(p_cur, p_prev, 0)},
+        "sugar_g": {"current": sug_cur, "previous": sug_prev, "delta": _delta_or_none(sug_cur, sug_prev, 0)},
+        "strength_days": {"current": str_cur, "previous": str_prev, "delta": str_cur - str_prev},
+        "sleep_score": {"current": slp_cur, "previous": slp_prev, "delta": _delta_or_none(slp_cur, slp_prev, 0)},
+        "morning_bb": {"current": bb_cur, "previous": bb_prev, "delta": _delta_or_none(bb_cur, bb_prev, 0)},
+    }
+
     return {
         "window_days": win,
         "generated_date": today_d.isoformat(),
+        "week_over_week": week_over_week,
         "body": {
             "weight_kg": round(weight_kg, 2) if weight_kg is not None else None,
             "body_fat_pct": round(bf_pct, 1) if bf_pct is not None else None,
@@ -1020,6 +1128,7 @@ def generate_deterministic_weekly_review(
             "trajectory": strip_markup(pillar_trajectory)[:360],
         },
         "scale_context": scale_context,
+        "week_over_week": ctx.get("week_over_week"),
         "highlights": [strip_markup(h)[:240] for h in highlights[:5]],
         "next_week_focus": [strip_markup(f)[:240] for f in next_week_focus[:2]],
         "metrics_snapshot": ctx,
@@ -1120,6 +1229,7 @@ def generate_weekly_coach_review(
                             "trajectory": (strip_markup(validated.pillar_trajectory or "") or det["pillars"]["trajectory"])[:360],
                         },
                         "scale_context": gem_scale_ctx,
+                        "week_over_week": ctx.get("week_over_week"),
                         "highlights": [strip_markup(x)[:240] for x in validated.highlights[:5] if strip_markup(x)],
                         "next_week_focus": [strip_markup(x)[:240] for x in validated.next_week_focus[:2] if strip_markup(x)],
                         "metrics_snapshot": ctx,

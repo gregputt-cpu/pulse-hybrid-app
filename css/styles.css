@@ -5300,3 +5300,170 @@ body.workout-focus-mode .rest-bar-box.rest-active {
     white-space: nowrap;
   }
 }
+
+/* ==================== FULL-SCREEN KB FLOW STAGE HUD (ZERO-SCROLL 2M VIEW) ==================== */
+.kb-flow-stage-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 9990;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  flex-direction: column;
+  padding: env(safe-area-inset-top, 6px) 10px env(safe-area-inset-bottom, 8px);
+  box-sizing: border-box;
+  gap: 6px;
+}
+
+.kb-flow-stage-overlay.active {
+  display: flex;
+}
+
+.kb-stage-top {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.kb-stage-clock {
+  font-family: var(--font-mono);
+  font-size: clamp(22px, 6vw, 30px);
+  font-weight: 900;
+  color: var(--text);
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.kb-stage-rest-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 2px solid var(--primary);
+}
+
+.kb-stage-rest-digits {
+  font-family: var(--font-mono);
+  font-size: clamp(32px, 8.5vw, 48px);
+  font-weight: 900;
+  color: var(--primary);
+  line-height: 1;
+}
+
+.kb-stage-board {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kb-stage-move-row {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--border);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.kb-stage-move-row.is-selected {
+  border-color: var(--primary);
+  background: rgba(0, 229, 255, 0.14);
+}
+
+.kb-stage-move-row.is-scaled {
+  border-color: var(--amber);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.kb-stage-move-row.is-skipped {
+  opacity: 0.48;
+  border-color: var(--crimson);
+}
+
+.kb-stage-move-name {
+  font-family: var(--font-sans);
+  font-weight: 900;
+  line-height: 1.1;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-stage-move-reps {
+  font-family: var(--font-mono);
+  font-weight: 900;
+  color: var(--primary);
+  background: rgba(0, 229, 255, 0.14);
+  border: 1.5px solid rgba(0, 229, 255, 0.45);
+  border-radius: 8px;
+  padding: 4px 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kb-stage-scale-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--amber);
+  flex-wrap: wrap;
+}
+
+.kb-stage-bottom {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-stage-primary-btn {
+  width: 100%;
+  min-height: 58px;
+  border-radius: 12px;
+  border: none;
+  background: var(--primary);
+  color: var(--bg);
+  font-family: var(--font-display);
+  font-size: clamp(16px, 4.4vw, 21px);
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.kb-stage-primary-btn.is-resting {
+  background: var(--success);
+  color: var(--bg);
+}

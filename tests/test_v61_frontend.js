@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.38`), `index.html missing ./${s}?v=6.38`);
+        assert(indexHtml.includes(`./${s}?v=6.39`), `index.html missing ./${s}?v=6.39`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.38'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.38'), 'index.html boot splash must display v6.38');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.38'), 'index.html Settings modal must display v6.38');
+      assert(indexHtml.includes('./css/styles.css?v=6.39'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.39'), 'index.html boot splash must display v6.39');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.39'), 'index.html Settings modal must display v6.39');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.38-20261214');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.39-20261214');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.38-20261214');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.39-20261214');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -5221,6 +5221,182 @@ async function runAllTests() {
         appRem.cleanupTimers();
       }
       console.log('PASS [54] v6.38 Smart Cut-Removal Nudges, Option 1 Recovery Guard & Fuel Plan Manual Cut Switch');
+    }
+
+    // [55] v6.39 Garmin Watch Upload Lag, Can I Eat This Meal Checker, WoW Coach Strip, 14D Backup Reminder & Full-Screen KB Flow Stage HUD
+    {
+      const app39 = createAppHarness();
+      try {
+        // Feature #1: Garmin Watch Upload Lag chip displays cloud age + Watch age and flags .stale
+        app39.ctx.renderSyncFreshnessStrip({
+          sync_freshness: {
+            garmin: { last_synced: new Date().toISOString(), age_minutes: 2, stale: false, watch_age_minutes: 185, watch_stale: true },
+            mnd: { last_synced: new Date().toISOString(), age_minutes: 15, stale: false },
+            renpho: { last_synced: new Date().toISOString(), age_minutes: 120, stale: false, weigh_in_age_hours: 4, weigh_in_stale: false }
+          }
+        });
+        const gChipHtml = app39.document.getElementById('syncFreshnessStrip').innerHTML;
+        assert(gChipHtml.includes('Garmin • 2m ago (Watch 3h ago)'), `Expected Watch 3h ago in chip, got: ${gChipHtml}`);
+        assert(gChipHtml.includes('sync-chip stale'), 'Watch-lagged Garmin chip must have stale class');
+
+        // Feature #2: Interactive "Can I Eat This?" Meal Checker + Real-Staple Close-Out Picker
+        app39.eval(`
+          window.PULSE_ANALYTICS_SUMMARY = window.PULSE_ANALYTICS_SUMMARY || {};
+          window.PULSE_ANALYTICS_SUMMARY.frequent_mnd_foods = [
+            { name: '0% Greek Yogurt 250g + Whey', calories: 265, protein: 48, carbs: 11, fat: 2, count: 6 },
+            { name: 'Spinach & Ricotta Pasta 300g', calories: 580, protein: 22, carbs: 84, fat: 16, count: 2 }
+          ];
+          window.PULSE_ANALYTICS_SUMMARY.rolling_deficit = { avg_deficit_kcal_7d: -420 };
+          window.BAKED_LIVE_STATE.garmin = Object.assign({}, window.BAKED_LIVE_STATE.garmin || {}, {
+            active_calories: 660,
+            today_activities: [],
+            recent_activities: []
+          });
+          window.BAKED_LIVE_STATE.nutrition = Object.assign({}, window.BAKED_LIVE_STATE.nutrition || {}, {
+            base_calorie_target: 2092,
+            calorie_target: 2752,
+            protein_target_g: 205,
+            exercise_burn_kcal: 660
+          });
+          myNetDiaryData.totals = Object.assign({}, myNetDiaryData.totals || {}, {
+            calories: 1950,
+            protein: 160,
+            carbs: 175,
+            fat: 55
+          });
+        `);
+        app39.ctx.renderFuelMealCheckerCard();
+        const checkerHtml = app39.document.getElementById('fuelMealCheckerCard').innerHTML;
+        assert(checkerHtml.includes('Can I Eat This?'), 'Fuel Meal Checker card must render');
+        assert(checkerHtml.includes('0% Greek Yogurt 250g'), 'Real MND staple chip must render from frequent_mnd_foods');
+
+        const resPasta = app39.ctx.evaluateCanIEatThisMeal({
+          name: 'Spinach & Ricotta Pasta',
+          calories: 580,
+          protein: 22,
+          carbs: 84,
+          fat: 16,
+          isSalty: true
+        });
+        assert.strictEqual(resPasta.level, 'green', `580 kcal fits 800 kcal remaining budget: ${JSON.stringify(resPasta)}`);
+        assert.strictEqual(resPasta.waterSpikeRisk, true, 'High-carb/salty pasta must flag waterSpikeRisk=true');
+        assert(resPasta.spikeNote.toLowerCase().includes('glycogen') || resPasta.spikeNote.toLowerCase().includes('water'), resPasta.spikeNote);
+
+        const selRes = app39.ctx.selectStapleForMealCheck(0);
+        assert(selRes && selRes.meal.name.includes('Greek Yogurt'), 'selectStapleForMealCheck(0) should select top staple');
+        assert(app39.document.getElementById('mealCheckerVerdictSlot').innerHTML.includes('btnLogCheckedMeal'), 'Verdict card must show + Log This Meal button');
+        const loggedOk = app39.ctx.logCheckedMealToFuel();
+        assert.strictEqual(loggedOk, true, 'logCheckedMealToFuel() must return true');
+        assert.strictEqual(app39.eval('myNetDiaryData.totals.calories'), 1950 + 265, 'Logged staple calories must add to myNetDiaryData.totals.calories');
+        assert.strictEqual(app39.eval('myNetDiaryData.totals.protein'), 160 + 48, 'Logged staple protein must add to myNetDiaryData.totals.protein');
+
+        // Feature #5: Week-over-Week Delta Strip in Overall Coach Assessment
+        app39.eval(`
+          renderWeeklyCoachReviewCard({
+            window_days: 7,
+            generated_date: getLocalDateStr(),
+            engine: 'deterministic',
+            status: { level: 'green', label: 'On Track', summary: 'Consistent 7D progress.' },
+            headline: '96.4kg (16.7% BF)',
+            highlights: ['Consistent 7D progress.'],
+            actions: { keep: 'High protein', add: 'Oily fish', dial_back: 'Evening sugar' },
+            pillars: { food: 'Good', training: 'Good', recovery: 'Good', trajectory: 'Good' },
+            week_over_week: {
+              weight_kg: { current: 96.4, previous: 97.1, delta: -0.7 },
+              protein_g: { current: 225, previous: 195, delta: 30 },
+              sugar_g: { current: 40, previous: 70, delta: -30 },
+              strength_days: { current: 3, previous: 2, delta: 1 },
+              sleep_score: { current: 85, previous: 76, delta: 9 },
+              morning_bb: { current: 86, previous: 74, delta: 12 }
+            },
+            metrics_snapshot: {}
+          });
+        `);
+        const wowHtml = app39.document.getElementById('weeklyCoachReviewCard').innerHTML;
+        assert(wowHtml.includes('This Week vs Last Week (7D Avg)'), 'Coach card must render WoW delta strip');
+        assert(wowHtml.includes('-0.70kg') && wowHtml.includes('+30g') && wowHtml.includes('-30g'), `WoW deltas missing: ${wowHtml}`);
+
+        // Feature #6: 14-Day Backup Reminder Nudge
+        app39.localStorage.removeItem('pulse_last_backup_at');
+        app39.eval('window.BAKED_LIVE_STATE.renpho = { weight_kg: 96.4 };');
+        const bkNever = app39.ctx.renderBackupReminderUi();
+        assert.strictEqual(bkNever.overdue, true, 'Missing backup timestamp must mark backup overdue');
+        assert.strictEqual(app39.document.getElementById('settingsBackupDot').style.display, 'inline-block');
+
+        const oldIso16 = new Date(Date.now() - 16 * 86400000).toISOString();
+        app39.localStorage.setItem('pulse_last_backup_at', oldIso16);
+        const bkOld = app39.ctx.renderBackupReminderUi();
+        assert.strictEqual(bkOld.overdue, true, '16-day-old backup must mark backup overdue');
+
+        app39.localStorage.setItem('pulse_last_backup_at', new Date().toISOString());
+        const bkFresh = app39.ctx.renderBackupReminderUi();
+        assert.strictEqual(bkFresh.overdue, false, 'Fresh backup must clear overdue state');
+        assert.strictEqual(app39.document.getElementById('settingsBackupDot').style.display, 'none');
+
+        // Feature #3: Full-Screen Zero-Scroll KB Flow Stage HUD + Adjustable Rest Timer + Mid-Flow Tap-to-Scale
+        app39.eval(`
+          const kbEx = {
+            id: 'kb_flow_skyline_39',
+            name: '2H KB Flow Skyline',
+            format: 'kb_flow',
+            targetWeight: '20kg',
+            durationSec: 1200,
+            kbRepsPerRound: 42,
+            flowSteps: [
+              '6 KB Deadlifts',
+              '6 KB Gorilla Rows',
+              '6 KB Goblet Squats',
+              '6 KB Overhead Tricep Extensions',
+              '20s KB Overhead Hold'
+            ]
+          };
+          activeWorkoutPlan = [kbEx];
+          currentExIdx = 0;
+          sessionLoggedSets = {};
+        `);
+        const opened = app39.ctx.openKbFlowStage();
+        assert.strictEqual(opened, true, 'openKbFlowStage() must open HUD');
+        const overlayEl = app39.document.getElementById('kbFlowStageOverlay');
+        assert(overlayEl.classList.contains('active'), '#kbFlowStageOverlay must have .active class');
+        assert(overlayEl.innerHTML.includes('Spotlight'), 'All Moves HUD must include Spotlight view toggle');
+        assert(overlayEl.innerHTML.includes('KB Overhead Tricep Extensions'), 'All Moves view must display flow moves');
+
+        // Adjustable rest timer (-15s / +15s / presets) & live update during active rest
+        app39.ctx.setKbFlowRestSeconds(45);
+        assert.strictEqual(app39.eval('inlineTimerState.kbRestSec'), 45);
+        app39.ctx.logInlineCondRound('kb_flow_skyline_39');
+        assert.strictEqual(app39.eval('inlineTimerState.amrapRounds'), 1);
+        assert.strictEqual(app39.eval('inlineTimerState.kbRestActive'), true, 'Logging round in rest-only mode must start KB rest countdown');
+        app39.ctx.adjustKbFlowRestSeconds(15);
+        assert.strictEqual(app39.eval('inlineTimerState.kbRestSec'), 60, '+15s must bump rest target from 45s to 60s');
+        assert(app39.eval('inlineTimerState.kbRestRemainingSec') >= 55, 'Active rest countdown must increase live by +15s');
+
+        // Mid-flow tap-to-scale (drop tricep extensions to 4 reps, skip overhead hold)
+        app39.ctx.selectKbFlowScaleStep(3);
+        app39.ctx.scaleKbFlowStepReps(3, -2);
+        app39.ctx.selectKbFlowScaleStep(3); // Done closes bar while keeping scale
+        app39.ctx.toggleKbFlowStepSkip(4);
+        const scaleStr = app39.ctx.formatKbFlowScaleSummary();
+        assert(scaleStr.includes('R2+:'), `Scale summary should tag upcoming round R2+, got: ${scaleStr}`);
+        assert(scaleStr.includes('4x') && scaleStr.includes('no '), `Scale summary must capture 4x rep trim and skipped hold: ${scaleStr}`);
+
+        // Spotlight view toggle & bell weight cycler
+        app39.ctx.setKbFlowStageView('spotlight');
+        assert(overlayEl.innerHTML.includes('All Moves') && overlayEl.innerHTML.includes('MOVE 1 OF 5'), 'Spotlight view must display All Moves toggle and MOVE 1 OF 5');
+        const cycledKg = app39.ctx.cycleKbFlowWeight();
+        assert.strictEqual(cycledKg, '24kg', 'cycleKbFlowWeight() should advance 20kg -> 24kg');
+
+        // Completing block closes Flow Stage HUD and saves restSec + scaling notes cleanly
+        app39.ctx.completeInlineConditioning('kb_flow_skyline_39', { silentModal: true });
+        assert.strictEqual(overlayEl.classList.contains('active'), false, 'Completing KB flow must close Flow Stage HUD');
+        const savedSet = app39.eval("sessionLoggedSets['kb_flow_skyline_39_1']");
+        assert.strictEqual(savedSet.restSec, 60, 'Saved KB flow set must persist restSec=60');
+        assert(String(savedSet.notes || '').includes('R2+:'), `Saved KB flow set must persist scaling note: ${JSON.stringify(savedSet)}`);
+      } finally {
+        app39.localStorage.clear();
+        app39.cleanupTimers();
+      }
+      console.log('PASS [55] v6.39 Garmin Watch Upload Lag, Can I Eat This Meal Checker, WoW Coach Strip, 14D Backup Reminder & Full-Screen KB Flow Stage HUD');
     }
   } finally {
     app.cleanupTimers();

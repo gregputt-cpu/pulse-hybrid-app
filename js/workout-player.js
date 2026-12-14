@@ -155,11 +155,36 @@
       return { isTimed: false, format: 'strength' };
     }
 
+    function _readSavedKbRestSec() {
+      let saved = 60;
+      try {
+        const raw = parseInt(localStorage.getItem('pulse_kb_rest_sec') || '60', 10);
+        if (Number.isFinite(raw) && raw >= 15 && raw <= 180) saved = raw;
+      } catch (e) {}
+      return saved;
+    }
+
+    function stopKbFlowRestCountdown(clearIntermission = false) {
+      if (inlineTimerState && inlineTimerState.kbRestIntervalId) {
+        clearInterval(inlineTimerState.kbRestIntervalId);
+        inlineTimerState.kbRestIntervalId = null;
+      }
+      if (inlineTimerState) {
+        inlineTimerState.kbRestActive = false;
+        inlineTimerState.kbRestEndMs = 0;
+        inlineTimerState.kbRestRemainingSec = 0;
+        inlineTimerState.kbRestLastBeepSec = null;
+        if (clearIntermission) inlineTimerState.inIntermission = false;
+      }
+    }
+
     function initInlineTimerForExercise(ex, fmt) {
       if (inlineTimerState.exId === ex.id && inlineTimerState.format === fmt.format) return;
       stopInlineTimer();
+      stopKbFlowRestCountdown(true);
       let savedIntermission = 'none_rest';
       try { savedIntermission = localStorage.getItem('pulse_kb_intermission') || 'none_rest'; } catch(e) {}
+      const savedKbRestSec = _readSavedKbRestSec();
       inlineTimerState = {
         exId: ex.id,
         format: fmt.format,
@@ -174,6 +199,17 @@
         amrapRounds: 0,
         intermissionMode: savedIntermission,
         inIntermission: false,
+        kbRestSec: savedKbRestSec,
+        kbRestActive: false,
+        kbRestRemainingSec: 0,
+        kbRestEndMs: 0,
+        kbRestIntervalId: null,
+        kbRestLastBeepSec: null,
+        kbStageOpen: false,
+        kbStageView: 'all',
+        kbSelectedScaleStepIdx: null,
+        kbFlowScales: {},
+        firstRoundStartedAtMs: 0,
         flowStepIdx: 0,
         activeFlowStepIdx: 0,
         running: false,
@@ -435,12 +471,17 @@
       const totalTonnage = (st.format === 'kb_flow') ? (st.amrapRounds * kbRepsRd * bellKg) : 0;
       const totalReps = st.amrapRounds * totalRepsRd;
 
+      const kbRestSecVal = Number(st.kbRestSec || _readSavedKbRestSec() || 60);
       const intermissionBanner = (st.format === 'kb_flow' && st.inIntermission) ? `
 <div style="background:rgba(56,189,248,0.14); border:1.5px solid rgba(56,189,248,0.5); border-radius:8px; padding:6px 9px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
 <div style="font-size:11px; font-weight:800; color:#7dd3fc;">
-            ${st.intermissionMode === 'none_rest' ? '🧘 Rest Window (60s) — Shake Out Grip' : `🔁 Intermission: Complete ${st.intermissionMode}`}
+            ${st.intermissionMode === 'none_rest' ? `🧘 Rest Window (${st.kbRestActive ? formatClockMMSS(st.kbRestRemainingSec) : `${kbRestSecVal}s`}) — Shake Out Grip` : `🔁 Intermission: Complete ${st.intermissionMode}`}
 </div>
-<button type="button" onclick="finishKbFlowIntermission()" style="padding:4px 9px; font-size:10.5px; font-weight:900; border-radius:6px; border:none; background:#38bdf8; color:#000; cursor:pointer;">✓ Start Next Flow Round</button>
+<div style="display:flex; gap:4px; align-items:center;">
+<button type="button" onclick="adjustKbFlowRestSeconds(-15)" style="padding:4px 7px; font-size:10px; font-weight:800; border-radius:5px; border:1px solid rgba(255,255,255,0.2); background:rgba(255,255,255,0.08); color:#fff; cursor:pointer;">−15s</button>
+<button type="button" onclick="adjustKbFlowRestSeconds(15)" style="padding:4px 7px; font-size:10px; font-weight:800; border-radius:5px; border:1px solid rgba(255,255,255,0.2); background:rgba(255,255,255,0.08); color:#fff; cursor:pointer;">+15s</button>
+<button type="button" onclick="finishKbFlowIntermission()" style="padding:4px 9px; font-size:10.5px; font-weight:900; border-radius:6px; border:none; background:#38bdf8; color:#000; cursor:pointer;">✓ Start Next Round</button>
+</div>
 </div>
       ` : '';
 
@@ -451,8 +492,13 @@
           return `<button type="button" onclick="setKbFlowWeight('${w}kg')" style="padding:3px 8px; font-size:10px; font-weight:800; border-radius:5px; cursor:pointer; border:1px solid ${active ? 'var(--primary)' : 'rgba(255,255,255,0.14)'}; background:${active ? 'var(--primary)' : 'rgba(255,255,255,0.04)'}; color:${active ? '#000' : 'var(--text-secondary)'};">${w}kg</button>`;
         }).join('');
 
+        const restPills = [45, 60, 90].map(sec => {
+          const active = kbRestSecVal === sec;
+          return `<button type="button" onclick="setKbFlowRestSeconds(${sec})" style="padding:3px 8px; font-size:10px; font-weight:800; border-radius:5px; cursor:pointer; border:1px solid ${active ? 'var(--primary)' : 'rgba(255,255,255,0.14)'}; background:${active ? 'var(--primary)' : 'rgba(255,255,255,0.04)'}; color:${active ? '#000' : 'var(--text-secondary)'};">${sec}s</button>`;
+        }).join('');
+
         const intermissionOpts = [
-          { id: 'none_rest', label: '🧘 Rest Only (60s)' },
+          { id: 'none_rest', label: `🧘 Rest Only (${kbRestSecVal}s)` },
           { id: '20 Mountain Climbers', label: '🧗 20 Mountain Climbers' },
           { id: '15 Air Squats', label: '🦵 15 Air Squats' },
           { id: '10 Burpees', label: '🔥 10 Burpees' },
@@ -470,6 +516,14 @@
 <span style="font-size:10.5px; font-weight:800; color:var(--text-secondary);">🔔 Bell Weight:</span>
 <div style="display:flex; gap:4px;">${weightPills}</div>
 </div>
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+<span style="font-size:10.5px; font-weight:800; color:var(--text-secondary);">⏱ Rest Timer (${kbRestSecVal}s):</span>
+<div style="display:flex; gap:4px; align-items:center;">
+<button type="button" onclick="adjustKbFlowRestSeconds(-15)" style="padding:3px 7px; font-size:10px; font-weight:800; border-radius:5px; cursor:pointer; border:1px solid rgba(255,255,255,0.16); background:rgba(255,255,255,0.06); color:#fff;">−15s</button>
+${restPills}
+<button type="button" onclick="adjustKbFlowRestSeconds(15)" style="padding:3px 7px; font-size:10px; font-weight:800; border-radius:5px; cursor:pointer; border:1px solid rgba(255,255,255,0.16); background:rgba(255,255,255,0.06); color:#fff;">+15s</button>
+</div>
+</div>
 <div>
 <div style="font-size:10px; font-weight:800; color:var(--text-muted); text-transform:uppercase; margin-bottom:4px;">Between-Round Intermission:</div>
 <div style="display:flex; flex-wrap:wrap; gap:4px;">${intermissionPills}</div>
@@ -479,8 +533,14 @@
 
       const whyText = ex.rationale || ex.why || 'Selected for target metabolic & biomechanical conditioning.';
       const drawerSummaryText = st.format === 'kb_flow'
-        ? `⚙️ Flow Setup (Bell: ${bellKg}kg • ${Math.round(st.durationSec / 60)}m • Intermission: ${st.intermissionMode === 'none_rest' ? 'Rest 60s' : st.intermissionMode}) & Coaching Cues`
+        ? `⚙️ Flow Setup (Bell: ${bellKg}kg • ${Math.round(st.durationSec / 60)}m • Rest: ${kbRestSecVal}s) & Coaching Cues`
         : `⚙️ Timer Presets (${st.format.toUpperCase()}) & Coaching Cues`;
+
+      const kbStageLaunchBar = (st.format === 'kb_flow') ? `
+<button type="button" id="btnOpenKbFlowStage" onclick="openKbFlowStage()" style="width:100%; padding:9px 12px; border-radius:9px; border:1.5px solid var(--primary); background:linear-gradient(135deg, rgba(0,229,255,0.22), rgba(16,185,129,0.16)); color:#fff; font-size:12.5px; font-weight:900; letter-spacing:0.03em; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:7px;">
+<span>⛶ FULL-SCREEN FLOW STAGE (ZERO-SCROLL 2M VIEW)</span>
+</button>
+      ` : '';
 
       const bottomStatusText = st.format === 'kb_flow'
         ? `${st.amrapRounds} Rds • ${totalReps.toLocaleString()} reps • ${totalTonnage.toLocaleString()}kg tonnage`
@@ -492,6 +552,7 @@
 
       const playerHtml = `
 <div style="background:rgba(3,12,20,0.78); border:1.5px solid rgba(0,245,212,0.35); border-radius:10px; padding:7px 8px; display:flex; flex-direction:column; gap:6px;">
+          ${kbStageLaunchBar}
 <div style="background:linear-gradient(135deg, rgba(0,245,212,0.14) 0%, rgba(16,185,129,0.09) 100%); border:1px solid rgba(0,245,212,0.42); border-radius:8px; padding:7px 9px; display:flex; flex-direction:column; gap:5px;">
 <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -540,7 +601,381 @@
       } else {
         applyHtml();
       }
+      if (inlineTimerState && inlineTimerState.kbStageOpen) {
+        renderKbFlowStageHud();
+      }
     }
+
+    function setKbFlowRestSeconds(sec) {
+      const clamped = Math.max(15, Math.min(180, Math.round(Number(sec) || 60)));
+      inlineTimerState.kbRestSec = clamped;
+      try { localStorage.setItem('pulse_kb_rest_sec', String(clamped)); } catch (e) {}
+      if (inlineTimerState.kbRestActive) {
+        inlineTimerState.kbRestEndMs = Date.now() + clamped * 1000;
+        inlineTimerState.kbRestRemainingSec = clamped;
+        inlineTimerState.kbRestLastBeepSec = null;
+      }
+      const ex = activeWorkoutPlan[currentExIdx];
+      if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      if (inlineTimerState.kbStageOpen) renderKbFlowStageHud();
+      if (typeof beep === 'function') beep(640, 0.05);
+      return clamped;
+    }
+    window.setKbFlowRestSeconds = setKbFlowRestSeconds;
+
+    function adjustKbFlowRestSeconds(deltaSec) {
+      const delta = Math.round(Number(deltaSec) || 0);
+      const curTarget = Number(inlineTimerState.kbRestSec || _readSavedKbRestSec() || 60);
+      const nextTarget = Math.max(15, Math.min(180, curTarget + delta));
+      inlineTimerState.kbRestSec = nextTarget;
+      try { localStorage.setItem('pulse_kb_rest_sec', String(nextTarget)); } catch (e) {}
+      if (inlineTimerState.kbRestActive && inlineTimerState.kbRestEndMs) {
+        inlineTimerState.kbRestEndMs += delta * 1000;
+        const rem = Math.max(0, Math.ceil((inlineTimerState.kbRestEndMs - Date.now()) / 1000));
+        inlineTimerState.kbRestRemainingSec = rem;
+        inlineTimerState.kbRestLastBeepSec = null;
+        if (rem <= 0) {
+          finishKbFlowIntermission();
+          return nextTarget;
+        }
+      }
+      const ex = activeWorkoutPlan[currentExIdx];
+      if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      if (inlineTimerState.kbStageOpen) renderKbFlowStageHud();
+      if (typeof beep === 'function') beep(delta > 0 ? 720 : 540, 0.05);
+      return nextTarget;
+    }
+    window.adjustKbFlowRestSeconds = adjustKbFlowRestSeconds;
+
+    function _tickKbFlowRest() {
+      const st = inlineTimerState;
+      if (!st || !st.kbRestActive || !st.kbRestEndMs) return;
+      const rem = Math.max(0, Math.ceil((st.kbRestEndMs - Date.now()) / 1000));
+      if (rem !== st.kbRestRemainingSec) {
+        st.kbRestRemainingSec = rem;
+        const hudDigits = typeof document !== 'undefined' ? document.getElementById('kbStageRestDigits') : null;
+        if (hudDigits) hudDigits.innerText = formatClockMMSS(rem);
+        if (rem >= 1 && rem <= 3 && st.kbRestLastBeepSec !== rem) {
+          st.kbRestLastBeepSec = rem;
+          if (typeof beep === 'function') beep(660, 0.08);
+        }
+        if (rem <= 0) {
+          stopKbFlowRestCountdown(true);
+          if (typeof beep === 'function') beep(980, 0.22);
+          if (typeof pulseHaptic === 'function') pulseHaptic([30, 40, 30]);
+          if (typeof speak === 'function') speak(`Round ${(st.amrapRounds || 0) + 1}, Go!`);
+          const ex = activeWorkoutPlan[currentExIdx];
+          if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+          if (st.kbStageOpen) renderKbFlowStageHud();
+        }
+      }
+    }
+
+    function startKbFlowRestCountdown(secOpt = null) {
+      stopKbFlowRestCountdown(false);
+      const sec = Math.max(15, Math.min(180, Math.round(Number(secOpt || inlineTimerState.kbRestSec || _readSavedKbRestSec() || 60))));
+      inlineTimerState.kbRestSec = sec;
+      inlineTimerState.kbRestActive = true;
+      inlineTimerState.inIntermission = true;
+      inlineTimerState.kbRestRemainingSec = sec;
+      inlineTimerState.kbRestEndMs = Date.now() + sec * 1000;
+      inlineTimerState.kbRestLastBeepSec = null;
+      inlineTimerState.kbRestIntervalId = setInterval(_tickKbFlowRest, 250);
+      if (typeof requestWakeLock === 'function') requestWakeLock();
+      return sec;
+    }
+
+    function formatKbFlowScaleSummary(exOpt = null) {
+      const scales = (inlineTimerState && inlineTimerState.kbFlowScales && typeof inlineTimerState.kbFlowScales === 'object')
+        ? inlineTimerState.kbFlowScales
+        : {};
+      const entries = Object.values(scales).filter((s) => s && (s.skipped || (s.repsOverride !== null && s.repsOverride !== undefined)));
+      if (!entries.length) return '';
+      const byRound = {};
+      entries.forEach((s) => {
+        const rk = `R${Math.max(1, Number(s.fromRound || 1))}+`;
+        if (!byRound[rk]) byRound[rk] = [];
+        if (s.skipped) {
+          byRound[rk].push(`no ${s.moveName}`);
+        } else {
+          byRound[rk].push(`${s.repsOverride}x ${s.moveName}`);
+        }
+      });
+      return Object.entries(byRound)
+        .map(([rk, parts]) => `${rk}: ${parts.join(', ')}`)
+        .join('; ');
+    }
+    window.formatKbFlowScaleSummary = formatKbFlowScaleSummary;
+
+    function selectKbFlowScaleStep(stepIdx) {
+      const idx = Number(stepIdx);
+      inlineTimerState.kbSelectedScaleStepIdx = (inlineTimerState.kbSelectedScaleStepIdx === idx) ? null : idx;
+      renderKbFlowStageHud();
+    }
+    window.selectKbFlowScaleStep = selectKbFlowScaleStep;
+
+    function scaleKbFlowStepReps(stepIdx, delta) {
+      const ex = activeWorkoutPlan[currentExIdx];
+      const flowSteps = (ex && Array.isArray(ex.flowSteps)) ? ex.flowSteps : [];
+      const rawStep = flowSteps[Number(stepIdx)];
+      if (!rawStep) return null;
+      const parsed = parseFlowStepString(rawStep);
+      if (!inlineTimerState.kbFlowScales) inlineTimerState.kbFlowScales = {};
+      const existing = inlineTimerState.kbFlowScales[stepIdx] || null;
+      const baseReps = existing && existing.repsOverride != null
+        ? Number(existing.repsOverride)
+        : (parsed.numericReps > 0 ? parsed.numericReps : 6);
+      const nextReps = Math.max(1, Math.min(30, baseReps + Number(delta || 0)));
+      const fromRound = Math.max(1, Number(inlineTimerState.amrapRounds || 0) + 1);
+      inlineTimerState.kbFlowScales[stepIdx] = {
+        fromRound: existing ? existing.fromRound : fromRound,
+        repsOverride: nextReps,
+        skipped: false,
+        moveName: parsed.moveName,
+        origReps: parsed.repsBadge
+      };
+      if (typeof beep === 'function') beep(620, 0.05);
+      renderKbFlowStageHud();
+      return inlineTimerState.kbFlowScales[stepIdx];
+    }
+    window.scaleKbFlowStepReps = scaleKbFlowStepReps;
+
+    function toggleKbFlowStepSkip(stepIdx) {
+      const ex = activeWorkoutPlan[currentExIdx];
+      const flowSteps = (ex && Array.isArray(ex.flowSteps)) ? ex.flowSteps : [];
+      const rawStep = flowSteps[Number(stepIdx)];
+      if (!rawStep) return null;
+      const parsed = parseFlowStepString(rawStep);
+      if (!inlineTimerState.kbFlowScales) inlineTimerState.kbFlowScales = {};
+      const existing = inlineTimerState.kbFlowScales[stepIdx] || null;
+      const nextSkipped = !(existing && existing.skipped);
+      const fromRound = Math.max(1, Number(inlineTimerState.amrapRounds || 0) + 1);
+      if (!nextSkipped && (!existing || existing.repsOverride == null)) {
+        delete inlineTimerState.kbFlowScales[stepIdx];
+      } else {
+        inlineTimerState.kbFlowScales[stepIdx] = {
+          fromRound: existing ? existing.fromRound : fromRound,
+          repsOverride: existing ? existing.repsOverride : null,
+          skipped: nextSkipped,
+          moveName: parsed.moveName,
+          origReps: parsed.repsBadge
+        };
+      }
+      if (typeof beep === 'function') beep(nextSkipped ? 460 : 720, 0.06);
+      renderKbFlowStageHud();
+      return inlineTimerState.kbFlowScales[stepIdx] || null;
+    }
+    window.toggleKbFlowStepSkip = toggleKbFlowStepSkip;
+
+    function resetKbFlowStepScale(stepIdx) {
+      if (inlineTimerState && inlineTimerState.kbFlowScales) {
+        delete inlineTimerState.kbFlowScales[stepIdx];
+      }
+      inlineTimerState.kbSelectedScaleStepIdx = null;
+      renderKbFlowStageHud();
+    }
+    window.resetKbFlowStepScale = resetKbFlowStepScale;
+
+    function cycleKbFlowWeight() {
+      const weights = [16, 20, 24, 32];
+      const ex = activeWorkoutPlan[currentExIdx];
+      const cur = parseInt(String((ex && ex.targetWeight) || '20kg'), 10) || 20;
+      const next = weights[(weights.indexOf(cur) + 1) % weights.length];
+      setKbFlowWeight(`${next}kg`);
+      if (inlineTimerState.kbStageOpen) renderKbFlowStageHud();
+      return `${next}kg`;
+    }
+    window.cycleKbFlowWeight = cycleKbFlowWeight;
+
+    function setKbFlowStageView(mode) {
+      inlineTimerState.kbStageView = (mode === 'spotlight') ? 'spotlight' : 'all';
+      renderKbFlowStageHud();
+    }
+    window.setKbFlowStageView = setKbFlowStageView;
+
+    function openKbFlowStage() {
+      const ex = activeWorkoutPlan[currentExIdx];
+      if (!ex) return false;
+      const fmt = getExerciseFormatConfig(ex);
+      initInlineTimerForExercise(ex, fmt);
+      inlineTimerState.kbStageOpen = true;
+      if (!inlineTimerState.kbStageView) inlineTimerState.kbStageView = 'all';
+      if (typeof requestWakeLock === 'function') requestWakeLock();
+      const overlay = typeof document !== 'undefined' ? document.getElementById('kbFlowStageOverlay') : null;
+      if (overlay) {
+        overlay.classList.add('active');
+        overlay.setAttribute('aria-hidden', 'false');
+      }
+      renderKbFlowStageHud();
+      if (typeof beep === 'function') beep(780, 0.07);
+      return true;
+    }
+    window.openKbFlowStage = openKbFlowStage;
+
+    function closeKbFlowStage() {
+      inlineTimerState.kbStageOpen = false;
+      inlineTimerState.kbSelectedScaleStepIdx = null;
+      const overlay = typeof document !== 'undefined' ? document.getElementById('kbFlowStageOverlay') : null;
+      if (overlay) {
+        overlay.classList.remove('active');
+        overlay.setAttribute('aria-hidden', 'true');
+        overlay.innerHTML = '';
+      }
+      const ex = activeWorkoutPlan[currentExIdx];
+      if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      return true;
+    }
+    window.closeKbFlowStage = closeKbFlowStage;
+
+    function renderKbFlowStageHud() {
+      const overlay = typeof document !== 'undefined' ? document.getElementById('kbFlowStageOverlay') : null;
+      if (!overlay || !inlineTimerState || !inlineTimerState.kbStageOpen) return;
+      const ex = activeWorkoutPlan[currentExIdx];
+      if (!ex) return;
+      const st = inlineTimerState;
+      const flowSteps = Array.isArray(ex.flowSteps) ? ex.flowSteps : [];
+      const bellKg = parseInt(String(ex.targetWeight || '20kg'), 10) || 20;
+      const kbRestSecVal = Number(st.kbRestSec || _readSavedKbRestSec() || 60);
+      const viewMode = st.kbStageView === 'spotlight' ? 'spotlight' : 'all';
+      const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+      const scales = st.kbFlowScales || {};
+      const selIdx = st.kbSelectedScaleStepIdx;
+
+      const restBannerHtml = st.kbRestActive ? `
+<div class="kb-stage-rest-banner">
+<div>
+<div style="font-size:11px; font-weight:900; color:var(--primary); text-transform:uppercase; letter-spacing:0.06em;">🧘 REST BEFORE ROUND ${(st.amrapRounds || 0) + 1}</div>
+<div id="kbStageRestDigits" class="kb-stage-rest-digits">${formatClockMMSS(st.kbRestRemainingSec)}</div>
+</div>
+<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+<button type="button" onclick="adjustKbFlowRestSeconds(-15)" style="padding:10px 12px; border-radius:9px; border:1px solid rgba(255,255,255,0.22); background:rgba(255,255,255,0.08); color:#fff; font-size:14px; font-weight:900; cursor:pointer;">−15s</button>
+<button type="button" onclick="adjustKbFlowRestSeconds(15)" style="padding:10px 12px; border-radius:9px; border:1px solid rgba(255,255,255,0.22); background:rgba(255,255,255,0.08); color:#fff; font-size:14px; font-weight:900; cursor:pointer;">+15s</button>
+<button type="button" onclick="finishKbFlowIntermission()" style="padding:10px 14px; border-radius:9px; border:none; background:var(--success); color:var(--bg); font-size:14px; font-weight:900; cursor:pointer;">GO NOW ➔</button>
+</div>
+</div>
+      ` : '';
+
+      let mainStageHtml = '';
+      if (viewMode === 'spotlight' && flowSteps.length > 0) {
+        const curIdx = Math.max(0, Math.min(flowSteps.length - 1, Number(st.activeFlowStepIdx || 0)));
+        const nextIdx = (curIdx + 1) % flowSteps.length;
+        const curP = parseFlowStepString(flowSteps[curIdx]);
+        const nextP = parseFlowStepString(flowSteps[nextIdx]);
+        const curScale = scales[curIdx];
+        const curRepDisp = curScale && curScale.skipped
+          ? `SKIPPED (R${curScale.fromRound}+)`
+          : (curScale && curScale.repsOverride != null ? `× ${curScale.repsOverride} (R${curScale.fromRound}+)` : curP.repsBadge);
+        mainStageHtml = `
+<div class="kb-stage-board" style="justify-content:center; gap:14px; padding:6px 4px;">
+<div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:16px; border-radius:14px; background:var(--surface-elevated); border:2px solid var(--primary);">
+<div style="font-size:13px; font-weight:900; color:var(--primary); letter-spacing:0.08em; text-transform:uppercase;">MOVE ${curIdx + 1} OF ${flowSteps.length}</div>
+<div style="font-size:clamp(28px, 8vw, 44px); font-weight:900; color:#fff; line-height:1.12; margin-top:8px;">${esc(curP.moveName)} ${curP.sideBadge ? `(${esc(curP.sideBadge)})` : ''}</div>
+<div style="font-family:var(--font-mono); font-size:clamp(26px, 7vw, 40px); font-weight:900; color:var(--primary); margin-top:10px;">${esc(curRepDisp)}</div>
+</div>
+<div style="padding:10px 14px; border-radius:10px; background:var(--surface); border:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:8px;">
+<span style="font-size:13px; font-weight:800; color:var(--text-muted); text-transform:uppercase;">UP NEXT:</span>
+<span style="font-size:16px; font-weight:900; color:#fff;">${esc(nextP.moveName)} • ${esc(nextP.repsBadge)}</span>
+</div>
+<div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+<button type="button" onclick="stepInlineCondFlow('${esc(ex.id)}', -1); renderKbFlowStageHud();" style="min-height:52px; border-radius:10px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:16px; font-weight:900; cursor:pointer;">◀ PREV MOVE</button>
+<button type="button" onclick="stepInlineCondFlow('${esc(ex.id)}', 1); renderKbFlowStageHud();" style="min-height:52px; border-radius:10px; border:none; background:rgba(0,229,255,0.22); color:var(--primary); font-size:16px; font-weight:900; cursor:pointer;">NEXT MOVE ▶</button>
+</div>
+</div>
+        `;
+      } else {
+        const dense = flowSteps.length >= 7;
+        const nameSize = dense ? 'clamp(15px, 4.1vw, 21px)' : 'clamp(18px, 5vw, 26px)';
+        const repSize = dense ? 'clamp(15px, 4vw, 20px)' : 'clamp(18px, 4.8vw, 24px)';
+        const numSize = dense ? '24px' : '28px';
+        const rowsHtml = flowSteps.map((rawStep, idx) => {
+          const p = parseFlowStepString(rawStep);
+          const sc = scales[idx] || null;
+          const isSel = selIdx === idx;
+          const isSkip = Boolean(sc && sc.skipped);
+          const isScaled = Boolean(sc && !isSkip && sc.repsOverride != null);
+          const rowCls = `kb-stage-move-row${isSel ? ' is-selected' : ''}${isScaled ? ' is-scaled' : ''}${isSkip ? ' is-skipped' : ''}`;
+          const repText = isSkip
+            ? `SKIP R${sc.fromRound}+`
+            : (isScaled ? `× ${sc.repsOverride} (R${sc.fromRound}+)` : p.repsBadge);
+          const sideHtml = p.sideBadge ? `<span style="font-size:12px; font-weight:900; color:var(--amber); margin-left:6px;">${esc(p.sideBadge)}</span>` : '';
+          return `
+<button type="button" class="${rowCls}" onclick="selectKbFlowScaleStep(${idx})">
+<div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
+<span style="width:${numSize}; height:${numSize}; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; font-family:var(--font-mono); font-size:14px; font-weight:900; background:rgba(255,255,255,0.1); color:var(--primary); flex-shrink:0;">${idx + 1}</span>
+<span class="kb-stage-move-name" style="font-size:${nameSize}; ${isSkip ? 'text-decoration:line-through;' : ''}">${esc(p.moveName)}${sideHtml}</span>
+</div>
+<span class="kb-stage-move-reps" style="font-size:${repSize}; ${isScaled ? 'color:var(--amber); border-color:var(--amber); background:rgba(245,158,11,0.14);' : (isSkip ? 'color:var(--crimson-text); border-color:var(--crimson); background:rgba(239,68,68,0.14);' : '')}">${esc(repText)}</span>
+</button>
+          `;
+        }).join('');
+        mainStageHtml = `<div class="kb-stage-board">${rowsHtml}</div>`;
+      }
+
+      let scaleBarHtml = '';
+      if (viewMode === 'all' && selIdx !== null && selIdx !== undefined && flowSteps[selIdx]) {
+        const selP = parseFlowStepString(flowSteps[selIdx]);
+        const selSc = scales[selIdx];
+        scaleBarHtml = `
+<div class="kb-stage-scale-bar">
+<span style="font-size:11.5px; font-weight:800; color:var(--amber);">✎ Scale: ${esc(selP.moveName)}</span>
+<div style="display:flex; gap:5px; flex-wrap:wrap;">
+<button type="button" onclick="scaleKbFlowStepReps(${selIdx}, -2)" style="padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; font-weight:800; cursor:pointer;">−2</button>
+<button type="button" onclick="scaleKbFlowStepReps(${selIdx}, -1)" style="padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; font-weight:800; cursor:pointer;">−1</button>
+<button type="button" onclick="scaleKbFlowStepReps(${selIdx}, 1)" style="padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; font-weight:800; cursor:pointer;">+1</button>
+<button type="button" onclick="toggleKbFlowStepSkip(${selIdx})" style="padding:5px 8px; border-radius:6px; border:1px solid var(--crimson); background:rgba(239,68,68,0.16); color:#fff; font-size:11.5px; font-weight:800; cursor:pointer;">${selSc && selSc.skipped ? 'Restore' : 'Skip'}</button>
+${selSc ? `<button type="button" onclick="resetKbFlowStepScale(${selIdx})" style="padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:transparent; color:var(--text-muted); font-size:11.5px; font-weight:700; cursor:pointer;">Reset</button>` : ''}
+<button type="button" onclick="selectKbFlowScaleStep(${selIdx})" style="padding:5px 9px; border-radius:6px; border:1px solid var(--primary); background:rgba(0,229,255,0.14); color:var(--primary); font-size:11.5px; font-weight:800; cursor:pointer;">Done</button>
+</div>
+</div>
+        `;
+      }
+
+      const restPresetsHtml = [45, 60, 90].map((sec) => {
+        const active = kbRestSecVal === sec;
+        return `<button type="button" onclick="setKbFlowRestSeconds(${sec})" style="padding:5px 9px; border-radius:6px; border:1px solid ${active ? 'var(--primary)' : 'var(--border)'}; background:${active ? 'var(--primary)' : 'var(--surface-elevated)'}; color:${active ? 'var(--bg)' : 'var(--text-secondary)'}; font-size:11.5px; font-weight:900; cursor:pointer;">${sec}s</button>`;
+      }).join('');
+
+      const primaryBtnText = st.kbRestActive
+        ? `✓ START ROUND ${(st.amrapRounds || 0) + 1} NOW`
+        : `+1 ROUND (RD ${(st.amrapRounds || 0) + 1}) • START ${kbRestSecVal}s REST`;
+      const primaryBtnAction = st.kbRestActive
+        ? 'finishKbFlowIntermission()'
+        : `logInlineCondRound('${esc(ex.id)}')`;
+
+      overlay.innerHTML = `
+<div class="kb-stage-top">
+<div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
+<strong style="font-size:14px; font-weight:900; color:var(--primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:170px;">${esc(ex.name)}</strong>
+<button type="button" onclick="cycleKbFlowWeight()" style="padding:4px 8px; border-radius:6px; border:1px solid var(--primary); background:rgba(0,229,255,0.14); color:#fff; font-size:12px; font-weight:900; cursor:pointer;">🔔 ${bellKg}kg</button>
+<button type="button" onclick="setKbFlowStageView('${viewMode === 'all' ? 'spotlight' : 'all'}')" style="padding:4px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:var(--text-secondary); font-size:11px; font-weight:800; cursor:pointer;">${viewMode === 'all' ? 'Spotlight' : 'All Moves'}</button>
+</div>
+<div style="display:flex; align-items:center; gap:7px;">
+<button type="button" onclick="toggleInlineTimer()" style="display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:7px; border:1px solid var(--border); background:var(--surface-elevated); cursor:pointer;">
+<span id="kbStageClockDigits" class="kb-stage-clock">${formatClockMMSS(st.secsLeft)}</span>
+<span style="font-size:12px; color:var(--primary); font-weight:900;">${st.running ? '⏸' : '▶'}</span>
+</button>
+<span style="font-family:var(--font-mono); font-size:15px; font-weight:900; color:var(--success); background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.4); padding:4px 8px; border-radius:7px;">RD ${st.amrapRounds || 0}</span>
+<button type="button" onclick="closeKbFlowStage()" style="padding:5px 9px; border-radius:7px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:13px; font-weight:900; cursor:pointer;">✕</button>
+</div>
+</div>
+${restBannerHtml}
+${mainStageHtml}
+${scaleBarHtml}
+<div class="kb-stage-bottom">
+<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+<div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+<span style="font-size:11px; font-weight:800; color:var(--text-muted);">Rest:</span>
+<button type="button" onclick="adjustKbFlowRestSeconds(-15)" style="padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; font-weight:900; cursor:pointer;">−15s</button>
+${restPresetsHtml}
+<button type="button" onclick="adjustKbFlowRestSeconds(15)" style="padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:11.5px; font-weight:900; cursor:pointer;">+15s</button>
+</div>
+<button type="button" onclick="completeInlineConditioning('${esc(ex.id)}'); closeKbFlowStage();" style="padding:6px 11px; border-radius:7px; border:1px solid var(--success); background:rgba(16,185,129,0.18); color:var(--success); font-size:11.5px; font-weight:900; cursor:pointer;">✓ Finish &amp; Save</button>
+</div>
+<button type="button" id="btnKbStagePrimaryRound" class="kb-stage-primary-btn${st.kbRestActive ? ' is-resting' : ''}" onclick="${primaryBtnAction}">${primaryBtnText}</button>
+</div>
+      `;
+    }
+    window.renderKbFlowStageHud = renderKbFlowStageHud;
 
     function setKbFlowWeight(weightStr) {
       const ex = activeWorkoutPlan[currentExIdx];
@@ -568,17 +1003,25 @@
     window.toggleKbFlowStep = toggleKbFlowStep;
 
     function logInlineCondRound(exId) {
+      if (!inlineTimerState.firstRoundStartedAtMs) {
+        inlineTimerState.firstRoundStartedAtMs = Date.now();
+      }
       inlineTimerState.amrapRounds = (inlineTimerState.amrapRounds || 0) + 1;
       inlineTimerState.activeFlowStepIdx = 0;
       inlineTimerState.flowStepIdx = 0;
       if (inlineTimerState.format === 'kb_flow') {
         inlineTimerState.inIntermission = true;
-        if (inlineTimerState.intermissionMode === 'none_rest' && typeof startRestCountdown === 'function') {
-          startRestCountdown(60, 'Next KB Flow Round');
+        const restSecs = Number(inlineTimerState.kbRestSec || _readSavedKbRestSec() || 60);
+        if (inlineTimerState.intermissionMode === 'none_rest') {
+          startKbFlowRestCountdown(restSecs);
+          if (!inlineTimerState.kbStageOpen && typeof startRestCountdown === 'function') {
+            startRestCountdown(restSecs, 'Next KB Flow Round');
+          }
         }
       }
       const ex = activeWorkoutPlan[currentExIdx] || getAllExercises().find(e => e.id === exId);
       if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      if (inlineTimerState.kbStageOpen) renderKbFlowStageHud();
       if (typeof saveActiveSessionToLocalStorage === 'function') saveActiveSessionToLocalStorage();
       if (typeof pulseHaptic === 'function') pulseHaptic([20, 35, 20]);
       beep(880, 0.12);
@@ -591,11 +1034,13 @@
     window.completeKbFlowRound = completeKbFlowRound;
 
     function finishKbFlowIntermission() {
+      stopKbFlowRestCountdown(true);
       inlineTimerState.inIntermission = false;
       inlineTimerState.activeFlowStepIdx = 0;
       inlineTimerState.flowStepIdx = 0;
       const ex = activeWorkoutPlan[currentExIdx];
       if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      if (inlineTimerState.kbStageOpen) renderKbFlowStageHud();
       beep(780, 0.08);
     }
     window.finishKbFlowIntermission = finishKbFlowIntermission;
@@ -653,10 +1098,15 @@
 
     function resetInlineTimer() {
       stopInlineTimer();
+      stopKbFlowRestCountdown(true);
       const ex = activeWorkoutPlan[currentExIdx];
       if (!ex) return;
       inlineTimerState.currentRound = 1;
       inlineTimerState.elapsedSec = 0;
+      inlineTimerState.amrapRounds = 0;
+      inlineTimerState.firstRoundStartedAtMs = 0;
+      inlineTimerState.kbFlowScales = {};
+      inlineTimerState.kbSelectedScaleStepIdx = null;
       inlineTimerState.activeFlowStepIdx = 0;
       inlineTimerState.flowStepIdx = 0;
       if (inlineTimerState.format === 'amrap' || inlineTimerState.format === 'kb_flow') {
@@ -669,6 +1119,7 @@
         inlineTimerState.secsLeft = inlineTimerState.workSec;
       }
       renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      if (inlineTimerState.kbStageOpen) renderKbFlowStageHud();
       beep(450, 0.06);
     }
 
@@ -791,6 +1242,8 @@
       }
       const digitsEl = document.getElementById('inlineTimerDigits');
       if (digitsEl) digitsEl.innerText = formatClockMMSS(st.secsLeft);
+      const stageDigitsEl = document.getElementById('kbStageClockDigits');
+      if (stageDigitsEl) stageDigitsEl.innerText = formatClockMMSS(st.secsLeft);
     }
 
     function _tickInlineTimerFromClock() {
@@ -852,13 +1305,20 @@
 
     function completeInlineConditioning(exId, opts = {}) {
       stopInlineTimer();
+      stopKbFlowRestCountdown(true);
+      if (inlineTimerState && inlineTimerState.kbStageOpen) closeKbFlowStage();
       const ex = activeWorkoutPlan[currentExIdx] || getAllExercises().find(e => e.id === exId);
       const st = inlineTimerState;
-      const totalDurationSec = st.elapsedSec > 10 ? st.elapsedSec : ((st.format === 'amrap' || st.format === 'kb_flow') ? st.durationSec : (st.workSec + st.restSec) * st.rounds);
+      const wallElapsed = (st.elapsedSec <= 10 && st.firstRoundStartedAtMs)
+        ? Math.max(60, Math.round((Date.now() - st.firstRoundStartedAtMs) / 1000))
+        : 0;
+      const totalDurationSec = st.elapsedSec > 10 ? st.elapsedSec : (wallElapsed > 0 ? wallElapsed : ((st.format === 'amrap' || st.format === 'kb_flow') ? st.durationSec : (st.workSec + st.restSec) * st.rounds));
       const estBurn = Math.max(25, Math.round((totalDurationSec / 60) * 10.5));
       const bellKg = parseInt(String((ex && ex.targetWeight) || '20kg'), 10) || 20;
       const kbRepsRd = (ex && ex.kbRepsPerRound) ? ex.kbRepsPerRound : 45;
       const totalTonnageKg = st.format === 'kb_flow' ? (st.amrapRounds * kbRepsRd * bellKg) : 0;
+      const kbRestUsed = Number(st.kbRestSec || _readSavedKbRestSec() || 60);
+      const scaleSummary = st.format === 'kb_flow' ? formatKbFlowScaleSummary(ex) : '';
 
       sessionLoggedSets[`${exId}_1`] = {
         exercise_id: exId,
@@ -868,7 +1328,9 @@
         status: 'hit',
         format: st.format,
         durationSec: totalDurationSec,
-        estBurn
+        estBurn,
+        restSec: st.format === 'kb_flow' ? kbRestUsed : undefined,
+        notes: scaleSummary || undefined
       };
 
       // Elephant Progression: advance rounds or record AMRAP/For-Time benchmark
@@ -882,11 +1344,13 @@
         saveConditioningProgression(exId, { durationSec: st.durationSec, amrapRounds: st.amrapRounds, lastDate: nowIso });
         nextMsg = `AMRAP logged: ${st.amrapRounds} rounds in ${Math.round(st.durationSec / 60)}m (~${estBurn} kcal). Beat ${st.amrapRounds} next time.`;
       } else if (st.format === 'kb_flow') {
-        const intermissionLabel = st.intermissionMode === 'none_rest' ? 'Rest Only (60s)' : (st.intermissionMode || 'Rest Only');
+        const intermissionLabel = st.intermissionMode === 'none_rest' ? `Rest Only (${kbRestUsed}s)` : (st.intermissionMode || 'Rest Only');
         saveConditioningProgression(exId, {
           durationSec: st.durationSec,
           amrapRounds: st.amrapRounds,
           intermissionMode: st.intermissionMode,
+          kbRestSec: kbRestUsed,
+          scalingNote: scaleSummary,
           bellWeight: ex ? ex.targetWeight : '20kg',
           totalTonnageKg,
           name: ex ? ex.name : 'KB Flow AMRAP',
@@ -896,7 +1360,8 @@
           date: nowIso,
           lastDate: nowIso
         });
-        nextMsg = `KB Flow logged: ${st.amrapRounds} rounds (${totalTonnageKg.toLocaleString()} kg tonnage) in ${Math.round(st.durationSec / 60)}m • ${intermissionLabel} (~${estBurn} kcal). Beat ${st.amrapRounds} next time.`;
+        const scaleSuffix = scaleSummary ? ` • Scaled: ${scaleSummary}` : '';
+        nextMsg = `KB Flow logged: ${st.amrapRounds} rounds (${totalTonnageKg.toLocaleString()} kg tonnage) in ${Math.round(st.durationSec / 60)}m • ${intermissionLabel}${scaleSuffix} (~${estBurn} kcal). Beat ${st.amrapRounds} next time.`;
       } else if (st.format === 'for_time') {
         saveConditioningProgression(exId, { elapsedSec: totalDurationSec, lastDate: nowIso });
         nextMsg = `For-Time benchmark logged: ${formatClockMMSS(totalDurationSec)} (~${estBurn} kcal).`;
@@ -904,6 +1369,9 @@
         nextMsg = `Timed block logged (${formatClockMMSS(totalDurationSec)}, ~${estBurn} kcal).`;
       }
 
+      const histSubTitle = ex
+        ? `${ex.name}${st.format === 'kb_flow' ? ` (${bellKg}kg, ${kbRestUsed}s rest${scaleSummary ? ` — ${scaleSummary}` : ''})` : ''}`
+        : 'Conditioning';
       _appendConditioningHistoryEntry({
         exId: exId,
         name: ex ? ex.name : (st.format || 'Conditioning'),
@@ -914,7 +1382,8 @@
         amrapRounds: st.amrapRounds,
         duration_min: Math.max(1, Math.round(totalDurationSec / 60)),
         calories: estBurn,
-        sub_title: ex ? ex.name : 'Conditioning'
+        sub_title: histSubTitle,
+        notes: scaleSummary || undefined
       });
 
       saveActiveSessionToLocalStorage();
