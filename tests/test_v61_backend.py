@@ -2010,17 +2010,39 @@ def test_6_routes_analytics_and_idempotency() -> None:
     base_cal_37 = int(st_base_37["nutrition"]["calorie_target"])
     base_prot_37 = int(st_base_37["nutrition"]["protein_target_g"])
 
-    # Activate -250 kcal trim effective today -> immediate -250 kcal with protein locked
+    # Activate -250 kcal trim effective today -> immediate -250 kcal with protein locked & baselines preserved
     st_on_today, _, r_on_today = asgi_json(
         "POST",
         "/api/preferences/state",
-        json_body={"fields": {"plateau_kcal_trim": {"value": {"active": True, "trim_kcal": 250, "effective_from": today_iso_37}}}},
+        json_body={
+            "fields": {
+                "plateau_kcal_trim": {
+                    "value": {
+                        "active": True,
+                        "trim_kcal": 250,
+                        "effective_from": today_iso_37,
+                        "baseline_weight_kg": 96.5,
+                        "baseline_lean_kg": 80.3,
+                    }
+                }
+            }
+        },
     )
     assert st_on_today == 200 and r_on_today["field_resolutions"]["plateau_kcal_trim"] == "accepted"
     st_trimmed_37 = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
     assert st_trimmed_37["nutrition"]["calorie_target"] == base_cal_37 - 250, st_trimmed_37["nutrition"]
     assert st_trimmed_37["nutrition"]["protein_target_g"] == base_prot_37, "Protein anchor must stay locked under plateau cut"
     assert st_trimmed_37["nutrition"]["plateau_trim"]["applied_today"] is True
+    assert st_trimmed_37["nutrition"]["plateau_trim"]["baseline_weight_kg"] == 96.5
+    assert st_trimmed_37["nutrition"]["plateau_trim"]["baseline_lean_kg"] == 80.3
+
+    # Out-of-bounds baseline_weight_kg must reject with 422
+    st_bad_bw, _, _ = asgi_json(
+        "POST",
+        "/api/preferences/state",
+        json_body={"fields": {"plateau_kcal_trim": {"value": {"active": True, "trim_kcal": 250, "baseline_weight_kg": 500}}}},
+    )
+    assert st_bad_bw == 422, f"Expected 422 for out-of-range baseline_weight_kg, got {st_bad_bw}"
 
     # Schedule -250 kcal trim starting tomorrow -> today stays full, tomorrow applies -250 kcal
     st_on_tmr, _, _ = asgi_json(

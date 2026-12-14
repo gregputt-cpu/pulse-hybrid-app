@@ -236,6 +236,10 @@
       const trimKcal = (active && rawTrim >= 50 && rawTrim <= 500) ? rawTrim : 0;
       const effFrom = (active && pref.effective_from) ? String(pref.effective_from).slice(0, 10) : '';
       const setAt = (pref && pref.set_at) ? String(pref.set_at) : '';
+      const rawBaseW = (pref && pref.baseline_weight_kg !== undefined && pref.baseline_weight_kg !== null) ? Number(pref.baseline_weight_kg) : NaN;
+      const rawBaseL = (pref && pref.baseline_lean_kg !== undefined && pref.baseline_lean_kg !== null) ? Number(pref.baseline_lean_kg) : NaN;
+      const baselineWeightKg = (Number.isFinite(rawBaseW) && rawBaseW > 20 && rawBaseW < 300) ? Number(rawBaseW.toFixed(2)) : null;
+      const baselineLeanKg = (Number.isFinite(rawBaseL) && rawBaseL > 20 && rawBaseL < 200) ? Number(rawBaseL.toFixed(2)) : null;
       const state = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
       const n = state.nutrition || {};
       const illnessToday = Boolean(n.illness_active === true && (!state.date || state.date === todayIso));
@@ -246,9 +250,121 @@
         trim_kcal: trimKcal,
         effective_from: effFrom,
         set_at: setAt,
+        baseline_weight_kg: baselineWeightKg,
+        baseline_lean_kg: baselineLeanKg,
         applied_today: appliedToday,
         scheduled_future: scheduledFuture
       };
+    }
+
+    function evaluatePlateauTrimRemovalSignal(todayIsoOpt = null) {
+      const todayIso = String(todayIsoOpt || ((typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10))).slice(0, 10);
+      const trim = getPlateauKcalTrimState(todayIso);
+      if (!trim.active) {
+        return { shouldRemove: false, code: null, tone: 'none', badge: '', reason: '' };
+      }
+
+      const liveState = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
+      const renpho = (liveState.renpho && typeof liveState.renpho === 'object') ? liveState.renpho : {};
+      const athlete = (liveState.athlete && typeof liveState.athlete === 'object') ? liveState.athlete : {};
+      const nut = (liveState.nutrition && typeof liveState.nutrition === 'object') ? liveState.nutrition : {};
+      const summary = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY) ? window.PULSE_ANALYTICS_SUMMARY : {};
+      const tdee = (summary && summary.adaptive_tdee && typeof summary.adaptive_tdee === 'object') ? summary.adaptive_tdee : null;
+      const ov = (summary && summary.overreaching && typeof summary.overreaching === 'object') ? summary.overreaching : null;
+      const auto = (summary && summary.autonomic && typeof summary.autonomic === 'object') ? summary.autonomic : null;
+
+      const rawW = renpho.weight_kg ?? athlete.weight_kg ?? null;
+      const liveW = (rawW !== null && rawW !== undefined && Number.isFinite(Number(rawW)) && Number(rawW) > 0) ? Number(rawW) : null;
+      const rawBf = renpho.body_fat_pct ?? athlete.body_fat_pct ?? null;
+      const liveBf = (rawBf !== null && rawBf !== undefined && Number.isFinite(Number(rawBf)) && Number(rawBf) > 0) ? Number(rawBf) : null;
+      const bfEstimated = Boolean(renpho.bf_estimated || String(renpho.weight_source || renpho.source || '') === 'live_mynetdiary_weight');
+      const rawLean = (!bfEstimated) ? (renpho.lean_mass_kg ?? athlete.lean_mass_kg ?? null) : null;
+      const liveLean = (rawLean !== null && rawLean !== undefined && Number.isFinite(Number(rawLean)) && Number(rawLean) > 0) ? Number(rawLean) : null;
+      const targetBf = Number(athlete.target_body_fat_pct ?? (typeof window !== 'undefined' && window.athleteProfile && window.athleteProfile.targetBfPct) ?? 15.0) || 15.0;
+      const trendWk = (tdee && tdee.status === 'ready' && Number.isFinite(Number(tdee.weight_trend_kg_per_week)))
+        ? Number(tdee.weight_trend_kg_per_week)
+        : null;
+
+      // 1. Target body fat reached
+      if (!bfEstimated && liveBf !== null && liveBf <= targetBf) {
+        return {
+          shouldRemove: true,
+          code: 'goal_reached',
+          tone: 'success',
+          badge: '🎯 Goal Reached',
+          reason: `Body fat reached ${liveBf.toFixed(1)}% (<= ${targetBf.toFixed(1)}% target) — restore your normal calorie target.`
+        };
+      }
+
+      // 2. Muscle protection: losing too fast (>0.75 kg/wk) or lean mass dipping >=0.4 kg
+      const leanDrop = (trim.baseline_lean_kg !== null && liveLean !== null)
+        ? Number((trim.baseline_lean_kg - liveLean).toFixed(2))
+        : null;
+      if ((trendWk !== null && trendWk <= -0.75) || (leanDrop !== null && leanDrop >= 0.4)) {
+        const parts = [];
+        if (trendWk !== null && trendWk <= -0.75) parts.push(`losing ${Math.abs(trendWk).toFixed(2)} kg/wk`);
+        if (leanDrop !== null && leanDrop >= 0.4) parts.push(`lean mass down ${leanDrop.toFixed(2)} kg`);
+        return {
+          shouldRemove: true,
+          code: 'muscle_protection',
+          tone: 'danger',
+          badge: '🛡️ Protect Lean Mass',
+          reason: `Deficit is steep (${parts.join(' & ')}) — clear the -${trim.trim_kcal} kcal cut to protect muscle.`
+        };
+      }
+
+      // 3. Recovery / autonomic / systemic deload strain
+      const illnessToday = Boolean(nut.illness_active === true && (!liveState.date || liveState.date === todayIso));
+      const hrvWatch = Boolean(auto && Number(auto.alert_level || 0) >= 1);
+      const acwrVal = (ov && Number.isFinite(Number(ov.acwr))) ? Number(ov.acwr) : null;
+      const acwrHigh = Boolean(ov && (ov.status === 'deload_recommended' || (acwrVal !== null && acwrVal >= 1.25)));
+      if (illnessToday || hrvWatch || acwrHigh) {
+        const drivers = [];
+        if (illnessToday) drivers.push('Illness active');
+        if (hrvWatch) drivers.push(Number(auto.alert_level || 0) >= 2 ? 'Autonomic alert' : 'HRV Watch');
+        if (acwrHigh) drivers.push(acwrVal !== null ? `ACWR ${acwrVal.toFixed(2)}` : 'Systemic deload');
+        return {
+          shouldRemove: true,
+          code: 'recovery_strain',
+          tone: 'warning',
+          badge: '⚠️ Recovery Guard',
+          reason: `Recovery strained (${drivers.join(' • ')}) — restore normal calories until HRV & readiness bounce back.`
+        };
+      }
+
+      // 4. Plateau broken (weight dropped >=0.5 kg since cut started OR Adaptive TDEE loss >=0.35 kg/wk)
+      const weightDrop = (trim.baseline_weight_kg !== null && liveW !== null)
+        ? Number((trim.baseline_weight_kg - liveW).toFixed(2))
+        : null;
+      if ((weightDrop !== null && weightDrop >= 0.5) || (trendWk !== null && trendWk <= -0.35)) {
+        const proof = (weightDrop !== null && weightDrop >= 0.5)
+          ? `down ${weightDrop.toFixed(2)} kg since cut started`
+          : `losing ${Math.abs(trendWk).toFixed(2)} kg/wk`;
+        return {
+          shouldRemove: true,
+          code: 'plateau_broken',
+          tone: 'success',
+          badge: '✅ Plateau Broken',
+          reason: `Fat loss is moving again (${proof}) — safe to restore your normal calorie target.`
+        };
+      }
+
+      // 5. 14-day review check-in so a cut never stays forgotten indefinitely
+      const startIso = trim.effective_from || (trim.set_at ? String(trim.set_at).slice(0, 10) : '');
+      if (startIso && /^\d{4}-\d{2}-\d{2}$/.test(startIso)) {
+        const daysActive = Math.floor((Date.parse(`${todayIso}T12:00:00Z`) - Date.parse(`${startIso}T12:00:00Z`)) / 86400000);
+        if (daysActive >= 14) {
+          return {
+            shouldRemove: true,
+            code: 'review_14d',
+            tone: 'warning',
+            badge: '📅 14D Cut Review',
+            reason: `You've run the -${trim.trim_kcal} kcal/d cut for ${daysActive} days — review progress or restore normal calories.`
+          };
+        }
+      }
+
+      return { shouldRemove: false, code: null, tone: 'none', badge: '', reason: '' };
     }
 
     function _syncLocalNutritionWithPlateauTrim(trimState) {
@@ -279,13 +395,21 @@
             active: true,
             trim_kcal: Math.min(500, Math.max(50, Math.round(Number(nextObj.trim_kcal) || 250))),
             effective_from: nextObj.effective_from ? String(nextObj.effective_from).slice(0, 10) : '',
-            set_at: nextObj.set_at ? String(nextObj.set_at) : new Date().toISOString()
+            set_at: nextObj.set_at ? String(nextObj.set_at) : new Date().toISOString(),
+            baseline_weight_kg: (nextObj.baseline_weight_kg !== undefined && nextObj.baseline_weight_kg !== null && Number.isFinite(Number(nextObj.baseline_weight_kg)) && Number(nextObj.baseline_weight_kg) > 20)
+              ? Number(Number(nextObj.baseline_weight_kg).toFixed(2))
+              : null,
+            baseline_lean_kg: (nextObj.baseline_lean_kg !== undefined && nextObj.baseline_lean_kg !== null && Number.isFinite(Number(nextObj.baseline_lean_kg)) && Number(nextObj.baseline_lean_kg) > 20)
+              ? Number(Number(nextObj.baseline_lean_kg).toFixed(2))
+              : null
           }
         : {
             active: false,
             trim_kcal: 0,
             effective_from: '',
-            set_at: (nextObj && nextObj.set_at) ? String(nextObj.set_at) : new Date().toISOString()
+            set_at: (nextObj && nextObj.set_at) ? String(nextObj.set_at) : new Date().toISOString(),
+            baseline_weight_kg: null,
+            baseline_lean_kg: null
           };
       try {
         localStorage.setItem('pulse_plateau_kcal_trim', JSON.stringify(normalized));
@@ -328,11 +452,20 @@
       const startTomorrow = consumedCals >= tighterCap;
       const effectiveFrom = startTomorrow ? tomorrowIso : todayIso;
 
+      const liveSt = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
+      const renpho = (liveSt.renpho && typeof liveSt.renpho === 'object') ? liveSt.renpho : {};
+      const athlete = (liveSt.athlete && typeof liveSt.athlete === 'object') ? liveSt.athlete : {};
+      const bfEst = Boolean(renpho.bf_estimated || String(renpho.weight_source || renpho.source || '') === 'live_mynetdiary_weight');
+      const snapW = Number(renpho.weight_kg ?? athlete.weight_kg);
+      const snapL = (!bfEst) ? Number(renpho.lean_mass_kg ?? athlete.lean_mass_kg) : NaN;
+
       const applied = setPlateauKcalTrim({
         active: true,
         trim_kcal: trimAmt,
         effective_from: effectiveFrom,
-        set_at: new Date().toISOString()
+        set_at: new Date().toISOString(),
+        baseline_weight_kg: (Number.isFinite(snapW) && snapW > 20 && snapW < 300) ? Number(snapW.toFixed(2)) : null,
+        baseline_lean_kg: (Number.isFinite(snapL) && snapL > 20 && snapL < 200) ? Number(snapL.toFixed(2)) : null
       });
       if (typeof beep === 'function') beep(780, 0.08);
       if (typeof showToast === 'function') {
@@ -345,13 +478,80 @@
       return applied;
     }
 
+    function renderFuelPlanPlateauCutCard() {
+      const card = typeof document !== 'undefined' ? document.getElementById('fuelPlanPlateauCutCard') : null;
+      if (!card) return;
+      const trim = getPlateauKcalTrimState();
+      const removal = evaluatePlateauTrimRemovalSignal();
+      const currentTarget = getCanonicalDailyCalorieTarget();
+      const normalTarget = trim.applied_today ? (currentTarget + trim.trim_kcal) : currentTarget;
+      const tighterCap = Math.max(1600, normalTarget - 250);
+      const consumedCals = Number((typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.totals?.calories) || 0);
+      const startsTomorrowIfActivated = consumedCals >= tighterCap;
+
+      let statusLabel = 'Baseline';
+      let statusColor = 'var(--text-muted)';
+      let statusBg = 'rgba(255,255,255,0.06)';
+      let statusBorder = 'rgba(255,255,255,0.12)';
+      if (trim.active && removal.shouldRemove) {
+        statusLabel = removal.badge || 'Removal Suggested';
+        statusColor = removal.tone === 'danger' ? '#fca5a5' : (removal.tone === 'success' ? '#6ee7b7' : '#fcd34d');
+        statusBg = removal.tone === 'danger' ? 'rgba(239,68,68,0.14)' : (removal.tone === 'success' ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)');
+        statusBorder = removal.tone === 'danger' ? 'rgba(239,68,68,0.4)' : (removal.tone === 'success' ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)');
+      } else if (trim.active) {
+        statusLabel = trim.applied_today ? `Active (-${trim.trim_kcal}/d)` : `Starts ${trim.effective_from || 'Tomorrow'}`;
+        statusColor = '#c4b5fd';
+        statusBg = 'rgba(139,92,246,0.16)';
+        statusBorder = 'rgba(139,92,246,0.45)';
+      }
+
+      const btnLabel = trim.active
+        ? (removal.shouldRemove ? 'Restore Normal Target' : `Clear -${trim.trim_kcal} kcal/d Cut`)
+        : (startsTomorrowIfActivated ? 'Schedule -250 kcal/d From Tomorrow' : 'Activate -250 kcal/d Cut');
+      const btnBg = trim.active
+        ? (removal.shouldRemove ? 'rgba(16,185,129,0.22)' : 'rgba(255,255,255,0.08)')
+        : 'rgba(139,92,246,0.25)';
+      const btnColor = trim.active && removal.shouldRemove ? '#a7f3d0' : '#fff';
+      const btnBorder = trim.active
+        ? (removal.shouldRemove ? 'rgba(16,185,129,0.5)' : 'rgba(255,255,255,0.2)')
+        : 'rgba(139,92,246,0.5)';
+
+      const removalHtml = (trim.active && removal.shouldRemove)
+        ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:${statusBg}; border:1px solid ${statusBorder}; font-size:11.5px; color:#fff; line-height:1.4;"><strong>${_escFlex(removal.badge)}:</strong> ${_escFlex(removal.reason)}</div>`
+        : '';
+
+      card.innerHTML = `
+<div class="card" style="padding:12px 14px; margin-bottom:12px; border:1px solid ${trim.active ? statusBorder : 'var(--border)'}; background:var(--surface-card, #14161e); border-radius:12px;">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+<div style="font-size:12.5px; font-weight:800; color:#fff;">📉 Manual Deficit Cut (-250 kcal/d)</div>
+<span style="font-size:10px; font-weight:800; color:${statusColor}; background:${statusBg}; border:1px solid ${statusBorder}; padding:2px 8px; border-radius:5px;">${_escFlex(statusLabel)}</span>
+</div>
+<div style="font-size:11.5px; color:var(--text-secondary); margin-top:6px; line-height:1.45;">
+Trims 250 kcal/d from carbs &amp; fats going forwards while keeping your <strong>protein anchor locked</strong> (auto-pauses if sick; suggests removal once weight moves or recovery strains).
+</div>
+${removalHtml}
+<button type="button" id="btnFuelPlanTogglePlateauCut" onclick="applyPlateauEatLessLever(250)" style="margin-top:9px; width:100%; padding:9px 12px; font-size:12px; font-weight:800; border-radius:8px; background:${btnBg}; color:${btnColor}; border:1px solid ${btnBorder}; cursor:pointer;">${_escFlex(btnLabel)}</button>
+</div>
+      `;
+    }
+
     function renderFuelPlateauTrimBanner() {
+      renderFuelPlanPlateauCutCard();
       const el = typeof document !== 'undefined' ? document.getElementById('fuelPlateauTrimBanner') : null;
       if (!el) return;
       const trim = getPlateauKcalTrimState();
       if (!trim.active) {
         el.style.display = 'none';
         el.innerHTML = '';
+        return;
+      }
+      const removal = evaluatePlateauTrimRemovalSignal();
+      if (removal.shouldRemove) {
+        const borderCol = removal.tone === 'danger' ? 'rgba(239,68,68,0.5)' : (removal.tone === 'success' ? 'rgba(16,185,129,0.5)' : 'rgba(245,158,11,0.5)');
+        const bgCol = removal.tone === 'danger' ? 'rgba(239,68,68,0.14)' : (removal.tone === 'success' ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)');
+        const txtCol = removal.tone === 'danger' ? '#fecaca' : (removal.tone === 'success' ? '#d1fae5' : '#fef3c7');
+        el.style.display = 'block';
+        el.innerHTML = `<div class="fuel-today-flex-banner" style="margin-top:6px; border-color:${borderCol}; background:${bgCol}; color:${txtCol}; flex-wrap:wrap; gap:8px;"><span style="flex:1; min-width:180px; line-height:1.35;"><strong>${_escFlex(removal.badge)}:</strong> ${_escFlex(removal.reason)}</span><button type="button" onclick="clearPlateauEatLessLever()" style="background:rgba(255,255,255,0.18); color:#fff; border:1px solid rgba(255,255,255,0.32); border-radius:6px; padding:5px 10px; font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">Restore Normal Target</button></div>`;
         return;
       }
       const label = trim.applied_today
@@ -445,10 +645,12 @@
     if (typeof window !== 'undefined') {
       window.getCanonicalDailyCalorieTarget = getCanonicalDailyCalorieTarget;
       window.getPlateauKcalTrimState = getPlateauKcalTrimState;
+      window.evaluatePlateauTrimRemovalSignal = evaluatePlateauTrimRemovalSignal;
       window.setPlateauKcalTrim = setPlateauKcalTrim;
       window.applyPlateauEatLessLever = applyPlateauEatLessLever;
       window.clearPlateauEatLessLever = clearPlateauEatLessLever;
       window.renderFuelPlateauTrimBanner = renderFuelPlateauTrimBanner;
+      window.renderFuelPlanPlateauCutCard = renderFuelPlanPlateauCutCard;
     }
 
     // ==================== MYNETDIARY ENGINE & MACRO BREAKDOWN ====================
@@ -3589,6 +3791,7 @@ ${days.map(d => {
       const flex = summary && summary.flex_refeed ? summary.flex_refeed : null;
       if (typeof window !== 'undefined') window._lastFlexRefeedStatus = flex;
       _updateFuelTodayFlexBanner(flex);
+      renderFuelPlateauTrimBanner();
       if (flex && flex.rolling_balance) {
         try {
           if (typeof updateRunwayUI === 'function') updateRunwayUI();

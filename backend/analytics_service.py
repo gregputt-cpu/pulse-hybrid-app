@@ -960,10 +960,15 @@ def recalculate_nutrition(
         if trim_kcal > 0:
             scheduled_future = bool(eff_from and target_date_str < eff_from)
             applied_today = bool(not scheduled_future and not illness_active)
+            raw_bw = _finite_float(plateau_pref.get("baseline_weight_kg"))
+            raw_bl = _finite_float(plateau_pref.get("baseline_lean_kg"))
             plateau_trim_meta = {
                 "active": True,
                 "trim_kcal": trim_kcal,
                 "effective_from": eff_from,
+                "set_at": str(plateau_pref.get("set_at") or "")[:40],
+                "baseline_weight_kg": round(raw_bw, 2) if (raw_bw is not None and 20 < raw_bw < 300) else None,
+                "baseline_lean_kg": round(raw_bl, 2) if (raw_bl is not None and 20 < raw_bl < 200) else None,
                 "applied_today": applied_today,
             }
             if applied_today:

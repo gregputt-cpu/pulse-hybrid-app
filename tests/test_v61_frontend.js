@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.37`), `index.html missing ./${s}?v=6.37`);
+        assert(indexHtml.includes(`./${s}?v=6.38`), `index.html missing ./${s}?v=6.38`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.37'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.37'), 'index.html boot splash must display v6.37');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.37'), 'index.html Settings modal must display v6.37');
+      assert(indexHtml.includes('./css/styles.css?v=6.38'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.38'), 'index.html boot splash must display v6.38');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.38'), 'index.html Settings modal must display v6.38');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.37-20261214');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.38-20261214');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.37-20261214');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.38-20261214');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -5134,6 +5134,93 @@ async function runAllTests() {
         appLever.cleanupTimers();
       }
       console.log('PASS [53] v6.37 Smoothed Plateau Spike Guard + Interactive Option 1 (Burn More) & Option 2 (Eat Less) Levers');
+    }
+
+    // [54] v6.38 Smart Cut-Removal Nudges, Option 1 Recovery Guard & Fuel Plan Manual Cut Switch
+    {
+      const appRem = createAppHarness();
+      try {
+        const todayIso54 = appRem.ctx.getLocalDateStr();
+        const dt16 = new Date(`${todayIso54}T12:00:00Z`);
+        dt16.setUTCDate(dt16.getUTCDate() - 16);
+        const iso16Ago = dt16.toISOString().slice(0, 10);
+
+        appRem.eval(`
+          window.BAKED_LIVE_STATE = {
+            date: '${todayIso54}',
+            garmin: { body_battery: 72, sleep_score: 82, training_readiness: 76, steps: 8000, active_calories: 400, today_activities: [], recent_activities: [] },
+            renpho: { weight_kg: 96.50, body_fat_pct: 16.8, lean_mass_kg: 80.29, bf_estimated: false, weight_source: 'renpho_direct_cloud' },
+            athlete: { target_body_fat_pct: 15.0 },
+            nutrition: { base_calorie_target: 2092, base_protein_target_g: 200, calorie_target: 2492, protein_target_g: 200, carbs_target_g: 240, fat_target_g: 70 }
+          };
+          window.PULSE_ANALYTICS_SUMMARY = {
+            adaptive_tdee: { status: 'ready', weight_trend_kg_per_week: -0.10 },
+            overreaching: { status: 'optimal', acwr: 1.02 },
+            autonomic: { alert_level: 0, system_state: 'CALM', illness: { active_today: false, post_illness_ramp_active: false } }
+          };
+          myNetDiaryData.totals = { calories: 1000, protein: 100, carbs: 80, fat: 30, fiber: 15, sugar: 15 };
+        `);
+
+        // 1. Activate -250 kcal cut -> snapshots baseline weight (96.5) & lean mass (80.29), no removal signal yet
+        const stOn = appRem.ctx.applyPlateauEatLessLever(250);
+        assert.strictEqual(stOn.active, true);
+        assert.strictEqual(stOn.baseline_weight_kg, 96.5, 'Must snapshot baseline_weight_kg on activation');
+        assert.strictEqual(stOn.baseline_lean_kg, 80.29, 'Must snapshot baseline_lean_kg on activation');
+        assert.strictEqual(appRem.ctx.evaluatePlateauTrimRemovalSignal().shouldRemove, false, 'Fresh active cut with calm metrics should not immediately suggest removal');
+        const planHtmlOn = appRem.document.getElementById('fuelPlanPlateauCutCard').innerHTML;
+        assert(planHtmlOn.includes('Manual Deficit Cut (-250 kcal/d)') && planHtmlOn.includes('Clear -250 kcal/d Cut'), `Fuel Plan card must show active toggle: ${planHtmlOn}`);
+
+        // 2. Plateau broken (>=0.5kg weight drop since cut started) -> removal nudge on Today & Fuel
+        appRem.eval('window.BAKED_LIVE_STATE.renpho.weight_kg = 95.90;');
+        const sigBroken = appRem.ctx.evaluatePlateauTrimRemovalSignal();
+        assert.strictEqual(sigBroken.shouldRemove, true);
+        assert.strictEqual(sigBroken.code, 'plateau_broken', `Expected plateau_broken, got ${JSON.stringify(sigBroken)}`);
+        appRem.ctx.renderMyNetDiaryEngine();
+        appRem.ctx.renderTodayTrainingRecommendations();
+        assert(appRem.document.getElementById('fuelPlateauTrimBanner').innerHTML.includes('Restore Normal Target'), 'Fuel banner must show Restore Normal Target');
+        assert(appRem.document.getElementById('todayTrainingDynamicSlot').innerHTML.includes('todayPlateauTrimRemovalCard'), 'Today tab must show removal nudge even when not plateaued');
+
+        // 3. Recovery strain (HRV Watch / high ACWR) -> recovery_strain signal + Option 1 recovery guard forces Zone 2 Walk
+        appRem.eval(`
+          window.BAKED_LIVE_STATE.renpho.weight_kg = 96.40;
+          window.PULSE_ANALYTICS_SUMMARY.autonomic.alert_level = 1;
+          window.PULSE_ANALYTICS_SUMMARY.overreaching = { status: 'deload_recommended', acwr: 1.32 };
+        `);
+        const sigRec = appRem.ctx.evaluatePlateauTrimRemovalSignal();
+        assert.strictEqual(sigRec.shouldRemove, true);
+        assert.strictEqual(sigRec.code, 'recovery_strain', `Expected recovery_strain, got ${JSON.stringify(sigRec)}`);
+        const vGuard = appRem.ctx.computeTodayWorkoutVerdict();
+        assert.strictEqual(vGuard.burnMoreGuarded, true, 'HRV Watch / ACWR >= 1.25 must set burnMoreGuarded=true');
+        const opt1Guard = appRem.ctx.applyPlateauBurnMoreLever();
+        assert.strictEqual(opt1Guard.archetypeKey, 'option_c', 'Option 1 under Recovery Guard must ONLY load Zone 2 Walk (option_c)');
+
+        // 4. Muscle protection (lean mass dipped >=0.4kg) takes priority over recovery_strain
+        appRem.eval('window.BAKED_LIVE_STATE.renpho.lean_mass_kg = 79.80;');
+        const sigMusc = appRem.ctx.evaluatePlateauTrimRemovalSignal();
+        assert.strictEqual(sigMusc.code, 'muscle_protection', `Expected muscle_protection, got ${JSON.stringify(sigMusc)}`);
+
+        // 5. Goal reached (<=15.0% BF) takes highest priority
+        appRem.eval('window.BAKED_LIVE_STATE.renpho.body_fat_pct = 14.9;');
+        const sigGoal = appRem.ctx.evaluatePlateauTrimRemovalSignal();
+        assert.strictEqual(sigGoal.code, 'goal_reached', `Expected goal_reached, got ${JSON.stringify(sigGoal)}`);
+
+        // 6. 14-day review nudge when cut has been running >=14 days with calm metrics
+        appRem.eval(`
+          window.BAKED_LIVE_STATE.renpho.body_fat_pct = 16.7;
+          window.BAKED_LIVE_STATE.renpho.lean_mass_kg = 80.25;
+          window.BAKED_LIVE_STATE.renpho.weight_kg = 96.35;
+          window.PULSE_ANALYTICS_SUMMARY.autonomic.alert_level = 0;
+          window.PULSE_ANALYTICS_SUMMARY.overreaching = { status: 'optimal', acwr: 1.00 };
+        `);
+        appRem.ctx.setPlateauKcalTrim({ active: true, trim_kcal: 250, effective_from: iso16Ago, baseline_weight_kg: 96.5, baseline_lean_kg: 80.29 }, { fromBoot: true });
+        const sig14 = appRem.ctx.evaluatePlateauTrimRemovalSignal();
+        assert.strictEqual(sig14.shouldRemove, true);
+        assert.strictEqual(sig14.code, 'review_14d', `Expected review_14d after 16 days, got ${JSON.stringify(sig14)}`);
+      } finally {
+        appRem.localStorage.clear();
+        appRem.cleanupTimers();
+      }
+      console.log('PASS [54] v6.38 Smart Cut-Removal Nudges, Option 1 Recovery Guard & Fuel Plan Manual Cut Switch');
     }
   } finally {
     app.cleanupTimers();

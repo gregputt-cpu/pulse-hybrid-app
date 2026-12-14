@@ -2708,6 +2708,12 @@ class ClientPreferencesPayload(BaseModel):
                 set_at = val.get("set_at", "")
                 if set_at is not None and (not isinstance(set_at, str) or len(set_at) > 40):
                     raise ValueError("plateau_kcal_trim.set_at must be a string <= 40 chars")
+                bw = val.get("baseline_weight_kg")
+                if bw is not None and (isinstance(bw, bool) or not isinstance(bw, (int, float)) or not math.isfinite(float(bw)) or not (20 < float(bw) < 300)):
+                    raise ValueError("plateau_kcal_trim.baseline_weight_kg must be in (20, 300)")
+                bl = val.get("baseline_lean_kg")
+                if bl is not None and (isinstance(bl, bool) or not isinstance(bl, (int, float)) or not math.isfinite(float(bl)) or not (20 < float(bl) < 200)):
+                    raise ValueError("plateau_kcal_trim.baseline_lean_kg must be in (20, 200)")
         return v
 
 

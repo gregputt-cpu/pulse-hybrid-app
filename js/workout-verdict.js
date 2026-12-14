@@ -4259,10 +4259,24 @@ function generateWorkoutFromGearAndGoal() {
         tomorrowPreview &&
         (tomorrowPreview.presetKey === 'option_a' || tomorrowPreview.presetKey === 'option_kb')
       );
+      const _autonomicWatchOrHigher = Boolean(
+        _autonomicState && (
+          Number(_autonomicState.alert_level || 0) >= 1 ||
+          _autonomicHighAlert
+        )
+      );
+      const burnMoreGuarded = Boolean(
+        _illnessToday ||
+        _postIllnessRamp ||
+        _autonomicWatchOrHigher ||
+        _sysOverreach.needsSystemicRecovery
+      );
       const roomForMore = Boolean(
         !_illnessToday &&
         !_postIllnessRamp &&
         !_autonomicHighAlert &&
+        !_autonomicWatchOrHigher &&
+        !_sysOverreach.needsSystemicRecovery &&
         !isRecoveryDayMode &&
         completedCheck &&
         completedCheck.isLightOrNonStrength &&
@@ -4371,6 +4385,7 @@ function generateWorkoutFromGearAndGoal() {
         isPlateaued,
         plateauSuppressedBySpike,
         plateauTrim: activeTrim,
+        burnMoreGuarded,
         weightDeltaKg,
         bfDeltaPct,
         trendDays,
@@ -4863,15 +4878,37 @@ ${habitItems.map(h => {
       );
 
       const sessCount = completed ? (completed.sessionCount || 1) : 0;
-      const bonusOptionLabel = sessCount >= 2
-        ? (verdict.stepsRemaining >= 2000 ? `Top up ${verdict.stepsRemaining.toLocaleString()} steps (15–20m walk)` : 'Optional 15m core / mobility flush')
-        : (verdict.stepsRemaining >= 3500 ? 'Add 30–40m brisk walk or second session' : 'Add 25m strength / KB finisher');
-      const bonusKcalVal = sessCount >= 2 ? (verdict.stepsRemaining >= 2000 ? 150 : 120) : (verdict.secondSession ? verdict.secondSession.targetBurn : 280);
+      const bonusOptionLabel = verdict.burnMoreGuarded
+        ? 'Easy Zone 2 walk only (Recovery Guard — no HIIT/strength finishers)'
+        : (sessCount >= 2
+          ? (verdict.stepsRemaining >= 2000 ? `Top up ${verdict.stepsRemaining.toLocaleString()} steps (15–20m walk)` : 'Optional 15m core / mobility flush')
+          : (verdict.stepsRemaining >= 3500 ? 'Add 30–40m brisk walk or second session' : 'Add 25m strength / KB finisher'));
+      const bonusKcalVal = verdict.burnMoreGuarded
+        ? 150
+        : (sessCount >= 2 ? (verdict.stepsRemaining >= 2000 ? 150 : 120) : (verdict.secondSession ? verdict.secondSession.targetBurn : 280));
 
-      const opt1BtnLabel = (verdict.roomForMore && verdict.secondSession)
-        ? 'Load 2nd Session ➔'
-        : (sessCount >= 2 ? 'Load Walk / Flush ➔' : (verdict.stepsRemaining >= 3500 ? 'Load Walk / Session ➔' : 'Load Finisher ➔'));
+      const opt1BtnLabel = verdict.burnMoreGuarded
+        ? 'Load Zone 2 Walk ➔'
+        : ((verdict.roomForMore && verdict.secondSession)
+          ? 'Load 2nd Session ➔'
+          : (sessCount >= 2 ? 'Load Walk / Flush ➔' : (verdict.stepsRemaining >= 3500 ? 'Load Walk / Session ➔' : 'Load Finisher ➔')));
       const pTrim = verdict.plateauTrim || ((typeof getPlateauKcalTrimState === 'function') ? getPlateauKcalTrimState() : { active: false, trim_kcal: 0, applied_today: false, scheduled_future: false });
+      const pRemoval = (typeof evaluatePlateauTrimRemovalSignal === 'function')
+        ? evaluatePlateauTrimRemovalSignal()
+        : { shouldRemove: false, code: null, tone: 'none', badge: '', reason: '' };
+      const remColor = pRemoval.tone === 'danger' ? '#fca5a5' : (pRemoval.tone === 'success' ? '#6ee7b7' : '#fcd34d');
+      const remBg = pRemoval.tone === 'danger' ? 'rgba(239,68,68,0.12)' : (pRemoval.tone === 'success' ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)');
+      const remBorder = pRemoval.tone === 'danger' ? 'rgba(239,68,68,0.42)' : (pRemoval.tone === 'success' ? 'rgba(16,185,129,0.42)' : 'rgba(245,158,11,0.42)');
+      const plateauRemovalHtml = (pTrim.active && pRemoval.shouldRemove) ? `
+<div id="todayPlateauTrimRemovalCard" style="margin-top:10px; padding:10px 12px; background:${remBg}; border:1px solid ${remBorder}; border-radius:10px;">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+<strong style="font-size:10.5px; color:${remColor}; text-transform:uppercase; letter-spacing:0.04em;">${escapeHtml(pRemoval.badge)} • Remove -${pTrim.trim_kcal} kcal Cut</strong>
+</div>
+<div style="font-size:11.5px; color:#e2e8f0; margin-top:4px; line-height:1.4;">${escapeHtml(pRemoval.reason)}</div>
+<button type="button" id="btnTodayRestoreNormalTarget" onclick="clearPlateauEatLessLever()" style="margin-top:7px; width:100%; padding:7px 10px; font-size:11px; font-weight:800; background:rgba(255,255,255,0.14); color:#fff; border:1px solid ${remBorder}; border-radius:6px; cursor:pointer;">Restore Normal Target</button>
+</div>
+      ` : '';
+
       const alreadyPastTighterCap = verdict.consumedCals >= verdict.tighterCalTarget;
       const opt2Header = pTrim.active
         ? (pTrim.applied_today ? '✓ Option 2: Eat Less Active' : '✓ Option 2: Starts Tomorrow')
@@ -4892,14 +4929,14 @@ ${habitItems.map(h => {
         ? 'margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:rgba(16,185,129,0.22); color:#a7f3d0; border:1px solid rgba(16,185,129,0.5); border-radius:5px; cursor:pointer;'
         : 'margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:rgba(139,92,246,0.25); color:#fff; border:1px solid rgba(139,92,246,0.45); border-radius:5px; cursor:pointer;';
 
-      const plateauDualHtml = (verdict.isPlateaued || verdict.roomForMore) ? `
+      const plateauDualHtml = `${plateauRemovalHtml}${(verdict.isPlateaued || verdict.roomForMore) ? `
 <div style="margin-top:10px; padding:10px; background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.25); border-radius:10px;">
 <div style="font-size:10.5px; font-weight:800; color:#fbbf24; text-transform:uppercase; letter-spacing:0.05em; margin-bottom:6px;">
             ⚖️ ${verdict.isPlateaued && verdict.trendDays >= 3 ? `Weight/BF Plateau (${verdict.weightDeltaKg >= 0 ? '+' : ''}${verdict.weightDeltaKg}kg over ${verdict.trendDays}d)` : `Goal Runway (${scaleWeight}kg / ${bodyFatPct}% → 15.0%)`} • Pick Your Lever
 </div>
 <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
 <div onclick="applyPlateauBurnMoreLever()" style="background:rgba(0,229,255,0.07); border:1px solid rgba(0,229,255,0.25); border-radius:8px; padding:8px; cursor:pointer;">
-<div style="font-size:10px; font-weight:800; color:var(--primary); text-transform:uppercase;">Option 1: Burn More</div>
+<div style="font-size:10px; font-weight:800; color:var(--primary); text-transform:uppercase;">${verdict.burnMoreGuarded ? '🛡️ Option 1: Easy Walk' : 'Option 1: Burn More'}</div>
 <div style="font-size:11.5px; font-weight:700; color:#fff; margin-top:2px;">+${bonusKcalVal} kcal Output</div>
 <div style="font-size:10px; color:var(--text-muted); margin-top:2px; line-height:1.35;">${bonusOptionLabel}</div>
 <button type="button" id="btnPlateauBurnMore" onclick="event.stopPropagation(); applyPlateauBurnMoreLever()" style="margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:var(--primary); color:#000; border:none; border-radius:5px; cursor:pointer;">${opt1BtnLabel}</button>
@@ -4913,7 +4950,7 @@ ${pTrim.active ? `<div style="margin-top:5px; text-align:center;"><a href="#" on
 </div>
 </div>
 </div>
-      ` : '';
+      ` : ''}`;
 
       if (completed && verdict.roomForMore && verdict.secondSession) {
         if (hdrText) {
@@ -5134,7 +5171,11 @@ ${pTrim.active ? `<div style="margin-top:5px; text-align:center;"><a href="#" on
       let targetKbSub = null;
       let toastLabel = '';
 
-      if (verdict.roomForMore && verdict.secondSession) {
+      if (verdict.burnMoreGuarded) {
+        targetArch = 'option_c';
+        targetTime = '20m';
+        toastLabel = 'Easy Zone 2 Walk (Recovery Guard — no HIIT/strength finisher)';
+      } else if (verdict.roomForMore && verdict.secondSession) {
         targetArch = verdict.secondSession.archetypeKey || 'option_b';
         targetTime = Number(verdict.secondSession.durationMin || 25) <= 25 ? '20m' : '35m';
         if (targetArch === 'option_kb') {
