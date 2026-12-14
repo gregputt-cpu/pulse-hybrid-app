@@ -189,7 +189,8 @@
       garmin_barbell_plate_only: { lsKey: 'pulse_garmin_barbell_plate_only', json: true },
       deload_week_active: { lsKey: 'pulse_deload_week_active', json: true },
       saved_workout_templates: { lsKey: 'pulse_saved_workout_templates', json: true },
-      daily_habits: { lsKey: 'pulse_daily_habits', json: true }
+      daily_habits: { lsKey: 'pulse_daily_habits', json: true },
+      plateau_kcal_trim: { lsKey: 'pulse_plateau_kcal_trim', json: true }
     };
     const PULSE_PREF_TIMESTAMPS_KEY = 'pulse_pref_timestamps_v1';
 
@@ -283,6 +284,8 @@
           if (typeof renderSavedTemplatesBar === 'function') renderSavedTemplatesBar();
         } else if (key === 'daily_habits') {
           if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
+        } else if (key === 'plateau_kcal_trim') {
+          if (typeof setPlateauKcalTrim === 'function') setPlateauKcalTrim(val, callOpts);
         }
       } catch (e) {}
     }

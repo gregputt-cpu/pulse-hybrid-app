@@ -2687,6 +2687,27 @@ class ClientPreferencesPayload(BaseModel):
                     or not math.isfinite(float(raw_fp)) or not (15 <= float(raw_fp) <= 65)
                 ):
                     raise ValueError("pro_dial_macros.fat_pct must be in [15, 65]")
+            if key == "plateau_kcal_trim":
+                val = entry.value
+                if not isinstance(val, dict):
+                    raise ValueError("plateau_kcal_trim must be an object")
+                if not isinstance(val.get("active"), bool):
+                    raise ValueError("plateau_kcal_trim.active must be a boolean")
+                raw_tk = val.get("trim_kcal", 0)
+                if isinstance(raw_tk, bool) or not isinstance(raw_tk, (int, float)) or not math.isfinite(float(raw_tk)) or not (0 <= float(raw_tk) <= 500):
+                    raise ValueError("plateau_kcal_trim.trim_kcal must be in [0, 500]")
+                eff_from = val.get("effective_from", "")
+                if eff_from is not None:
+                    if not isinstance(eff_from, str) or len(eff_from) > 12:
+                        raise ValueError("plateau_kcal_trim.effective_from must be a YYYY-MM-DD string")
+                    if eff_from:
+                        try:
+                            datetime.strptime(eff_from, "%Y-%m-%d")
+                        except ValueError:
+                            raise ValueError("plateau_kcal_trim.effective_from must be a valid YYYY-MM-DD date")
+                set_at = val.get("set_at", "")
+                if set_at is not None and (not isinstance(set_at, str) or len(set_at) > 40):
+                    raise ValueError("plateau_kcal_trim.set_at must be a string <= 40 chars")
         return v
 
 
@@ -2723,6 +2744,7 @@ _NUTRITION_PREF_TRIGGERS = (
     "diet_strategy",
     "carb_cycle_level",
     "pro_dial_macros",
+    "plateau_kcal_trim",
 )
 
 

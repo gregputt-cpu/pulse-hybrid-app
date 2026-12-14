@@ -4136,36 +4136,106 @@ function generateWorkoutFromGearAndGoal() {
       const stepsRemaining = Math.max(0, stepGoal - stepsToday);
       const stepPct = Math.min(100, Math.round((stepsToday / stepGoal) * 100));
 
-      // 14-day Renpho plateau detection
+      // 14-day Renpho plateau detection (smoothed multi-day trend + overnight water/glycogen spike guard)
       let isPlateaued = false;
+      let plateauSuppressedBySpike = false;
       let weightDeltaKg = 0;
       let bfDeltaPct = 0;
       let trendDays = 0;
       const rawHist = Array.isArray(window.PULSE_RENPHO_HISTORY) ? window.PULSE_RENPHO_HISTORY : [];
       const cutoff14Ts = Math.floor(Date.now() / 1000) - (14 * 86400);
       const hist = rawHist.filter(r => r && (!r.timestamp || Number(r.timestamp) >= cutoff14Ts));
+      const _medianNum = (arr) => {
+        const nums = arr.map(Number).filter(n => Number.isFinite(n)).sort((a, b) => a - b);
+        if (!nums.length) return null;
+        const mid = Math.floor(nums.length / 2);
+        return nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+      };
       if (hist.length >= 2) {
         const sorted = hist.slice().sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-        const first = sorted[0];
-        const last = sorted[sorted.length - 1];
+        // Deduplicate to latest reading per calendar day so multiple same-day weigh-ins don't skew window
+        const byDayMap = new Map();
+        sorted.forEach((r, idx) => {
+          const dKey = r.date_str
+            ? String(r.date_str).slice(0, 10)
+            : (r.timestamp ? new Date(Number(r.timestamp) * 1000).toISOString().slice(0, 10) : `idx_${idx}`);
+          byDayMap.set(dKey, r);
+        });
+        const dailySorted = Array.from(byDayMap.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+        const first = dailySorted[0];
+        const last = dailySorted[dailySorted.length - 1];
         const tsDiffDays = ((last.timestamp || 0) - (first.timestamp || 0)) / 86400;
         trendDays = Math.round(tsDiffDays);
-        if (first.weight_kg && last.weight_kg) {
+
+        const scaleShieldActive = Boolean(
+          typeof window !== 'undefined' &&
+          window.PULSE_ANALYTICS_SUMMARY &&
+          window.PULSE_ANALYTICS_SUMMARY.flex_refeed &&
+          window.PULSE_ANALYTICS_SUMMARY.flex_refeed.scale_shield &&
+          window.PULSE_ANALYTICS_SUMMARY.flex_refeed.scale_shield.active
+        );
+        const cachedCoach7 = (typeof _readCachedWeeklyCoachReview === 'function') ? _readCachedWeeklyCoachReview(7) : null;
+        const coachSpikeActive = Boolean(cachedCoach7 && cachedCoach7.scale_context && cachedCoach7.scale_context.is_spike);
+
+        let recentWaterSpike = false;
+        if (dailySorted.length >= 3 && Number(last.weight_kg) > 0) {
+          const priorSlice = dailySorted.slice(Math.max(0, dailySorted.length - 4), dailySorted.length - 1);
+          const priorMedW = _medianNum(priorSlice.map(r => r.weight_kg).filter(v => Number(v) > 0));
+          if (priorMedW !== null && (Number(last.weight_kg) - priorMedW) >= 0.75) {
+            recentWaterSpike = true;
+          }
+        }
+        plateauSuppressedBySpike = Boolean(scaleShieldActive || coachSpikeActive || recentWaterSpike);
+
+        // Compare smoothed early cluster vs smoothed late cluster (excluding a single-day spike tail)
+        const trendRows = (recentWaterSpike && dailySorted.length >= 4)
+          ? dailySorted.slice(0, dailySorted.length - 1)
+          : dailySorted;
+        const clusterN = trendRows.length >= 6 ? 3 : (trendRows.length >= 4 ? 2 : 1);
+        const earlyW = _medianNum(trendRows.slice(0, clusterN).map(r => r.weight_kg).filter(v => Number(v) > 0));
+        const lateW = _medianNum(trendRows.slice(trendRows.length - clusterN).map(r => r.weight_kg).filter(v => Number(v) > 0));
+        if (earlyW !== null && lateW !== null) {
+          weightDeltaKg = Number((lateW - earlyW).toFixed(2));
+        } else if (first.weight_kg && last.weight_kg) {
           weightDeltaKg = Number((last.weight_kg - first.weight_kg).toFixed(2));
         }
-        if (first.body_fat_pct && last.body_fat_pct) {
+
+        const earlyBf = _medianNum(trendRows.slice(0, clusterN).map(r => r.body_fat_pct).filter(v => Number(v) > 0));
+        const lateBf = _medianNum(trendRows.slice(trendRows.length - clusterN).map(r => r.body_fat_pct).filter(v => Number(v) > 0));
+        if (earlyBf !== null && lateBf !== null) {
+          bfDeltaPct = Number((lateBf - earlyBf).toFixed(2));
+        } else if (first.body_fat_pct && last.body_fat_pct) {
           bfDeltaPct = Number((last.body_fat_pct - first.body_fat_pct).toFixed(2));
         }
-        if (tsDiffDays >= 10 && hist.length >= 4 && (weightDeltaKg >= -0.2 && bfDeltaPct >= -0.2)) {
+
+        const adaptiveTrendWk = (
+          typeof window !== 'undefined' &&
+          window.PULSE_ANALYTICS_SUMMARY &&
+          window.PULSE_ANALYTICS_SUMMARY.adaptive_tdee &&
+          window.PULSE_ANALYTICS_SUMMARY.adaptive_tdee.status === 'ready' &&
+          Number.isFinite(Number(window.PULSE_ANALYTICS_SUMMARY.adaptive_tdee.weight_trend_kg_per_week))
+        ) ? Number(window.PULSE_ANALYTICS_SUMMARY.adaptive_tdee.weight_trend_kg_per_week) : null;
+        const activelyLosingByTdee = adaptiveTrendWk !== null && adaptiveTrendWk <= -0.2;
+
+        if (
+          tsDiffDays >= 10 &&
+          dailySorted.length >= 4 &&
+          !plateauSuppressedBySpike &&
+          !activelyLosingByTdee &&
+          (weightDeltaKg >= -0.2 && bfDeltaPct >= -0.2)
+        ) {
           isPlateaued = true;
         }
       }
 
-      const baseCalTarget = Number(
+      const activeTrim = (typeof getPlateauKcalTrimState === 'function') ? getPlateauKcalTrimState() : { active: false, trim_kcal: 0, applied_today: false, scheduled_future: false };
+      const rawCalTarget = Number(
+        (typeof getCanonicalDailyCalorieTarget === 'function' ? getCanonicalDailyCalorieTarget() : 0) ||
         (typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.targets?.calories) ||
         window.BAKED_LIVE_STATE?.nutrition?.calorie_target ||
         2437
       );
+      const baseCalTarget = activeTrim.applied_today ? (rawCalTarget + Number(activeTrim.trim_kcal || 0)) : rawCalTarget;
       const consumedCals = Number((typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.totals?.calories) || 0);
       const tighterCalTarget = Math.max(1850, baseCalTarget - 250);
 
@@ -4299,6 +4369,8 @@ function generateWorkoutFromGearAndGoal() {
         stepsRemaining,
         stepPct,
         isPlateaued,
+        plateauSuppressedBySpike,
+        plateauTrim: activeTrim,
         weightDeltaKg,
         bfDeltaPct,
         trendDays,
@@ -4796,23 +4868,48 @@ ${habitItems.map(h => {
         : (verdict.stepsRemaining >= 3500 ? 'Add 30–40m brisk walk or second session' : 'Add 25m strength / KB finisher');
       const bonusKcalVal = sessCount >= 2 ? (verdict.stepsRemaining >= 2000 ? 150 : 120) : (verdict.secondSession ? verdict.secondSession.targetBurn : 280);
 
+      const opt1BtnLabel = (verdict.roomForMore && verdict.secondSession)
+        ? 'Load 2nd Session ➔'
+        : (sessCount >= 2 ? 'Load Walk / Flush ➔' : (verdict.stepsRemaining >= 3500 ? 'Load Walk / Session ➔' : 'Load Finisher ➔'));
+      const pTrim = verdict.plateauTrim || ((typeof getPlateauKcalTrimState === 'function') ? getPlateauKcalTrimState() : { active: false, trim_kcal: 0, applied_today: false, scheduled_future: false });
+      const alreadyPastTighterCap = verdict.consumedCals >= verdict.tighterCalTarget;
+      const opt2Header = pTrim.active
+        ? (pTrim.applied_today ? '✓ Option 2: Eat Less Active' : '✓ Option 2: Starts Tomorrow')
+        : 'Option 2: Eat Less';
+      const opt2Headline = pTrim.active
+        ? (pTrim.applied_today ? `-${pTrim.trim_kcal} kcal/d (~${verdict.tighterCalTarget.toLocaleString()} kcal)` : `-${pTrim.trim_kcal} kcal/d from ${pTrim.effective_from || 'tomorrow'}`)
+        : (alreadyPastTighterCap ? '-250 kcal/d From Tomorrow' : `Cap ~${verdict.tighterCalTarget.toLocaleString()} kcal`);
+      const opt2Sub = pTrim.active
+        ? (pTrim.applied_today ? 'Active today & going forwards (Protein locked)' : `Today already at ${verdict.consumedCals.toLocaleString()} kcal — active going forwards`)
+        : (alreadyPastTighterCap ? `Already at ${verdict.consumedCals.toLocaleString()} kcal today — applies from tomorrow onwards` : `-250 kcal today & onwards (${verdict.consumedCals.toLocaleString()} logged)`);
+      const opt2BtnLabel = pTrim.active
+        ? (pTrim.applied_today ? 'Undo -250 kcal Cut' : 'Cancel Tomorrow Cut')
+        : (alreadyPastTighterCap ? 'Start Tomorrow (-250) ➔' : 'Apply -250 kcal Cut ➔');
+      const opt2CardStyle = pTrim.active
+        ? 'background:rgba(16,185,129,0.10); border:1px solid rgba(16,185,129,0.42); border-radius:8px; padding:8px; cursor:pointer;'
+        : 'background:rgba(139,92,246,0.08); border:1px solid rgba(139,92,246,0.28); border-radius:8px; padding:8px; cursor:pointer;';
+      const opt2BtnStyle = pTrim.active
+        ? 'margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:rgba(16,185,129,0.22); color:#a7f3d0; border:1px solid rgba(16,185,129,0.5); border-radius:5px; cursor:pointer;'
+        : 'margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:rgba(139,92,246,0.25); color:#fff; border:1px solid rgba(139,92,246,0.45); border-radius:5px; cursor:pointer;';
+
       const plateauDualHtml = (verdict.isPlateaued || verdict.roomForMore) ? `
 <div style="margin-top:10px; padding:10px; background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.25); border-radius:10px;">
 <div style="font-size:10.5px; font-weight:800; color:#fbbf24; text-transform:uppercase; letter-spacing:0.05em; margin-bottom:6px;">
-            ⚖️ ${verdict.trendDays >= 3 ? `Weight/BF Plateau (${verdict.weightDeltaKg >= 0 ? '+' : ''}${verdict.weightDeltaKg}kg over ${verdict.trendDays}d)` : `Goal Runway (${scaleWeight}kg / ${bodyFatPct}% → 15.0%)`} • Pick Your Lever
+            ⚖️ ${verdict.isPlateaued && verdict.trendDays >= 3 ? `Weight/BF Plateau (${verdict.weightDeltaKg >= 0 ? '+' : ''}${verdict.weightDeltaKg}kg over ${verdict.trendDays}d)` : `Goal Runway (${scaleWeight}kg / ${bodyFatPct}% → 15.0%)`} • Pick Your Lever
 </div>
 <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-<div style="background:rgba(0,229,255,0.07); border:1px solid rgba(0,229,255,0.25); border-radius:8px; padding:8px;">
+<div onclick="applyPlateauBurnMoreLever()" style="background:rgba(0,229,255,0.07); border:1px solid rgba(0,229,255,0.25); border-radius:8px; padding:8px; cursor:pointer;">
 <div style="font-size:10px; font-weight:800; color:var(--primary); text-transform:uppercase;">Option 1: Burn More</div>
 <div style="font-size:11.5px; font-weight:700; color:#fff; margin-top:2px;">+${bonusKcalVal} kcal Output</div>
 <div style="font-size:10px; color:var(--text-muted); margin-top:2px; line-height:1.35;">${bonusOptionLabel}</div>
-<button type="button" onclick="openWorkoutTabFromVerdict()" style="margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:var(--primary); color:#000; border:none; border-radius:5px; cursor:pointer;">${sessCount >= 2 ? 'Bonus Finisher ➔' : 'Open Session ➔'}</button>
+<button type="button" id="btnPlateauBurnMore" onclick="event.stopPropagation(); applyPlateauBurnMoreLever()" style="margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:var(--primary); color:#000; border:none; border-radius:5px; cursor:pointer;">${opt1BtnLabel}</button>
 </div>
-<div style="background:rgba(139,92,246,0.08); border:1px solid rgba(139,92,246,0.28); border-radius:8px; padding:8px;">
-<div style="font-size:10px; font-weight:800; color:#c4b5fd; text-transform:uppercase;">Option 2: Eat Less</div>
-<div style="font-size:11.5px; font-weight:700; color:#fff; margin-top:2px;">Cap ~${verdict.tighterCalTarget.toLocaleString()} kcal</div>
-<div style="font-size:10px; color:var(--text-muted); margin-top:2px; line-height:1.35;">-250 kcal tighter today (${verdict.consumedCals.toLocaleString()} logged so far)</div>
-<button type="button" onclick="switchTab('fuel')" style="margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:rgba(139,92,246,0.25); color:#fff; border:1px solid rgba(139,92,246,0.45); border-radius:5px; cursor:pointer;">Check Fuel Tab ➔</button>
+<div onclick="applyPlateauEatLessLever()" style="${opt2CardStyle}">
+<div style="font-size:10px; font-weight:800; color:${pTrim.active ? '#6ee7b7' : '#c4b5fd'}; text-transform:uppercase;">${opt2Header}</div>
+<div style="font-size:11.5px; font-weight:700; color:#fff; margin-top:2px;">${opt2Headline}</div>
+<div style="font-size:10px; color:var(--text-muted); margin-top:2px; line-height:1.35;">${opt2Sub}</div>
+<button type="button" id="btnPlateauEatLess" onclick="event.stopPropagation(); applyPlateauEatLessLever()" style="${opt2BtnStyle}">${opt2BtnLabel}</button>
+${pTrim.active ? `<div style="margin-top:5px; text-align:center;"><a href="#" onclick="event.preventDefault(); event.stopPropagation(); switchTab('fuel'); if(typeof window.scrollTo==='function'){try{window.scrollTo({top:0,behavior:'smooth'});}catch(e){}}" style="font-size:10px; font-weight:700; color:#c4b5fd; text-decoration:underline;">View Fuel Target ➔</a></div>` : ''}
 </div>
 </div>
 </div>
@@ -5026,6 +5123,65 @@ ${habitItems.map(h => {
       requestWakeLock();
       beep(750, 0.08);
       speak((verdict.title || "Workout") + " loaded. Let's work!");
+    }
+
+    function applyPlateauBurnMoreLever() {
+      const verdict = computeTodayWorkoutVerdict();
+      const completed = (typeof getTodayCompletedWorkout === 'function') ? getTodayCompletedWorkout() : null;
+      const sessCount = completed ? (completed.sessionCount || 1) : 0;
+      let targetArch = verdict.archetypeKey || 'option_b';
+      let targetTime = '20m';
+      let targetKbSub = null;
+      let toastLabel = '';
+
+      if (verdict.roomForMore && verdict.secondSession) {
+        targetArch = verdict.secondSession.archetypeKey || 'option_b';
+        targetTime = Number(verdict.secondSession.durationMin || 25) <= 25 ? '20m' : '35m';
+        if (targetArch === 'option_kb') {
+          targetKbSub = verdict.secondSession.title && /strength|block/i.test(verdict.secondSession.title) ? 'grinds' : 'flow_2h';
+        }
+        toastLabel = verdict.secondSession.title || '2nd Session';
+      } else if (sessCount >= 2 || verdict.stepsRemaining >= 3500) {
+        targetArch = 'option_c';
+        targetTime = '20m';
+        toastLabel = verdict.stepsRemaining >= 2000
+          ? `Zone 2 Walk (${verdict.stepsRemaining.toLocaleString()} steps left)`
+          : '15m Core & Mobility Flush';
+      } else {
+        const gearMode = verdict.todayGearMode || getTodayGearMode();
+        const hasKb = gearMode === 'kb' || (typeof gearConfig !== 'undefined' && gearConfig && gearConfig.kettlebell);
+        if (hasKb) {
+          targetArch = 'option_kb';
+          targetKbSub = 'flow_2h';
+          toastLabel = '20–25m KB Flow Finisher (+280 kcal)';
+        } else {
+          targetArch = 'option_b';
+          toastLabel = '25m Conditioning Finisher (+280 kcal)';
+        }
+        targetTime = '20m';
+      }
+
+      window._userManualKbSubMode = Boolean(targetKbSub);
+      try { localStorage.setItem('pulse_today_time_mode', targetTime); } catch (e) {}
+      if (targetKbSub) {
+        try { localStorage.setItem('pulse_kb_submode', targetKbSub); } catch (e) {}
+      }
+      switchTab('train');
+      switchTrainView('prescribed');
+      loadDailyArchetype(targetArch);
+      window._userManualArchetype = true;
+      updateArchetypeStarBadge(targetArch, verdict.optionLabels);
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) {}
+      }
+      if (typeof requestWakeLock === 'function') requestWakeLock();
+      if (typeof beep === 'function') beep(750, 0.08);
+      if (typeof showToast === 'function') showToast(`⚡ Loaded: ${toastLabel}`);
+      if (typeof speak === 'function') speak(`${toastLabel} loaded. Let's work!`);
+      return { archetypeKey: targetArch, timeMode: targetTime, kbSubMode: targetKbSub, label: toastLabel };
+    }
+    if (typeof window !== 'undefined') {
+      window.applyPlateauBurnMoreLever = applyPlateauBurnMoreLever;
     }
 
     function launchDynamicWorkout(optionId) {

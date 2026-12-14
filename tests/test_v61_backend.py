@@ -1987,6 +1987,68 @@ def test_6_routes_analytics_and_idempotency() -> None:
         assert r_c2["review"]["metrics_snapshot"]["body"]["weight_kg"] == 95.8
         assert coach_review.is_cached_review_stale_for_state(r_c2["review"], st_w_new) is False
 
+    # 14. v6.37 plateau_kcal_trim cloud preference validation + today/tomorrow calorie recalculation
+    today_iso_37 = uk_today_str()
+    tmr_iso_37 = (uk_now().date() + timedelta(days=1)).isoformat()
+
+    # Invalid trim payloads must fail with 422
+    st_bad_trim, _, _ = asgi_json(
+        "POST",
+        "/api/preferences/state",
+        json_body={"fields": {"plateau_kcal_trim": {"value": {"active": True, "trim_kcal": 999}}}},
+    )
+    assert st_bad_trim == 422, f"Expected 422 for >500 trim_kcal, got {st_bad_trim}"
+
+    # Clear trim first to capture clean baseline calorie_target
+    st_clr0, _, _ = asgi_json(
+        "POST",
+        "/api/preferences/state",
+        json_body={"fields": {"plateau_kcal_trim": {"value": {"active": False, "trim_kcal": 0, "effective_from": ""}}}},
+    )
+    assert st_clr0 == 200
+    st_base_37 = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    base_cal_37 = int(st_base_37["nutrition"]["calorie_target"])
+    base_prot_37 = int(st_base_37["nutrition"]["protein_target_g"])
+
+    # Activate -250 kcal trim effective today -> immediate -250 kcal with protein locked
+    st_on_today, _, r_on_today = asgi_json(
+        "POST",
+        "/api/preferences/state",
+        json_body={"fields": {"plateau_kcal_trim": {"value": {"active": True, "trim_kcal": 250, "effective_from": today_iso_37}}}},
+    )
+    assert st_on_today == 200 and r_on_today["field_resolutions"]["plateau_kcal_trim"] == "accepted"
+    st_trimmed_37 = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    assert st_trimmed_37["nutrition"]["calorie_target"] == base_cal_37 - 250, st_trimmed_37["nutrition"]
+    assert st_trimmed_37["nutrition"]["protein_target_g"] == base_prot_37, "Protein anchor must stay locked under plateau cut"
+    assert st_trimmed_37["nutrition"]["plateau_trim"]["applied_today"] is True
+
+    # Schedule -250 kcal trim starting tomorrow -> today stays full, tomorrow applies -250 kcal
+    st_on_tmr, _, _ = asgi_json(
+        "POST",
+        "/api/preferences/state",
+        json_body={"fields": {"plateau_kcal_trim": {"value": {"active": True, "trim_kcal": 250, "effective_from": tmr_iso_37}}}},
+    )
+    assert st_on_tmr == 200
+    st_sched_37 = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    assert st_sched_37["nutrition"]["calorie_target"] == base_cal_37, "Tomorrow-scheduled cut must not alter today"
+    assert st_sched_37["nutrition"]["plateau_trim"]["applied_today"] is False
+
+    st_tmr_sim = json.loads(json.dumps(st_sched_37))
+    analytics_service.recalculate_nutrition(st_tmr_sim, tmr_iso_37)
+    assert st_tmr_sim["nutrition"]["calorie_target"] == base_cal_37 - 250, "Tomorrow recalculation must automatically apply -250 kcal"
+    assert st_tmr_sim["nutrition"]["plateau_trim"]["applied_today"] is True
+
+    # Deactivate trim cleanly
+    st_off_37, _, _ = asgi_json(
+        "POST",
+        "/api/preferences/state",
+        json_body={"fields": {"plateau_kcal_trim": {"value": {"active": False, "trim_kcal": 0, "effective_from": ""}}}},
+    )
+    assert st_off_37 == 200
+    st_restored_37 = state_store.load_live_state(str(ISOLATED_LIVE_STATE_PATH))
+    assert st_restored_37["nutrition"]["calorie_target"] == base_cal_37
+    assert st_restored_37["nutrition"]["plateau_trim"] is None
+
     print("PASS [6] Routes, Analytics & Scoped Idempotency")
 
 

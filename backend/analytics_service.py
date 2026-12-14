@@ -27,6 +27,7 @@ ALLOWED_PREF_KEYS = (
     "deload_week_active",
     "saved_workout_templates",
     "daily_habits",
+    "plateau_kcal_trim",
 )
 
 SCALAR_ENUM_PREF_KEYS = {
@@ -940,8 +941,36 @@ def recalculate_nutrition(
     pro_dial_macros = _pref_val("pro_dial_macros")
     goal_key = _pref_val("goal_key")
 
+    target_date_str = str(date_str or uk_today_str())[:10]
+    illness_status = None
+    if autonomic_service is not None:
+        try:
+            illness_status = autonomic_service.compute_illness_status(target_date_str)
+        except Exception:
+            illness_status = None
+    illness_active = bool(illness_status and illness_status.get("active_today"))
+
+    plateau_pref = _pref_val("plateau_kcal_trim")
+    plateau_trim_meta: Optional[Dict[str, Any]] = None
+    effective_base_cals = base_cals
+    if isinstance(plateau_pref, dict) and plateau_pref.get("active") is True:
+        raw_trim = _finite_float(plateau_pref.get("trim_kcal"))
+        trim_kcal = int(round(raw_trim)) if (raw_trim is not None and 50 <= raw_trim <= 500) else 0
+        eff_from = str(plateau_pref.get("effective_from") or "").strip()[:10]
+        if trim_kcal > 0:
+            scheduled_future = bool(eff_from and target_date_str < eff_from)
+            applied_today = bool(not scheduled_future and not illness_active)
+            plateau_trim_meta = {
+                "active": True,
+                "trim_kcal": trim_kcal,
+                "effective_from": eff_from,
+                "applied_today": applied_today,
+            }
+            if applied_today:
+                effective_base_cals = max(1600, base_cals - trim_kcal)
+
     targets = compute_macro_targets(
-        base_cals,
+        effective_base_cals,
         active_cals,
         base_prot,
         diet_strategy=diet_strategy,
@@ -953,19 +982,11 @@ def recalculate_nutrition(
 
     nutrition["base_calorie_target"] = base_cals
     nutrition["base_protein_target_g"] = base_prot
+    nutrition["plateau_trim"] = plateau_trim_meta
     nutrition["calorie_target"] = targets["calorie_target"]
     nutrition["protein_target_g"] = targets["protein_target_g"]
     nutrition["carbs_target_g"] = targets["carbs_target_g"]
     nutrition["fat_target_g"] = targets["fat_target_g"]
-
-    target_date_str = str(date_str or uk_today_str())[:10]
-    illness_status = None
-    if autonomic_service is not None:
-        try:
-            illness_status = autonomic_service.compute_illness_status(target_date_str)
-        except Exception:
-            illness_status = None
-    illness_active = bool(illness_status and illness_status.get("active_today"))
 
     flex_delta = compute_active_flex_delta(
         state,

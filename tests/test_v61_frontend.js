@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.36`), `index.html missing ./${s}?v=6.36`);
+        assert(indexHtml.includes(`./${s}?v=6.37`), `index.html missing ./${s}?v=6.37`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.36'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.36'), 'index.html boot splash must display v6.36');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.36'), 'index.html Settings modal must display v6.36');
+      assert(indexHtml.includes('./css/styles.css?v=6.37'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.37'), 'index.html boot splash must display v6.37');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.37'), 'index.html Settings modal must display v6.37');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.36-20261212');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.37-20261214');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.36-20261212');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.37-20261214');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -5039,6 +5039,101 @@ async function runAllTests() {
         appCoach.cleanupTimers();
       }
       console.log('PASS [52] v6.36 Overall Coach Assessment Auto-Refreshes on Live Weight / BF% Drift');
+    }
+
+    // [53] v6.37 Smoothed Plateau Spike Guard + Interactive Option 1 (Burn More) & Option 2 (Eat Less) Levers
+    {
+      const appLever = createAppHarness();
+      try {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const todayIso53 = appLever.ctx.getLocalDateStr();
+        const mkHistRow = (daysAgo, w, bf) => {
+          const ts = nowSec - (daysAgo * 86400);
+          return { timestamp: ts, date_str: new Date(ts * 1000).toISOString().slice(0, 10), weight_kg: w, body_fat_pct: bf };
+        };
+
+        // 1. Overnight +1.65kg water spike on top of a clean downward trend must NOT trigger false plateau
+        appLever.eval(`
+          window.BAKED_LIVE_STATE = {
+            date: '${todayIso53}',
+            garmin: { body_battery: 68, sleep_score: 82, training_readiness: 76, steps: 9500, active_calories: 500, today_activities: [], recent_activities: [] },
+            renpho: { weight_kg: 97.45, body_fat_pct: 17.1, lean_mass_kg: 80.79 },
+            nutrition: { base_calorie_target: 2092, base_protein_target_g: 200, calorie_target: 2592, protein_target_g: 200, carbs_target_g: 260, fat_target_g: 75 }
+          };
+          window.PULSE_RENPHO_HISTORY = ${JSON.stringify([
+            mkHistRow(13, 96.80, 17.0),
+            mkHistRow(10, 96.55, 16.9),
+            mkHistRow(7, 96.30, 16.9),
+            mkHistRow(4, 96.15, 16.8),
+            mkHistRow(2, 95.80, 16.8),
+            mkHistRow(0, 97.45, 17.1)
+          ])};
+        `);
+        const vSpike = appLever.ctx.computeTodayWorkoutVerdict();
+        assert.strictEqual(vSpike.plateauSuppressedBySpike, true, 'Overnight +1.65kg jump must set plateauSuppressedBySpike=true');
+        assert.strictEqual(vSpike.isPlateaued, false, 'Overnight water spike must NOT trigger false plateau alarm');
+
+        // 2. Genuine 13-day flat plateau triggers isPlateaued=true and renders interactive Option 1 & Option 2 levers
+        appLever.eval(`
+          window.PULSE_RENPHO_HISTORY = ${JSON.stringify([
+            mkHistRow(13, 96.60, 16.9),
+            mkHistRow(10, 96.55, 16.9),
+            mkHistRow(7, 96.65, 16.9),
+            mkHistRow(4, 96.60, 16.9),
+            mkHistRow(2, 96.65, 17.0),
+            mkHistRow(0, 96.70, 17.0)
+          ])};
+          myNetDiaryData.totals = { calories: 1200, protein: 110, carbs: 100, fat: 35, fiber: 15, sugar: 20 };
+        `);
+        const vFlat = appLever.ctx.computeTodayWorkoutVerdict();
+        assert.strictEqual(vFlat.isPlateaued, true, 'Genuine 13d flat trend must trigger isPlateaued=true');
+        appLever.ctx.renderTodayTrainingRecommendations();
+        const html53 = appLever.document.getElementById('todayTrainingDynamicSlot').innerHTML;
+        assert(html53.includes('applyPlateauBurnMoreLever()'), 'Option 1 must wire applyPlateauBurnMoreLever()');
+        assert(html53.includes('applyPlateauEatLessLever()'), 'Option 2 must wire applyPlateauEatLessLever()');
+
+        // 3. Option 1 (Burn More) loads the advertised finisher/walk and switches to Workout tab
+        const opt1Res = appLever.ctx.applyPlateauBurnMoreLever();
+        assert(opt1Res && (opt1Res.archetypeKey === 'option_kb' || opt1Res.archetypeKey === 'option_b'), `Expected KB/conditioning finisher for <3500 steps left, got ${JSON.stringify(opt1Res)}`);
+        assert.strictEqual(opt1Res.timeMode, '20m', 'Finisher must set quick 20m time mode');
+        assert.strictEqual(appLever.document.getElementById('tab-train').classList.contains('active'), true, 'Option 1 must switch to Workout tab');
+
+        // 4. Option 2 (Eat Less) early in day applies -250 kcal today & onwards, updates Fuel target & banner, and syncs preference
+        const prefPosts = [];
+        appLever.setFetchHandler(async (url, opts) => {
+          if (String(url).includes('/api/preferences/state')) {
+            prefPosts.push(JSON.parse(opts.body));
+          }
+          return makeMockResponse({ success: true, preferences: { fields: {} }, field_resolutions: {} }, { status: 200 });
+        });
+        const beforeTarget = appLever.ctx.getCanonicalDailyCalorieTarget();
+        const appliedToday = appLever.ctx.applyPlateauEatLessLever(250);
+        await flushMicrotasks();
+        assert.strictEqual(appliedToday.active, true);
+        assert.strictEqual(appliedToday.applied_today, true, 'Early in day (<tighterCap) must apply -250 kcal today');
+        assert.strictEqual(appLever.ctx.getCanonicalDailyCalorieTarget(), beforeTarget - 250, 'Canonical daily calorie target must drop by 250 kcal immediately');
+        assert(prefPosts.some((p) => p.fields && p.fields.plateau_kcal_trim && p.fields.plateau_kcal_trim.value.active === true), 'Must sync plateau_kcal_trim to /api/preferences/state');
+        const fuelBannerHtml = appLever.document.getElementById('fuelPlateauTrimBanner').innerHTML;
+        assert(fuelBannerHtml.includes('Eat Less Active') && fuelBannerHtml.includes('clearPlateauEatLessLever'), `Fuel tab must show clearable active cut banner: ${fuelBannerHtml}`);
+
+        // 5. Tapping Option 2 again clears the cut and restores normal target
+        appLever.ctx.applyPlateauEatLessLever(250);
+        await flushMicrotasks();
+        assert.strictEqual(appLever.ctx.getPlateauKcalTrimState().active, false);
+        assert.strictEqual(appLever.ctx.getCanonicalDailyCalorieTarget(), beforeTarget, 'Clearing Option 2 must restore normal calorie target');
+
+        // 6. Late in day (already past tighter cap) schedules -250 kcal from tomorrow onwards without crashing today's target
+        appLever.eval('myNetDiaryData.totals = { calories: 2693, protein: 200, carbs: 260, fat: 75, fiber: 30, sugar: 40 };');
+        const appliedTmr = appLever.ctx.applyPlateauEatLessLever(250);
+        assert.strictEqual(appliedTmr.active, true);
+        assert.strictEqual(appliedTmr.scheduled_future, true, 'Late in day (>=tighterCap) must schedule cut from tomorrow onwards');
+        assert.strictEqual(appliedTmr.applied_today, false, 'Scheduled-for-tomorrow cut must not slash today when already over cap');
+        assert.strictEqual(appLever.ctx.getCanonicalDailyCalorieTarget(), beforeTarget, 'Today target stays intact when scheduled for tomorrow');
+      } finally {
+        appLever.localStorage.clear();
+        appLever.cleanupTimers();
+      }
+      console.log('PASS [53] v6.37 Smoothed Plateau Spike Guard + Interactive Option 1 (Burn More) & Option 2 (Eat Less) Levers');
     }
   } finally {
     app.cleanupTimers();

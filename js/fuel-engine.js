@@ -222,6 +222,145 @@
       };
     }
 
+    function getPlateauKcalTrimState(todayIsoOpt = null) {
+      const todayIso = String(todayIsoOpt || ((typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10))).slice(0, 10);
+      let pref = _readFuelJsonPref('pulse_plateau_kcal_trim');
+      if (!pref || typeof pref !== 'object') {
+        const srv = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.nutrition)
+          ? window.BAKED_LIVE_STATE.nutrition.plateau_trim
+          : null;
+        if (srv && typeof srv === 'object') pref = srv;
+      }
+      const active = Boolean(pref && pref.active === true);
+      const rawTrim = active ? Math.round(Number(pref.trim_kcal) || 0) : 0;
+      const trimKcal = (active && rawTrim >= 50 && rawTrim <= 500) ? rawTrim : 0;
+      const effFrom = (active && pref.effective_from) ? String(pref.effective_from).slice(0, 10) : '';
+      const setAt = (pref && pref.set_at) ? String(pref.set_at) : '';
+      const state = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
+      const n = state.nutrition || {};
+      const illnessToday = Boolean(n.illness_active === true && (!state.date || state.date === todayIso));
+      const scheduledFuture = Boolean(active && trimKcal > 0 && effFrom && todayIso && todayIso < effFrom);
+      const appliedToday = Boolean(active && trimKcal > 0 && !scheduledFuture && !illnessToday);
+      return {
+        active: Boolean(active && trimKcal > 0),
+        trim_kcal: trimKcal,
+        effective_from: effFrom,
+        set_at: setAt,
+        applied_today: appliedToday,
+        scheduled_future: scheduledFuture
+      };
+    }
+
+    function _syncLocalNutritionWithPlateauTrim(trimState) {
+      if (typeof window === 'undefined' || !window.BAKED_LIVE_STATE) return;
+      const st = window.BAKED_LIVE_STATE;
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      if (!st.nutrition || typeof st.nutrition !== 'object') st.nutrition = {};
+      st.nutrition.plateau_trim = trimState.active ? {
+        active: true,
+        trim_kcal: trimState.trim_kcal,
+        effective_from: trimState.effective_from,
+        applied_today: trimState.applied_today
+      } : null;
+      const computed = _resolveComputedFuelTargets();
+      if (computed && Number(computed.calorie_target) > 0) {
+        const inAppBurn = (typeof getTodayInAppBurn === 'function') ? getTodayInAppBurn(st.garmin) : 0;
+        st.nutrition.calorie_target = Math.max(1200, Math.round(computed.calorie_target - inAppBurn));
+        st.nutrition.protein_target_g = computed.protein_target_g;
+        st.nutrition.carbs_target_g = computed.carbs_target_g;
+        st.nutrition.fat_target_g = computed.fat_target_g;
+        if (!st.date) st.date = todayIso;
+      }
+    }
+
+    function setPlateauKcalTrim(nextObj, opts = {}) {
+      const normalized = (nextObj && typeof nextObj === 'object' && nextObj.active === true && Number(nextObj.trim_kcal) >= 50)
+        ? {
+            active: true,
+            trim_kcal: Math.min(500, Math.max(50, Math.round(Number(nextObj.trim_kcal) || 250))),
+            effective_from: nextObj.effective_from ? String(nextObj.effective_from).slice(0, 10) : '',
+            set_at: nextObj.set_at ? String(nextObj.set_at) : new Date().toISOString()
+          }
+        : {
+            active: false,
+            trim_kcal: 0,
+            effective_from: '',
+            set_at: (nextObj && nextObj.set_at) ? String(nextObj.set_at) : new Date().toISOString()
+          };
+      try {
+        localStorage.setItem('pulse_plateau_kcal_trim', JSON.stringify(normalized));
+      } catch (e) {}
+      const trimState = getPlateauKcalTrimState();
+      _syncLocalNutritionWithPlateauTrim(trimState);
+      if (!(opts && opts.fromBoot) && typeof syncClientPreferencesToCloud === 'function') {
+        syncClientPreferencesToCloud('plateau_kcal_trim', true);
+      }
+      if (typeof renderMyNetDiaryEngine === 'function') {
+        try { renderMyNetDiaryEngine(); } catch (e) {}
+      }
+      if (typeof renderTodayTrainingRecommendations === 'function') {
+        try { renderTodayTrainingRecommendations(); } catch (e) {}
+      }
+      return trimState;
+    }
+
+    function clearPlateauEatLessLever() {
+      const res = setPlateauKcalTrim({ active: false, trim_kcal: 0, effective_from: '' });
+      if (typeof beep === 'function') beep(520, 0.08);
+      if (typeof showToast === 'function') showToast('✓ -250 kcal cut cleared — normal calorie target restored');
+      return res;
+    }
+
+    function applyPlateauEatLessLever(trimKcal = 250) {
+      const cur = getPlateauKcalTrimState();
+      if (cur.active) {
+        return clearPlateauEatLessLever();
+      }
+      const trimAmt = Math.min(500, Math.max(50, Math.round(Number(trimKcal) || 250)));
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const tmrDt = new Date(`${todayIso}T12:00:00Z`);
+      tmrDt.setUTCDate(tmrDt.getUTCDate() + 1);
+      const tomorrowIso = tmrDt.toISOString().slice(0, 10);
+
+      const currentTarget = getCanonicalDailyCalorieTarget();
+      const tighterCap = Math.max(1600, currentTarget - trimAmt);
+      const consumedCals = Number((typeof myNetDiaryData !== 'undefined' && myNetDiaryData?.totals?.calories) || 0);
+      const startTomorrow = consumedCals >= tighterCap;
+      const effectiveFrom = startTomorrow ? tomorrowIso : todayIso;
+
+      const applied = setPlateauKcalTrim({
+        active: true,
+        trim_kcal: trimAmt,
+        effective_from: effectiveFrom,
+        set_at: new Date().toISOString()
+      });
+      if (typeof beep === 'function') beep(780, 0.08);
+      if (typeof showToast === 'function') {
+        if (startTomorrow) {
+          showToast(`✓ -${trimAmt} kcal/d cut scheduled from tomorrow onwards (today already at ${consumedCals.toLocaleString()} kcal)`);
+        } else {
+          showToast(`✓ -${trimAmt} kcal/d cut active today & going forwards (~${tighterCap.toLocaleString()} kcal today)`);
+        }
+      }
+      return applied;
+    }
+
+    function renderFuelPlateauTrimBanner() {
+      const el = typeof document !== 'undefined' ? document.getElementById('fuelPlateauTrimBanner') : null;
+      if (!el) return;
+      const trim = getPlateauKcalTrimState();
+      if (!trim.active) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+      }
+      const label = trim.applied_today
+        ? `📉 Eat Less Active: -${trim.trim_kcal} kcal/d going forwards (Protein locked)`
+        : `📅 Eat Less Scheduled: -${trim.trim_kcal} kcal/d from ${trim.effective_from || 'tomorrow'} (Protein locked)`;
+      el.style.display = 'block';
+      el.innerHTML = `<div class="fuel-today-flex-banner tone-banking" style="margin-top:6px; border-color:rgba(139,92,246,0.45); background:rgba(139,92,246,0.12); color:#ede9fe;"><span>${_escFlex(label)}</span><button type="button" onclick="clearPlateauEatLessLever()" style="background:rgba(255,255,255,0.12); color:#fff; border:1px solid rgba(255,255,255,0.24); border-radius:5px; padding:3px 8px; font-size:10.5px; font-weight:800; cursor:pointer;">Clear ✕</button></div>`;
+    }
+
     function _resolveComputedFuelTargets(overrides = {}) {
       const gKey = overrides.goalKey || ((typeof currentGoalKey !== 'undefined' && currentGoalKey) ? currentGoalKey : 'recomp');
       const goalObj = (typeof athleteGoals !== 'undefined' && athleteGoals && athleteGoals[gKey]) ? athleteGoals[gKey] : null;
@@ -244,8 +383,14 @@
       if (!ccLvl) {
         try { ccLvl = currentCarbCycleLevel || localStorage.getItem('pulse_carb_cycle_level') || 'mod'; } catch (e) { ccLvl = currentCarbCycleLevel || 'mod'; }
       }
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
+      const illnessToday = Boolean(n && n.illness_active === true && Number(n.illness_maintenance_kcal) > 0 && state.date === todayIso);
+      const plateauTrim = getPlateauKcalTrimState(todayIso);
+      const effectiveBaseCals = (!illnessToday && plateauTrim.applied_today)
+        ? Math.max(1600, baseCals - plateauTrim.trim_kcal)
+        : baseCals;
       const baseRes = computeMacroTargets({
-        baseCalories: baseCals,
+        baseCalories: effectiveBaseCals,
         activeCalories: activeBurn,
         baseProtein: baseProt,
         dietStrategy: strat,
@@ -254,8 +399,7 @@
         proDialMacros: proDial,
         goalKey: gKey
       });
-      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
-      if (n && n.illness_active === true && Number(n.illness_maintenance_kcal) > 0 && state.date === todayIso) {
+      if (illnessToday) {
         const maintTarget = Math.max(baseRes.calorie_target, Math.round(Number(n.illness_maintenance_kcal)));
         const extra = Math.max(0, maintTarget - baseRes.calorie_target);
         return {
@@ -282,18 +426,29 @@
       const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
       const n = state.nutrition || null;
       const inAppBurn = (typeof getTodayInAppBurn === 'function') ? getTodayInAppBurn(state.garmin) : 0;
+      const localTrim = getPlateauKcalTrimState(todayIso);
       if (n && Number(n.calorie_target) > 0 && state.date === todayIso) {
-        return Math.max(1200, Math.round(Number(n.calorie_target) + inAppBurn));
+        const srvApplied = Boolean(n.plateau_trim && n.plateau_trim.applied_today);
+        const srvTrimAmt = srvApplied ? Math.round(Number(n.plateau_trim.trim_kcal) || 0) : 0;
+        const localTrimAmt = localTrim.applied_today ? localTrim.trim_kcal : 0;
+        const trimDelta = srvTrimAmt - localTrimAmt;
+        return Math.max(1200, Math.round(Number(n.calorie_target) + inAppBurn + trimDelta));
       }
       const gKey = (typeof currentGoalKey !== 'undefined' && currentGoalKey) ? currentGoalKey : 'recomp';
       const goalBase = (n && Number(n.base_calorie_target) > 0) ? Number(n.base_calorie_target) : ((typeof athleteGoals !== 'undefined' && athleteGoals && athleteGoals[gKey] && Number(athleteGoals[gKey].calories)) || 2092);
+      const effectiveBase = localTrim.applied_today ? Math.max(1600, goalBase - localTrim.trim_kcal) : goalBase;
       const activeBurn = (typeof getTodayActiveBurn === 'function') ? getTodayActiveBurn(state) : inAppBurn;
       const activeFlex = _getActiveTodayFlex();
       const flexAdj = activeFlex ? activeFlex.adjustment_kcal : 0;
-      return Math.max(1200, Math.round(goalBase + activeBurn + flexAdj));
+      return Math.max(1200, Math.round(effectiveBase + activeBurn + flexAdj));
     }
     if (typeof window !== 'undefined') {
       window.getCanonicalDailyCalorieTarget = getCanonicalDailyCalorieTarget;
+      window.getPlateauKcalTrimState = getPlateauKcalTrimState;
+      window.setPlateauKcalTrim = setPlateauKcalTrim;
+      window.applyPlateauEatLessLever = applyPlateauEatLessLever;
+      window.clearPlateauEatLessLever = clearPlateauEatLessLever;
+      window.renderFuelPlateauTrimBanner = renderFuelPlateauTrimBanner;
     }
 
     // ==================== MYNETDIARY ENGINE & MACRO BREAKDOWN ====================
@@ -708,17 +863,22 @@
       const liveSt = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
       const activeFlex = _getActiveTodayFlex();
       const flexAdj = activeFlex ? activeFlex.adjustment_kcal : 0;
-      const baseCalsVal = Math.max(0, Math.round(totalBudget - activeBurn - flexAdj));
+      const plateauTrim = getPlateauKcalTrimState();
+      const appliedCut = plateauTrim.applied_today ? plateauTrim.trim_kcal : 0;
+      const baseCalsVal = Math.max(0, Math.round(totalBudget - activeBurn - flexAdj + appliedCut));
       const baseActiveSubEl = document.getElementById('fuelBaseActiveSub');
       if (baseActiveSubEl) {
+        const cutPart = appliedCut > 0 ? ` - ${appliedCut.toLocaleString()} Cut` : '';
+        const schedPart = (!appliedCut && plateauTrim.scheduled_future) ? ` • -${plateauTrim.trim_kcal} Cut starts ${plateauTrim.effective_from}` : '';
         if (flexAdj > 0) {
-          baseActiveSubEl.innerText = `Base ${baseCalsVal.toLocaleString()} + ${activeBurn.toLocaleString()} Active + ${flexAdj.toLocaleString()} Flex`;
+          baseActiveSubEl.innerText = `Base ${baseCalsVal.toLocaleString()}${cutPart} + ${activeBurn.toLocaleString()} Active + ${flexAdj.toLocaleString()} Flex${schedPart}`;
         } else if (flexAdj < 0) {
-          baseActiveSubEl.innerText = `Base ${baseCalsVal.toLocaleString()} + ${activeBurn.toLocaleString()} Active - ${Math.abs(flexAdj).toLocaleString()} Bank`;
+          baseActiveSubEl.innerText = `Base ${baseCalsVal.toLocaleString()}${cutPart} + ${activeBurn.toLocaleString()} Active - ${Math.abs(flexAdj).toLocaleString()} Bank${schedPart}`;
         } else {
-          baseActiveSubEl.innerText = `Base ${baseCalsVal.toLocaleString()} + ${activeBurn.toLocaleString()} Active`;
+          baseActiveSubEl.innerText = `Base ${baseCalsVal.toLocaleString()}${cutPart} + ${activeBurn.toLocaleString()} Active${schedPart}`;
         }
       }
+      renderFuelPlateauTrimBanner();
 
       const frEl = document.getElementById('fuelRemainingNum');
       if (frEl) {
