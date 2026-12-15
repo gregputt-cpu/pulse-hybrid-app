@@ -101,7 +101,8 @@
       beep(600, 0.05);
     }
 
-    function skipRest() {
+    function skipRest(opts = {}) {
+      const silent = Boolean(opts && opts.silent);
       restSecs = 0;
       restEndTimeMs = 0;
       clearInterval(restTimerInterval);
@@ -109,28 +110,37 @@
       const pill = document.getElementById('floatingRestPill');
       if (pill) pill.classList.remove('active');
       _setRestBarActive(false);
-      if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
-      beep(1046, 0.2);
       updateRestDisplay();
       if (typeof releaseWakeLockIfIdle === 'function') releaseWakeLockIfIdle();
-      showToast('Rest skipped. Ready for next set!');
-      speak("Rest skipped. Let's work!");
+      if (!silent) {
+        if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+        beep(1046, 0.2);
+        showToast('Rest skipped. Ready for next set!');
+        speak("Rest skipped. Let's work!");
+      }
     }
 
     function finishSession() {
       // Auto-commit any in-progress KB Flow / AMRAP / timed block with logged rounds or elapsed work
       // so tapping Finish Workout directly never discards round-marker progress.
+      let _abortedZeroOvertime = false;
       if (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.exId) {
         const _inExId = inlineTimerState.exId;
-        const _hasLoggedInline = Boolean(sessionLoggedSets && sessionLoggedSets[`${_inExId}_1`]);
-        const _hasInlineWork = (Number(inlineTimerState.amrapRounds || 0) > 0) || (Number(inlineTimerState.elapsedSec || 0) >= 30);
-        if (!_hasLoggedInline && _hasInlineWork && typeof completeInlineConditioning === 'function') {
-          completeInlineConditioning(_inExId, { silentModal: true });
+        if (inlineTimerState.overtimeActive && typeof finalizeInlineOvertime === 'function') {
+          const otRes = finalizeInlineOvertime(_inExId, 'manual_no_extra', { silentModal: true, silentToast: true });
+          if (otRes && otRes.abortedZero) _abortedZeroOvertime = true;
+        } else {
+          const _hasLoggedInline = Boolean(sessionLoggedSets && sessionLoggedSets[`${_inExId}_1`]);
+          const _hasInlineWork = (Number(inlineTimerState.amrapRounds || 0) > 0) || (Number(inlineTimerState.elapsedSec || 0) >= 30);
+          if (!_hasLoggedInline && _hasInlineWork && typeof completeInlineConditioning === 'function') {
+            completeInlineConditioning(_inExId, { silentModal: true });
+          }
         }
       }
+      if (typeof clearInlineOvertimeState === 'function') clearInlineOvertimeState();
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
-      // Immediately stop and hide rest timer
-      if (restTimerInterval && typeof skipRest === 'function') skipRest();
+      // Immediately stop and hide rest timer silently
+      if (restTimerInterval && typeof skipRest === 'function') skipRest({ silent: true });
       _setRestBarActive(false);
       _exitWorkoutFocusMode();
       clearInterval(restTimerInterval);
@@ -144,7 +154,9 @@
       if (setsLoggedCount === 0) {
         try { localStorage.removeItem('pulse_active_session'); } catch(e) {}
         if (typeof showToast === 'function') {
-          showToast('No sets logged — cleared without saving an empty session. Use Plan B below for skipping or a walk!');
+          showToast(_abortedZeroOvertime
+            ? 'Discarded 0-round block.'
+            : 'No sets logged — cleared without saving an empty session. Use Plan B below for skipping or a walk!');
         }
         return;
       }
@@ -195,6 +207,7 @@
       if (typeof inlineTimerState !== 'undefined' && inlineTimerState) {
         inlineTimerState.amrapRounds = 0;
         inlineTimerState.elapsedSec = 0;
+        if (typeof clearInlineOvertimeState === 'function') clearInlineOvertimeState();
       }
 
       showToast(`🏆 Workout logged! Autoregulation state saved. ~${sessionCalories} kcal added to today's fuel budget!`);
@@ -204,6 +217,8 @@
           : `${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}-${String(new Date().getDate()).padStart(2,'0')}`;
         localStorage.setItem('pulse_strength_done_today', 'true');
         localStorage.setItem('pulse_workout_completed_date', _iso);
+        localStorage.removeItem('pulse_workout_completed_type');
+        localStorage.removeItem('pulse_workout_completed_type_date');
 
         if (typeof _appendInAppBurnEntry === 'function') {
           _appendInAppBurnEntry({

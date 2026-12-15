@@ -2,6 +2,8 @@
     const PULSE_COND_PROG_KEY = 'pulse_conditioning_progression';
     const PULSE_COND_HIST_KEY = 'pulse_conditioning_history';
 
+    const PULSE_INLINE_OVERTIME_CAP_SEC = 180;
+
     let inlineTimerState = {
       exId: null,
       format: 'interval',
@@ -16,8 +18,140 @@
       amrapRounds: 0,
       lastTickMs: 0,
       running: false,
-      intervalId: null
+      intervalId: null,
+      overtimeActive: false,
+      overtimeSec: 0,
+      overtimeStartedAtMs: 0,
+      checkpointedRounds: null,
+      isFinalizingOvertime: false
     };
+
+    function clearInlineOvertimeState() {
+      if (!inlineTimerState) return;
+      inlineTimerState.overtimeActive = false;
+      inlineTimerState.overtimeSec = 0;
+      inlineTimerState.overtimeStartedAtMs = 0;
+      inlineTimerState.checkpointedRounds = null;
+      inlineTimerState.isFinalizingOvertime = false;
+    }
+    if (typeof window !== 'undefined') window.clearInlineOvertimeState = clearInlineOvertimeState;
+
+    function formatOvertimeMMSS(sec) {
+      return `+${formatClockMMSS(Math.max(0, Number(sec || 0)))}`;
+    }
+    if (typeof window !== 'undefined') window.formatOvertimeMMSS = formatOvertimeMMSS;
+
+    function formatInlineDisplayClock(st) {
+      if (st && st.overtimeActive) return formatOvertimeMMSS(st.overtimeSec);
+      return formatClockMMSS(st ? st.secsLeft : 0);
+    }
+
+    function _formatOvertimeBtnLabel(roundsCount, isPlusOne) {
+      const n = Math.max(0, Math.round(Number(roundsCount) || 0));
+      return `Finish with ${n} ${n === 1 ? 'Round' : 'Rounds'}${isPlusOne ? ' (+1)' : ''}`;
+    }
+
+    function _guardOvertimeLocked(actionLabel = '') {
+      if (inlineTimerState && inlineTimerState.overtimeActive) {
+        if (typeof showToast === 'function') showToast('⏱ Finish or discard overtime first');
+        return true;
+      }
+      return false;
+    }
+
+    function finalizeInlineOvertime(exId, mode = 'manual_no_extra', opts = {}) {
+      const st = inlineTimerState;
+      if (!st || st.isFinalizingOvertime) return { finalized: false, locked: true };
+      st.isFinalizingOvertime = true;
+      try {
+        const targetExId = exId || st.exId;
+        const cp = Math.max(0, Number(st.checkpointedRounds !== null && st.checkpointedRounds !== undefined ? st.checkpointedRounds : (st.amrapRounds || 0)));
+        const otSec = Math.max(0, Number(st.overtimeSec || 0));
+        const otStartMs = Number(st.overtimeStartedAtMs || Date.now());
+        const plannedDur = Math.max(60, Number(st.durationSec || 1200));
+
+        // Clear overtime flags BEFORE stopInlineTimer() so releaseWakeLockIfIdle() releases Wake Lock cleanly
+        clearInlineOvertimeState();
+        stopInlineTimer();
+        stopKbFlowRestCountdown(true);
+        if (typeof skipRest === 'function') skipRest({ silent: true });
+
+        const isAutoCap = (mode === 'auto_revert_3m' || mode === 'crash_recovery_revert');
+        const isPlusOne = (mode === 'manual_plus_one');
+
+        if (!isPlusOne && cp === 0) {
+          st.amrapRounds = 0;
+          st.elapsedSec = 0;
+          st.secsLeft = plannedDur;
+          st.inIntermission = false;
+          if (st.kbStageOpen) closeKbFlowStage();
+          const exAbort = activeWorkoutPlan[currentExIdx] || getAllExercises().find(e => e.id === targetExId);
+          if (exAbort) renderInlineConditioningPlayer(exAbort, getExerciseFormatConfig(exAbort));
+          const hasOtherWork = (typeof hasLoggedSessionWork === 'function')
+            ? hasLoggedSessionWork(sessionLoggedSets, null)
+            : (Object.keys(sessionLoggedSets || {}).length > 0);
+          if (hasOtherWork) {
+            if (typeof saveActiveSessionToLocalStorage === 'function') saveActiveSessionToLocalStorage();
+          } else {
+            try { localStorage.removeItem('pulse_active_session'); } catch (e) {}
+          }
+          console.info('[Overtime] zero_round_aborted', { exId: targetExId, mode, overtimeSec: otSec });
+          if (!(opts && opts.silentToast) && typeof showToast === 'function') {
+            showToast(isAutoCap ? '⏱ Timer expired with 0 rounds — not logged' : 'Discarded 0-round block.');
+          }
+          return { finalized: false, abortedZero: true, mode };
+        }
+
+        const finalRounds = isPlusOne ? (cp + 1) : cp;
+        st.amrapRounds = finalRounds;
+        const durationOverride = isPlusOne ? (plannedDur + otSec) : plannedDur;
+        const completedIsoOverride = isPlusOne ? new Date().toISOString() : new Date(otStartMs).toISOString();
+        const capToast = isAutoCap
+          ? `⏱ Overtime cap (+03:00) reached — saved 00:00 checkpoint (${cp} ${cp === 1 ? 'round' : 'rounds'})`
+          : undefined;
+        console.info('[Overtime] finalized', { exId: targetExId, mode, finalRounds, overtimeSec: otSec, durationOverride });
+        completeInlineConditioning(targetExId, {
+          ...opts,
+          durationSecOverride: durationOverride,
+          completedAtIsoOverride: completedIsoOverride,
+          overtimeSec: otSec,
+          overtimeFinalizedBy: mode,
+          checkpointedRounds: cp,
+          silentModal: (mode === 'crash_recovery_revert') || Boolean(opts && opts.silentModal),
+          toastMessage: (opts && opts.toastMessage) || capToast
+        });
+        return { finalized: true, abortedZero: false, finalRounds, mode };
+      } finally {
+        if (inlineTimerState) inlineTimerState.isFinalizingOvertime = false;
+      }
+    }
+    if (typeof window !== 'undefined') window.finalizeInlineOvertime = finalizeInlineOvertime;
+
+    function recoverPendingInlineOvertime() {
+      const st = inlineTimerState;
+      if (!st || !st.overtimeActive || !st.exId) return false;
+      const otStartMs = Number(st.overtimeStartedAtMs || 0);
+      const elapsedOt = otStartMs > 0
+        ? Math.max(0, Math.floor((Date.now() - otStartMs) / 1000))
+        : Math.max(0, Number(st.overtimeSec || 0));
+      st.overtimeSec = elapsedOt;
+      if (elapsedOt >= PULSE_INLINE_OVERTIME_CAP_SEC) {
+        console.info('[Overtime] boot_crash_recovery_revert', { exId: st.exId, elapsedOt });
+        finalizeInlineOvertime(st.exId, 'crash_recovery_revert', { silentModal: true });
+        return true;
+      }
+      if (st.intervalId) {
+        clearInterval(st.intervalId);
+        st.intervalId = null;
+      }
+      st.running = true;
+      st.lastTickMs = Date.now();
+      st.intervalId = setInterval(_tickInlineTimerFromClock, 250);
+      if (typeof requestWakeLock === 'function') requestWakeLock();
+      console.info('[Overtime] checkpoint_recovered', { exId: st.exId, elapsedOt });
+      return true;
+    }
+    if (typeof window !== 'undefined') window.recoverPendingInlineOvertime = recoverPendingInlineOvertime;
 
     function stopInlineTimer() {
       if (inlineTimerState.intervalId) {
@@ -213,7 +347,12 @@
         flowStepIdx: 0,
         activeFlowStepIdx: 0,
         running: false,
-        intervalId: null
+        intervalId: null,
+        overtimeActive: false,
+        overtimeSec: 0,
+        overtimeStartedAtMs: 0,
+        checkpointedRounds: null,
+        isFinalizingOvertime: false
       };
     }
 
@@ -550,24 +689,37 @@ ${restPills}
             ? `Prev benchmark: ${fmt.prevRounds} rds`
             : `Goldfish Timer • Auto-logs session`));
 
+      const isOt = Boolean(st.overtimeActive);
+      const otCp = Math.max(0, Number(st.checkpointedRounds !== null && st.checkpointedRounds !== undefined ? st.checkpointedRounds : (st.amrapRounds || 0)));
+      const effectivePhaseLabel = isOt ? 'OVERTIME • FINISH ROUND' : phaseLabel;
+      const effectivePhaseColor = isOt ? 'var(--crimson-text)' : phaseColor;
+      const otInlineActionsHtml = isOt ? `
+<div style="display:flex; flex-direction:column; gap:7px; margin-top:4px;">
+<button type="button" id="btnInlineOvertimePlusOne" class="overtime-btn-primary" onclick="finalizeInlineOvertime('${escExId}', 'manual_plus_one')">${_formatOvertimeBtnLabel(otCp + 1, true)}</button>
+<button type="button" id="btnInlineOvertimeExact" class="overtime-btn-secondary" onclick="finalizeInlineOvertime('${escExId}', 'manual_no_extra')">${otCp > 0 ? _formatOvertimeBtnLabel(otCp, false) : 'Discard (0 Rounds)'}</button>
+</div>
+      ` : '';
+
       const playerHtml = `
-<div style="background:rgba(3,12,20,0.78); border:1.5px solid rgba(0,245,212,0.35); border-radius:10px; padding:7px 8px; display:flex; flex-direction:column; gap:6px;">
+<div style="background:rgba(3,12,20,0.78); border:1.5px solid ${isOt ? 'var(--crimson)' : 'rgba(0,245,212,0.35)'}; border-radius:10px; padding:7px 8px; display:flex; flex-direction:column; gap:6px;">
           ${kbStageLaunchBar}
-<div style="background:linear-gradient(135deg, rgba(0,245,212,0.14) 0%, rgba(16,185,129,0.09) 100%); border:1px solid rgba(0,245,212,0.42); border-radius:8px; padding:7px 9px; display:flex; flex-direction:column; gap:5px;">
+<div style="background:${isOt ? 'var(--crimson-glow)' : 'linear-gradient(135deg, rgba(0,245,212,0.14) 0%, rgba(16,185,129,0.09) 100%)'}; border:1px solid ${isOt ? 'var(--crimson)' : 'rgba(0,245,212,0.42)'}; border-radius:8px; padding:7px 9px; display:flex; flex-direction:column; gap:5px;">
 <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-<div id="inlineTimerDigits" style="font-size:24px; font-weight:900; font-family:var(--font-mono); color:#fff; letter-spacing:-0.03em; line-height:1;">${formatClockMMSS(st.secsLeft)}</div>
-<button type="button" onclick="toggleInlineTimer()" style="padding:5px 10px; border-radius:7px; border:none; background:${st.running ? '#f59e0b' : 'var(--primary)'}; color:#000; font-size:11px; font-weight:900; cursor:pointer;">${st.running ? '⏸' : '▶ Start'}</button>
-<button type="button" onclick="resetInlineTimer()" title="Reset timer" style="padding:5px 7px; border-radius:7px; border:1px solid rgba(255,255,255,0.16); background:rgba(255,255,255,0.06); color:#fff; font-size:11px; font-weight:800; cursor:pointer;">↺</button>
-                ${(st.format === 'interval' || st.format === 'emom' || st.rounds > 1) ? `<button type="button" onclick="skipInlinePhase()" title="Next phase" style="padding:5px 7px; border-radius:7px; border:1px solid rgba(255,255,255,0.16); background:rgba(255,255,255,0.06); color:#fff; font-size:11px; font-weight:800; cursor:pointer;">⏭</button>` : ''}
-                ${roundBtnHtml}
+<div id="inlineTimerDigits" class="inline-timer-digits${isOt ? ' is-overtime' : ''}">${formatInlineDisplayClock(st)}</div>
+                ${isOt ? '<span class="overtime-badge">OVERTIME</span>' : `<button type="button" onclick="toggleInlineTimer()" style="padding:5px 10px; border-radius:7px; border:none; background:${st.running ? '#f59e0b' : 'var(--primary)'}; color:#000; font-size:11px; font-weight:900; cursor:pointer;">${st.running ? '⏸' : '▶ Start'}</button>`}
+                ${isOt ? '' : `<button type="button" onclick="resetInlineTimer()" title="Reset timer" style="padding:5px 7px; border-radius:7px; border:1px solid rgba(255,255,255,0.16); background:rgba(255,255,255,0.06); color:#fff; font-size:11px; font-weight:800; cursor:pointer;">↺</button>`}
+                ${(!isOt && (st.format === 'interval' || st.format === 'emom' || st.rounds > 1)) ? `<button type="button" onclick="skipInlinePhase()" title="Next phase" style="padding:5px 7px; border-radius:7px; border:1px solid rgba(255,255,255,0.16); background:rgba(255,255,255,0.06); color:#fff; font-size:11px; font-weight:800; cursor:pointer;">⏭</button>` : ''}
+                ${isOt ? '' : roundBtnHtml}
 </div>
-<span id="inlineTimerPhaseBadge" style="font-size:10px; font-weight:800; color:${phaseColor}; letter-spacing:0.03em; text-transform:uppercase;">${phaseLabel}</span>
+<span id="inlineTimerPhaseBadge" style="font-size:10px; font-weight:800; color:${effectivePhaseColor}; letter-spacing:0.03em; text-transform:uppercase;">${effectivePhaseLabel}</span>
 </div>
+            ${otInlineActionsHtml}
             ${spotlightLineHtml}
 </div>
           ${flowGridHtml}
-          ${intermissionBanner}
+          ${isOt ? '' : intermissionBanner}
+          ${isOt ? '' : `
 <details data-details-key="inline_conditioning_drill" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:7px; padding:5px 8px;">
 <summary style="font-size:10.5px; font-weight:800; color:#cbd5e1; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center; gap:6px;">
 <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${drawerSummaryText}</span>
@@ -593,6 +745,7 @@ ${restPills}
               ${isLogged ? '✓ Session Logged' : '✓ Complete & Log Session'}
 </button>
 </div>
+          `}
 </div>
       `;
       const applyHtml = () => { container.innerHTML = playerHtml; };
@@ -607,6 +760,7 @@ ${restPills}
     }
 
     function setKbFlowRestSeconds(sec) {
+      if (_guardOvertimeLocked('rest')) return inlineTimerState.kbRestSec;
       const clamped = Math.max(15, Math.min(180, Math.round(Number(sec) || 60)));
       inlineTimerState.kbRestSec = clamped;
       try { localStorage.setItem('pulse_kb_rest_sec', String(clamped)); } catch (e) {}
@@ -624,6 +778,7 @@ ${restPills}
     window.setKbFlowRestSeconds = setKbFlowRestSeconds;
 
     function adjustKbFlowRestSeconds(deltaSec) {
+      if (_guardOvertimeLocked('rest')) return inlineTimerState.kbRestSec;
       const delta = Math.round(Number(deltaSec) || 0);
       const curTarget = Number(inlineTimerState.kbRestSec || _readSavedKbRestSec() || 60);
       const nextTarget = Math.max(15, Math.min(180, curTarget + delta));
@@ -672,6 +827,7 @@ ${restPills}
     }
 
     function startKbFlowRestCountdown(secOpt = null) {
+      if (inlineTimerState && inlineTimerState.overtimeActive) return 0;
       stopKbFlowRestCountdown(false);
       const sec = Math.max(15, Math.min(180, Math.round(Number(secOpt || inlineTimerState.kbRestSec || _readSavedKbRestSec() || 60))));
       inlineTimerState.kbRestSec = sec;
@@ -841,7 +997,9 @@ ${restPills}
       const scales = st.kbFlowScales || {};
       const selIdx = st.kbSelectedScaleStepIdx;
 
-      const restBannerHtml = st.kbRestActive ? `
+      const isOt = Boolean(st.overtimeActive);
+      const otCp = Math.max(0, Number(st.checkpointedRounds !== null && st.checkpointedRounds !== undefined ? st.checkpointedRounds : (st.amrapRounds || 0)));
+      const restBannerHtml = (!isOt && st.kbRestActive) ? `
 <div class="kb-stage-rest-banner">
 <div>
 <div style="font-size:11px; font-weight:900; color:var(--primary); text-transform:uppercase; letter-spacing:0.06em;">🧘 REST BEFORE ROUND ${(st.amrapRounds || 0) + 1}</div>
@@ -942,25 +1100,12 @@ ${selSc ? `<button type="button" onclick="resetKbFlowStepScale(${selIdx})" style
         ? 'finishKbFlowIntermission()'
         : `logInlineCondRound('${esc(ex.id)}')`;
 
-      overlay.innerHTML = `
-<div class="kb-stage-top">
-<div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
-<strong style="font-size:14px; font-weight:900; color:var(--primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:170px;">${esc(ex.name)}</strong>
-<button type="button" onclick="cycleKbFlowWeight()" style="padding:4px 8px; border-radius:6px; border:1px solid var(--primary); background:rgba(0,229,255,0.14); color:#fff; font-size:12px; font-weight:900; cursor:pointer;">🔔 ${bellKg}kg</button>
-<button type="button" onclick="setKbFlowStageView('${viewMode === 'all' ? 'spotlight' : 'all'}')" style="padding:4px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:var(--text-secondary); font-size:11px; font-weight:800; cursor:pointer;">${viewMode === 'all' ? 'Spotlight' : 'All Moves'}</button>
+      const stageBottomHtml = isOt ? `
+<div class="kb-stage-bottom">
+<button type="button" id="btnKbStageOvertimePlusOne" class="overtime-btn-primary" onclick="finalizeInlineOvertime('${esc(ex.id)}', 'manual_plus_one')">${_formatOvertimeBtnLabel(otCp + 1, true)}</button>
+<button type="button" id="btnKbStageOvertimeExact" class="overtime-btn-secondary" onclick="finalizeInlineOvertime('${esc(ex.id)}', 'manual_no_extra')">${otCp > 0 ? _formatOvertimeBtnLabel(otCp, false) : 'Discard (0 Rounds)'}</button>
 </div>
-<div style="display:flex; align-items:center; gap:7px;">
-<button type="button" onclick="toggleInlineTimer()" style="display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:7px; border:1px solid var(--border); background:var(--surface-elevated); cursor:pointer;">
-<span id="kbStageClockDigits" class="kb-stage-clock">${formatClockMMSS(st.secsLeft)}</span>
-<span style="font-size:12px; color:var(--primary); font-weight:900;">${st.running ? '⏸' : '▶'}</span>
-</button>
-<span style="font-family:var(--font-mono); font-size:15px; font-weight:900; color:var(--success); background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.4); padding:4px 8px; border-radius:7px;">RD ${st.amrapRounds || 0}</span>
-<button type="button" onclick="closeKbFlowStage()" style="padding:5px 9px; border-radius:7px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:13px; font-weight:900; cursor:pointer;">✕</button>
-</div>
-</div>
-${restBannerHtml}
-${mainStageHtml}
-${scaleBarHtml}
+      ` : `
 <div class="kb-stage-bottom">
 <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
 <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
@@ -973,6 +1118,30 @@ ${restPresetsHtml}
 </div>
 <button type="button" id="btnKbStagePrimaryRound" class="kb-stage-primary-btn${st.kbRestActive ? ' is-resting' : ''}" onclick="${primaryBtnAction}">${primaryBtnText}</button>
 </div>
+      `;
+
+      overlay.innerHTML = `
+<div class="kb-stage-top${isOt ? ' is-overtime' : ''}">
+<div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;">
+<strong style="font-size:14px; font-weight:900; color:${isOt ? 'var(--crimson-text)' : 'var(--primary)'}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:${isOt ? '130px' : '170px'};">${esc(ex.name)}</strong>
+${isOt ? '<span class="overtime-badge">OVERTIME</span>' : `<button type="button" onclick="cycleKbFlowWeight()" style="padding:4px 8px; border-radius:6px; border:1px solid var(--primary); background:rgba(0,229,255,0.14); color:#fff; font-size:12px; font-weight:900; cursor:pointer;">🔔 ${bellKg}kg</button>`}
+${isOt ? '' : `<button type="button" onclick="setKbFlowStageView('${viewMode === 'all' ? 'spotlight' : 'all'}')" style="padding:4px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface-elevated); color:var(--text-secondary); font-size:11px; font-weight:800; cursor:pointer;">${viewMode === 'all' ? 'Spotlight' : 'All Moves'}</button>`}
+</div>
+<div style="display:flex; align-items:center; gap:7px; flex-shrink:0;">
+${isOt
+  ? `<span id="kbStageClockDigits" class="kb-stage-clock is-overtime">${formatInlineDisplayClock(st)}</span>`
+  : `<button type="button" onclick="toggleInlineTimer()" style="display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:7px; border:1px solid var(--border); background:var(--surface-elevated); cursor:pointer;">
+<span id="kbStageClockDigits" class="kb-stage-clock">${formatClockMMSS(st.secsLeft)}</span>
+<span style="font-size:12px; color:var(--primary); font-weight:900;">${st.running ? '⏸' : '▶'}</span>
+</button>`}
+<span style="font-family:var(--font-mono); font-size:15px; font-weight:900; color:var(--success); background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.4); padding:4px 8px; border-radius:7px;">RD ${st.amrapRounds || 0}</span>
+<button type="button" onclick="closeKbFlowStage()" style="padding:5px 9px; border-radius:7px; border:1px solid var(--border); background:var(--surface-elevated); color:#fff; font-size:13px; font-weight:900; cursor:pointer;">✕</button>
+</div>
+</div>
+${restBannerHtml}
+${mainStageHtml}
+${scaleBarHtml}
+${stageBottomHtml}
       `;
     }
     window.renderKbFlowStageHud = renderKbFlowStageHud;
@@ -989,6 +1158,7 @@ ${restPresetsHtml}
     window.setKbFlowWeight = setKbFlowWeight;
 
     function setKbFlowIntermission(mode) {
+      if (_guardOvertimeLocked('intermission')) return;
       inlineTimerState.intermissionMode = mode;
       try { localStorage.setItem('pulse_kb_intermission', mode); } catch(e) {}
       const ex = activeWorkoutPlan[currentExIdx];
@@ -1003,6 +1173,7 @@ ${restPresetsHtml}
     window.toggleKbFlowStep = toggleKbFlowStep;
 
     function logInlineCondRound(exId) {
+      if (_guardOvertimeLocked('round')) return;
       if (!inlineTimerState.firstRoundStartedAtMs) {
         inlineTimerState.firstRoundStartedAtMs = Date.now();
       }
@@ -1034,6 +1205,7 @@ ${restPresetsHtml}
     window.completeKbFlowRound = completeKbFlowRound;
 
     function finishKbFlowIntermission() {
+      if (_guardOvertimeLocked('intermission')) return;
       stopKbFlowRestCountdown(true);
       inlineTimerState.inIntermission = false;
       inlineTimerState.activeFlowStepIdx = 0;
@@ -1046,6 +1218,8 @@ ${restPresetsHtml}
     window.finishKbFlowIntermission = finishKbFlowIntermission;
 
     function setInlinePreset(format, val1, val2, val3) {
+      if (_guardOvertimeLocked('preset')) return;
+      clearInlineOvertimeState();
       stopInlineTimer();
       const ex = activeWorkoutPlan[currentExIdx];
       if (!ex) return;
@@ -1085,6 +1259,7 @@ ${restPresetsHtml}
     }
 
     function stepInlineRound(delta) {
+      if (_guardOvertimeLocked('round')) return;
       inlineTimerState.amrapRounds = Math.max(0, inlineTimerState.amrapRounds + delta);
       if (delta > 0) {
         inlineTimerState.activeFlowStepIdx = 0;
@@ -1097,6 +1272,8 @@ ${restPresetsHtml}
     }
 
     function resetInlineTimer() {
+      if (_guardOvertimeLocked('reset')) return;
+      clearInlineOvertimeState();
       stopInlineTimer();
       stopKbFlowRestCountdown(true);
       const ex = activeWorkoutPlan[currentExIdx];
@@ -1170,16 +1347,44 @@ ${restPresetsHtml}
         st.secsLeft = st.elapsedSec;
       } else {
         if ((st.format === 'amrap' || st.format === 'kb_flow') && steps > 0 && st.running) {
-          const applied = Math.min(steps, st.secsLeft);
-          st.elapsedSec += applied;
-          st.secsLeft -= applied;
-          if (st.secsLeft <= 0) {
-            st.secsLeft = 0;
-            stopInlineTimer();
-            beep(950, 0.3);
-            speak("Time complete!");
-            completeInlineConditioning(ex ? ex.id : st.exId);
-            return;
+          const nowMs = Date.now();
+          if (!st.overtimeActive) {
+            const applied = Math.min(steps, st.secsLeft);
+            const overflow = Math.max(0, steps - applied);
+            st.elapsedSec += applied;
+            st.secsLeft -= applied;
+            if (st.secsLeft <= 0) {
+              st.secsLeft = 0;
+              st.inIntermission = false;
+              stopKbFlowRestCountdown(true);
+              if (typeof skipRest === 'function') skipRest({ silent: true });
+              st.overtimeActive = true;
+              st.checkpointedRounds = Math.max(0, Number(st.amrapRounds || 0));
+              st.overtimeSec = overflow;
+              st.overtimeStartedAtMs = nowMs - (overflow * 1000);
+              st.lastTickMs = nowMs;
+              if (typeof saveActiveSessionToLocalStorage === 'function') saveActiveSessionToLocalStorage();
+              console.info('[Overtime] entered_overtime', { exId: ex ? ex.id : st.exId, checkpointedRounds: st.checkpointedRounds, overflow });
+              if (st.overtimeSec >= PULSE_INLINE_OVERTIME_CAP_SEC) {
+                finalizeInlineOvertime(ex ? ex.id : st.exId, 'auto_revert_3m');
+                return;
+              }
+              beep(880, 0.35);
+              if (typeof pulseHaptic === 'function') pulseHaptic([120, 60, 120]);
+              speak("Time's up — overtime active. Finish your round or tap finish.");
+              if (ex) renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+              if (st.kbStageOpen) renderKbFlowStageHud();
+              return;
+            }
+          } else {
+            const wallOt = st.overtimeStartedAtMs > 0
+              ? Math.max(0, Math.floor((nowMs - st.overtimeStartedAtMs) / 1000))
+              : (st.overtimeSec + steps);
+            st.overtimeSec = Math.max(st.overtimeSec + steps, wallOt);
+            if (st.overtimeSec >= PULSE_INLINE_OVERTIME_CAP_SEC) {
+              finalizeInlineOvertime(ex ? ex.id : st.exId, 'auto_revert_3m');
+              return;
+            }
           }
         } else {
           for (let i = 0; i < steps; i++) {
@@ -1241,9 +1446,9 @@ ${restPresetsHtml}
         }
       }
       const digitsEl = document.getElementById('inlineTimerDigits');
-      if (digitsEl) digitsEl.innerText = formatClockMMSS(st.secsLeft);
+      if (digitsEl) digitsEl.innerText = formatInlineDisplayClock(st);
       const stageDigitsEl = document.getElementById('kbStageClockDigits');
-      if (stageDigitsEl) stageDigitsEl.innerText = formatClockMMSS(st.secsLeft);
+      if (stageDigitsEl) stageDigitsEl.innerText = formatInlineDisplayClock(st);
     }
 
     function _tickInlineTimerFromClock() {
@@ -1259,12 +1464,14 @@ ${restPresetsHtml}
     }
 
     function toggleInlineTimer() {
+      if (_guardOvertimeLocked('pause')) return;
       const ex = activeWorkoutPlan[currentExIdx];
       if (!ex) return;
       if (inlineTimerState.running) {
         _tickInlineTimerFromClock();
         stopInlineTimer();
         renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+        if (inlineTimerState.kbStageOpen) renderKbFlowStageHud();
         return;
       }
       const isResume = inlineTimerState.elapsedSec > 0 || inlineTimerState.currentRound > 1 || inlineTimerState.phase === 'rest';
@@ -1291,6 +1498,7 @@ ${restPresetsHtml}
 
       inlineTimerState.intervalId = setInterval(_tickInlineTimerFromClock, 250);
       renderInlineConditioningPlayer(ex, getExerciseFormatConfig(ex));
+      if (inlineTimerState.kbStageOpen) renderKbFlowStageHud();
       const badgeEl = document.getElementById('inlineTimerPhaseBadge');
       if (badgeEl && (inlineTimerState.format === 'interval' || inlineTimerState.format === 'emom')) {
         if (inlineTimerState.format === 'emom') {
@@ -1304,15 +1512,26 @@ ${restPresetsHtml}
     }
 
     function completeInlineConditioning(exId, opts = {}) {
+      const st = inlineTimerState;
+      const snapOtSec = opts && opts.overtimeSec !== undefined ? Number(opts.overtimeSec || 0) : Number(st.overtimeSec || 0);
+      const snapOtBy = (opts && opts.overtimeFinalizedBy) || null;
+      const snapCpRounds = (opts && opts.checkpointedRounds !== undefined && opts.checkpointedRounds !== null)
+        ? Number(opts.checkpointedRounds)
+        : (st.checkpointedRounds !== null && st.checkpointedRounds !== undefined ? Number(st.checkpointedRounds) : null);
+
+      // Clear overtime state BEFORE stopInlineTimer() / closeKbFlowStage() so Wake Lock releases cleanly
+      clearInlineOvertimeState();
       stopInlineTimer();
       stopKbFlowRestCountdown(true);
-      if (inlineTimerState && inlineTimerState.kbStageOpen) closeKbFlowStage();
+      if (st && st.kbStageOpen) closeKbFlowStage();
       const ex = activeWorkoutPlan[currentExIdx] || getAllExercises().find(e => e.id === exId);
-      const st = inlineTimerState;
       const wallElapsed = (st.elapsedSec <= 10 && st.firstRoundStartedAtMs)
         ? Math.max(60, Math.round((Date.now() - st.firstRoundStartedAtMs) / 1000))
         : 0;
-      const totalDurationSec = st.elapsedSec > 10 ? st.elapsedSec : (wallElapsed > 0 ? wallElapsed : ((st.format === 'amrap' || st.format === 'kb_flow') ? st.durationSec : (st.workSec + st.restSec) * st.rounds));
+      const fallbackDurationSec = st.elapsedSec > 10 ? st.elapsedSec : (wallElapsed > 0 ? wallElapsed : ((st.format === 'amrap' || st.format === 'kb_flow') ? st.durationSec : (st.workSec + st.restSec) * st.rounds));
+      const totalDurationSec = (opts && Number.isFinite(Number(opts.durationSecOverride)) && Number(opts.durationSecOverride) > 0)
+        ? Math.round(Number(opts.durationSecOverride))
+        : fallbackDurationSec;
       const estBurn = Math.max(25, Math.round((totalDurationSec / 60) * 10.5));
       const bellKg = parseInt(String((ex && ex.targetWeight) || '20kg'), 10) || 20;
       const kbRepsRd = (ex && ex.kbRepsPerRound) ? ex.kbRepsPerRound : 45;
@@ -1324,18 +1543,23 @@ ${restPresetsHtml}
         exercise_id: exId,
         weight: ex ? (ex.targetWeight || 'Body') : 'Body',
         reps: st.format === 'kb_flow' ? `${st.amrapRounds} rds (${totalTonnageKg}kg)` : (st.format === 'amrap' ? `${st.amrapRounds} rds` : formatClockMMSS(totalDurationSec)),
+        rounds: (st.format === 'kb_flow' || st.format === 'amrap') ? st.amrapRounds : undefined,
         logged: true,
         status: 'hit',
         format: st.format,
         durationSec: totalDurationSec,
+        totalSeconds: totalDurationSec,
         estBurn,
         restSec: st.format === 'kb_flow' ? kbRestUsed : undefined,
-        notes: scaleSummary || undefined
+        notes: scaleSummary || undefined,
+        overtimeSec: snapOtSec > 0 || snapOtBy ? snapOtSec : undefined,
+        overtimeFinalizedBy: snapOtBy || undefined,
+        checkpointedRounds: snapCpRounds !== null ? snapCpRounds : undefined
       };
 
-      // Elephant Progression: advance rounds or record AMRAP/For-Time benchmark
+      // Elephant Progression: advance rounds or record AMRAP/For-Time benchmark (always keep nominal st.durationSec preset!)
       let nextMsg = '';
-      const nowIso = new Date().toISOString();
+      const nowIso = (opts && opts.completedAtIsoOverride) ? opts.completedAtIsoOverride : new Date().toISOString();
       if (st.format === 'interval' || st.format === 'emom') {
         const nextRounds = Math.min(16, st.rounds + 1);
         saveConditioningProgression(exId, { workSec: st.workSec, restSec: st.restSec, nextRounds, lastDate: nowIso });
@@ -1381,6 +1605,10 @@ ${restPresetsHtml}
         rounds: (st.format === 'kb_flow' || st.format === 'amrap') ? st.amrapRounds : st.rounds,
         amrapRounds: st.amrapRounds,
         duration_min: Math.max(1, Math.round(totalDurationSec / 60)),
+        totalSeconds: totalDurationSec,
+        overtimeSec: snapOtSec > 0 || snapOtBy ? snapOtSec : undefined,
+        overtimeFinalizedBy: snapOtBy || undefined,
+        checkpointedRounds: snapCpRounds !== null ? snapCpRounds : undefined,
         calories: estBurn,
         sub_title: histSubTitle,
         notes: scaleSummary || undefined
@@ -1400,12 +1628,16 @@ ${restPresetsHtml}
       }
       if (ex) renderCurrentExercise();
       if (typeof pulseHaptic === 'function') pulseHaptic([35, 50, 35, 50, 60]);
-      showToast(`✓ Logged ${ex ? ex.name : 'Conditioning'}`);
+      if (!(opts && opts.silentToast)) {
+        showToast((opts && opts.toastMessage) ? opts.toastMessage : `✓ Logged ${ex ? ex.name : 'Conditioning'}`);
+      }
       if (!(opts && opts.silentModal)) {
         openSessionSummaryModal({
           title: ex ? ex.name : 'Conditioning Block',
           format: st.format,
           durationSec: totalDurationSec,
+          overtimeSec: snapOtSec,
+          overtimeFinalizedBy: snapOtBy,
           rounds: st.format === 'kb_flow' || st.format === 'amrap' ? st.amrapRounds : st.rounds,
           tonnageKg: totalTonnageKg,
           estBurn,
@@ -1419,6 +1651,10 @@ ${restPresetsHtml}
       const card = document.getElementById('sessionSummaryCard');
       if (!modal || !card) return;
       const mins = Math.max(1, Math.round((opts.durationSec || 0) / 60));
+      const otSec = Number(opts.overtimeSec || 0);
+      const durLabel = (otSec > 0 && opts.overtimeFinalizedBy === 'manual_plus_one')
+        ? `${formatClockMMSS(opts.durationSec || 0)} (+${formatClockMMSS(otSec)} OT)`
+        : `${mins}m`;
       const tonnage = Number(opts.tonnageKg || 0);
       const rounds = opts.rounds !== undefined ? opts.rounds : '--';
       const estBurn = opts.estBurn || 0;
@@ -1431,7 +1667,7 @@ ${restPresetsHtml}
 <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-bottom:12px;">
 <div style="background:var(--surface-elevated); border:1px solid var(--border); border-radius:10px; padding:9px 10px;">
 <div style="font-size:10px; color:var(--text-muted); font-weight:700;">DURATION</div>
-<div style="font-size:20px; font-weight:800; color:#fff; font-family:var(--font-mono);">${mins}m</div>
+<div style="font-size:20px; font-weight:800; color:#fff; font-family:var(--font-mono);">${durLabel}</div>
 </div>
 <div style="background:var(--surface-elevated); border:1px solid var(--border); border-radius:10px; padding:9px 10px;">
 <div style="font-size:10px; color:var(--text-muted); font-weight:700;">ROUNDS</div>
@@ -2326,7 +2562,9 @@ ${opts.map(o => {
       const ex = activeWorkoutPlan[currentExIdx];
       const fmt = getExerciseFormatConfig(ex);
       if (inlineTimerState && inlineTimerState.exId && inlineTimerState.exId !== ex.id) {
+        clearInlineOvertimeState();
         stopInlineTimer();
+        stopKbFlowRestCountdown(true);
       }
       const isFlowOrCond = Boolean(fmt && (fmt.isTimed || (fmt.format && fmt.format !== 'strength' && fmt.format !== 'standard_sets')));
 
@@ -2688,6 +2926,7 @@ ${opts.map(o => {
     }
 
     function jumpToExercise(idx) {
+      if (_guardOvertimeLocked('jump')) return;
       if (idx >= 0 && idx < activeWorkoutPlan.length) {
         currentExIdx = idx;
         renderCurrentExercise();
@@ -3427,6 +3666,7 @@ ${opts.map(o => {
 
 
     function prevExercise() {
+      if (_guardOvertimeLocked('prev')) return;
       if (currentExIdx > 0) {
         currentExIdx--;
         renderCurrentExercise();
@@ -3436,6 +3676,7 @@ ${opts.map(o => {
     }
 
     function nextExercise() {
+      if (_guardOvertimeLocked('next')) return;
       if (currentExIdx < activeWorkoutPlan.length - 1) {
         currentExIdx++;
         renderCurrentExercise();
@@ -3445,6 +3686,7 @@ ${opts.map(o => {
     }
 
     function handleExerciseBoxSwipeDelta(dx, dy) {
+      if (_guardOvertimeLocked('swipe')) return false;
       if (Math.abs(dx) < 55 || Math.abs(dx) <= Math.abs(dy) * 1.4) return false;
       if (dx < 0) {
         nextExercise();

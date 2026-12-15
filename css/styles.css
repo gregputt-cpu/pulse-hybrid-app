@@ -2277,45 +2277,6 @@
   font-weight: 400;
 }
 
-/* 3. Hydration Quick Button: Compact +500ml interactive pill button */
-.hydration-quick-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 6px 12px;
-  background: rgba(0, 229, 255, 0.1);
-  border: 1px solid rgba(0, 229, 255, 0.28);
-  border-radius: 9999px;
-  color: var(--primary, #00e5ff);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 0 10px rgba(0, 229, 255, 0.1);
-  user-select: none;
-}
-
-.hydration-quick-btn:hover {
-  background: rgba(0, 229, 255, 0.2);
-  border-color: rgba(0, 229, 255, 0.6);
-  box-shadow: 0 0 16px rgba(0, 229, 255, 0.3);
-  transform: translateY(-1px);
-}
-
-.hydration-quick-btn:active {
-  transform: translateY(1px) scale(0.97);
-  background: rgba(0, 229, 255, 0.3);
-}
-
-.hydration-quick-btn svg,
-.hydration-quick-btn .icon {
-  width: 13px;
-  height: 13px;
-  stroke-width: 2.5;
-}
-
 /* ==========================================================================
    PULSE BOOT SPLASH SCREEN & HEARTBEAT ANIMATIONS
    ========================================================================== */
@@ -3660,23 +3621,27 @@ body.workout-focus-mode .rest-bar-box.rest-active {
 }
 
 /* ==================== FUEL TAB 3-SUBVIEW & ANALYTICS TOKENS (ZERO HARDCODED HEX) ==================== */
-.fuel-subview-nav {
+.fuel-subview-nav,
+.today-subview-nav {
   display: flex;
   gap: 5px;
   margin-bottom: 2px;
 }
 
-.fuel-subview {
+.fuel-subview,
+.today-subview {
   display: none;
   flex-direction: column;
   gap: 10px;
 }
 
-.fuel-subview.active {
+.fuel-subview.active,
+.today-subview.active {
   display: flex;
 }
 
-.fuel-subview > * {
+.fuel-subview > *,
+.today-subview > * {
   flex-shrink: 0;
   width: 100%;
   box-sizing: border-box;
@@ -5343,6 +5308,83 @@ body.workout-focus-mode .rest-bar-box.rest-active {
   color: var(--text);
   line-height: 1;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kb-stage-top.is-overtime {
+  border-color: var(--crimson);
+  background: var(--crimson-glow);
+}
+
+.inline-timer-digits {
+  font-size: 24px;
+  font-weight: 900;
+  font-family: var(--font-mono);
+  color: var(--text);
+  letter-spacing: -0.03em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.inline-timer-digits.is-overtime,
+.kb-stage-clock.is-overtime {
+  color: var(--crimson-text);
+  text-shadow: 0 0 12px var(--crimson-glow);
+}
+
+.overtime-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--crimson);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.overtime-btn-primary {
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1.5px solid var(--crimson);
+  background: var(--crimson);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: clamp(14px, 4vw, 17px);
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.overtime-btn-secondary {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inline-timer-digits.is-overtime,
+  .kb-stage-clock.is-overtime {
+    animation: none;
+    transition: none;
+  }
 }
 
 .kb-stage-rest-banner {
@@ -5466,4 +5508,189 @@ body.workout-focus-mode .rest-bar-box.rest-active {
 .kb-stage-primary-btn.is-resting {
   background: var(--success);
   color: var(--bg);
+}
+
+/* ==================== TODAY TAB 3-SUBVIEW, GLANCE STRIP & MINIMISED WORKOUT (ZERO HARDCODED HEX) ==================== */
+.today-subview-nav .btn-subview {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+}
+
+.today-glance-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.today-glance-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.today-glance-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.today-glance-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.today-glance-val {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.today-glance-bottom {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.today-glance-weight-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.today-glance-bf {
+  color: var(--primary);
+  font-weight: 800;
+}
+
+.macro-remaining-btn {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  background: rgba(0, 229, 255, 0.08);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.today-action-coach-pill {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.today-action-coach-pill.is-red {
+  border-color: var(--crimson);
+  background: var(--crimson-glow);
+  color: var(--crimson-text);
+}
+
+.today-action-preview-strip {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.today-completed-details {
+  border-radius: 12px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.today-completed-details > summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 48px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.today-completed-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.vitals-hero-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 12px 12px;
+}
+
+.vitals-gauge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.renpho-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
 }

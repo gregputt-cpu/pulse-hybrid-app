@@ -3641,19 +3641,159 @@ ${sugarNudgeHtml}
       return win;
     }
 
+    let activeTodayView = 'action';
+    if (typeof window !== 'undefined') window.activeTodayView = activeTodayView;
+
+    function switchTodayView(viewKey, scrollTargetId = null) {
+      const resolved = (viewKey === 'coach' || viewKey === 'vitals') ? viewKey : 'action';
+      activeTodayView = resolved;
+      if (typeof window !== 'undefined') window.activeTodayView = resolved;
+      const viewMap = {
+        action: ['btnTodayAction', 'todayViewAction'],
+        coach: ['btnTodayCoach', 'todayViewCoach'],
+        vitals: ['btnTodayVitals', 'todayViewVitals']
+      };
+      Object.entries(viewMap).forEach(([k, [btnId, panelId]]) => {
+        const isActive = k === resolved;
+        const btn = document.getElementById(btnId);
+        const panel = document.getElementById(panelId);
+        if (btn) {
+          btn.classList.toggle('active', isActive);
+          if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        }
+        if (panel) panel.classList.toggle('active', isActive);
+      });
+      if (scrollTargetId) {
+        const doScroll = () => {
+          const targetEl = document.getElementById(scrollTargetId);
+          if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+            try { targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(doScroll);
+        else doScroll();
+      } else {
+        const tabToday = document.getElementById('tab-today');
+        if (tabToday) tabToday.scrollTop = 0;
+      }
+      if (typeof beep === 'function') beep(520, 0.03);
+      return resolved;
+    }
+
+    function syncTodayActionGlanceStrip() {
+      const state = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
+      const g = (state && state.garmin) ? state.garmin : {};
+      const r = (state && state.renpho) ? state.renpho : {};
+      const ap = (typeof window !== 'undefined' && window.athleteProfile) ? window.athleteProfile : {};
+
+      const rdyRaw = g.training_readiness ?? ap.readiness;
+      const slpRaw = g.sleep_score ?? ap.sleepScore;
+      const bbRaw = g.body_battery;
+      const rhrRaw = g.resting_hr ?? ap.restingHr;
+
+      const elRdy = document.getElementById('glanceReadinessVal');
+      if (elRdy) elRdy.innerText = (rdyRaw !== undefined && rdyRaw !== null && Number.isFinite(Number(rdyRaw))) ? String(Math.round(Number(rdyRaw))) : '--';
+      const elSlp = document.getElementById('glanceSleepVal');
+      if (elSlp) elSlp.innerText = (slpRaw !== undefined && slpRaw !== null && Number.isFinite(Number(slpRaw))) ? String(Math.round(Number(slpRaw))) : '--';
+      const elBb = document.getElementById('glanceBatteryVal');
+      if (elBb) elBb.innerText = (bbRaw !== undefined && bbRaw !== null && Number.isFinite(Number(bbRaw))) ? `${Math.round(Number(bbRaw))}%` : '--';
+      const elRhr = document.getElementById('glanceRhrVal');
+      if (elRhr) elRhr.innerText = (rhrRaw !== undefined && rhrRaw !== null && Number.isFinite(Number(rhrRaw))) ? String(Math.round(Number(rhrRaw))) : '--';
+
+      // Per-field weight/BF precedence: honor today's manual scale override when newer than synced Renpho
+      let wt = null;
+      let bf = null;
+      try {
+        const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+        const manualScaleDate = localStorage.getItem('pulse_manual_scale_date');
+        const savedWt = localStorage.getItem('pulse_athlete_weight');
+        const savedBf = localStorage.getItem('pulse_athlete_bf');
+        const renphoLastSynced = (r && (r.weight_synced_at || r.last_synced)) ? String(r.weight_synced_at || r.last_synced).slice(0, 10) : '';
+        const manualActive = manualScaleDate === todayIso && !!savedWt && (!renphoLastSynced || renphoLastSynced < todayIso || r.weight_source === 'manual_scale_entry');
+        if (manualActive) {
+          const pWt = parseFloat(savedWt);
+          if (Number.isFinite(pWt) && pWt > 0) wt = pWt;
+          const pBf = parseFloat(savedBf);
+          if (Number.isFinite(pBf) && pBf > 0) bf = pBf;
+        }
+      } catch (e) {}
+      if (wt === null) {
+        if (r && r.weight_kg != null && Number.isFinite(Number(r.weight_kg)) && Number(r.weight_kg) > 0) wt = Number(r.weight_kg);
+        else if (ap && ap.weightKg != null && Number.isFinite(Number(ap.weightKg)) && Number(ap.weightKg) > 0) wt = Number(ap.weightKg);
+      }
+      if (bf === null) {
+        if (r && r.body_fat_pct != null && Number.isFinite(Number(r.body_fat_pct)) && Number(r.body_fat_pct) > 0) bf = Number(r.body_fat_pct);
+        else if (ap && ap.bodyFatPct != null && Number.isFinite(Number(ap.bodyFatPct)) && Number(ap.bodyFatPct) > 0) bf = Number(ap.bodyFatPct);
+      }
+
+      const elWt = document.getElementById('glanceWeightVal');
+      if (elWt) {
+        if (wt !== null) {
+          const wtStr = Number(wt.toFixed(2)).toString().includes('.') ? Number(wt.toFixed(2)).toString() : wt.toFixed(1);
+          elWt.innerText = `${wtStr} kg`;
+        } else {
+          elWt.innerText = '-- kg';
+        }
+      }
+      const elBf = document.getElementById('glanceBfVal');
+      if (elBf) elBf.innerText = bf !== null ? `${bf.toFixed(1)}%` : '--%';
+    }
+
+    if (typeof window !== 'undefined') {
+      window.switchTodayView = switchTodayView;
+      window.syncTodayActionGlanceStrip = syncTodayActionGlanceStrip;
+    }
+
     function renderWeeklyCoachReviewCard(reviewOpt = null) {
       const win = (reviewOpt && (Number(reviewOpt.window_days) === 7 || Number(reviewOpt.window_days) === 14))
         ? Number(reviewOpt.window_days)
         : getCoachReviewWindow();
       const review = reviewOpt || _readCachedWeeklyCoachReview(win);
 
-      const todaySlot = document.getElementById('todayCoachAssessmentSlot');
-      if (todaySlot) {
-        todaySlot.innerHTML = _buildOverallCoachAssessmentHtml(review, { windowDays: win, isTodaySlot: true });
-      }
-      const bodyCard = document.getElementById('weeklyCoachReviewCard');
-      if (bodyCard) {
-        bodyCard.innerHTML = _buildOverallCoachAssessmentHtml(review, { windowDays: win, isTodaySlot: false });
+      const renderCards = () => {
+        const todaySlot = document.getElementById('todayCoachAssessmentSlot');
+        if (todaySlot) {
+          todaySlot.innerHTML = _buildOverallCoachAssessmentHtml(review, { windowDays: win, isTodaySlot: true });
+        }
+        const bodyCard = document.getElementById('weeklyCoachReviewCard');
+        if (bodyCard) {
+          bodyCard.innerHTML = _buildOverallCoachAssessmentHtml(review, { windowDays: win, isTodaySlot: false });
+        }
+        const alertPill = document.getElementById('todayActionCoachAlertPill');
+        if (alertPill) {
+          const st = (review && review.status && typeof review.status === 'object') ? review.status : null;
+          const lvl = String((st && st.level) || '').toLowerCase();
+          const sc = (review && review.scale_context && typeof review.scale_context === 'object') ? review.scale_context : null;
+          const hasSpike = Boolean(sc && sc.is_spike && sc.explanation);
+          const showAlert = Boolean(review && (lvl === 'amber' || lvl === 'red' || hasSpike));
+          if (showAlert) {
+            const esc = (typeof escapeHtml === 'function') ? escapeHtml : (v => String(v ?? ''));
+            alertPill.classList.toggle('is-red', lvl === 'red');
+            alertPill.classList.toggle('is-amber', lvl !== 'red');
+            let pillText = '';
+            if (lvl === 'red' || lvl === 'amber') {
+              const dot = lvl === 'red' ? '🔴' : '🟡';
+              const label = (st && st.label) ? st.label : (lvl === 'red' ? 'Coach Alert' : 'Trim Load');
+              const extra = hasSpike ? ' • Scale Spike Context' : '';
+              pillText = `${dot} Coach: ${esc(label)}${extra}`;
+            } else {
+              const delta = Number(sc.overnight_delta_kg || 0);
+              pillText = `💧 Coach: Overnight Scale Context (${delta >= 0 ? '+' : ''}${delta.toFixed(1)}kg — View Reason)`;
+            }
+            alertPill.innerHTML = `<span>${pillText}</span><span aria-hidden="true" style="flex-shrink:0;">➔</span>`;
+            alertPill.style.display = 'flex';
+          } else {
+            alertPill.classList.remove('is-red', 'is-amber');
+            alertPill.innerHTML = '';
+            alertPill.style.display = 'none';
+          }
+        }
+      };
+
+      if (typeof _withPreservedDetails === 'function') {
+        _withPreservedDetails(renderCards);
+      } else {
+        renderCards();
       }
     }
 
@@ -4242,19 +4382,7 @@ ${sugarNudgeHtml}
               const desiredHtml = `${totalActiveBurn} <small style="font-size:13px;">kcal</small>`;
               if (el3.innerHTML !== desiredHtml) el3.innerHTML = desiredHtml;
             }
-            const bannerBurn = document.getElementById('garminBannerBurn');
-            if (bannerBurn) {
-              const desiredText = `${totalActiveBurn} kcal`;
-              if (bannerBurn.innerText !== desiredText) bannerBurn.innerText = desiredText;
-            }
           }
-        }
-        const bTitle = document.getElementById('garminBannerTitle');
-        const bSub = document.getElementById('garminBannerSub');
-        const syncDateStr = formatSyncDate(state.date, state.last_synced || (g && g.last_synced));
-        if (bTitle) {
-          const desiredTitle = `Garmin fēnix 8 Synced • ${syncDateStr}`;
-          if (bTitle.innerText !== desiredTitle) bTitle.innerText = desiredTitle;
         }
         const rawGarminActs = (Array.isArray(g.recent_activities) && g.recent_activities.length > 0)
           ? g.recent_activities
@@ -4357,64 +4485,6 @@ ${sugarNudgeHtml}
             localStorage.setItem('pulse_recent_activities', JSON.stringify(recentActivitiesData.slice(0, 60)));
           } catch(e) {}
         }
-        if (bSub) {
-          const sleepNum = (g.sleep_score !== undefined && g.sleep_score !== null) ? g.sleep_score : '—';
-          const sleepRating = typeof sleepNum === 'number' ? (sleepNum >= 90 ? 'Optimal' : (sleepNum >= 80 ? 'Good' : 'Fair')) : 'Awaiting Sync';
-          const readinessNum = (g.training_readiness !== undefined && g.training_readiness !== null) ? g.training_readiness : '—';
-          const rhrNum = (g.resting_hr !== undefined && g.resting_hr !== null) ? g.resting_hr : '—';
-          const completedToday = (typeof getTodayCompletedWorkout === 'function') ? getTodayCompletedWorkout() : null;
-          let todayActsCount = 0;
-          let displayKcal = g.active_calories || 0;
-          if (completedToday) {
-            todayActsCount = completedToday.sessionCount || 1;
-            displayKcal = completedToday.calories || (g.active_calories || 0);
-          } else {
-            const rawTodayActs = (g.today_activities && Array.isArray(g.today_activities)) ? g.today_activities : [];
-            const rawRecentActs = (g.recent_activities && Array.isArray(g.recent_activities)) ? g.recent_activities : [];
-            const combinedActs = [...rawTodayActs];
-            rawRecentActs.forEach(ra => {
-              if (!combinedActs.some(ta => String(ta.id) === String(ra.id))) {
-                combinedActs.push(ra);
-              }
-            });
-            const hasRealTodayAct = combinedActs.some(a => String(a.date || a.rawDate || '').startsWith(todayIso) && !_isBridgeActivity(a));
-            const seenTodayIds = new Set();
-            const seenFallbackCals = new Set();
-            const filteredTodayActs = combinedActs.filter(a => {
-              if (_isLowStepSyntheticBridge(a)) return false;
-              const actDateStr = String(a.date || a.rawDate || '');
-              if (!actDateStr.startsWith(todayIso)) return false;
-              if (hasRealTodayAct && _isBridgeActivity(a)) return false;
-              const name = String(a.name || '');
-              if (name.includes('Daily Steps & Movement')) return false;
-              const duration = Number(a.duration_min || a.durationMin || 0);
-              const cals = Number(a.calories || a.workout_calories || 0);
-              if (duration < 10 && cals < 80) return false;
-              const actIdKey = a.id != null ? String(a.id) : '';
-              if (actIdKey) {
-                if (seenTodayIds.has(actIdKey)) return false;
-                seenTodayIds.add(actIdKey);
-                if (!_isBridgeActivity(a) && !String(a.source || '').includes('manual')) {
-                  return true;
-                }
-              }
-              const roundedCals = Math.round(cals);
-              if (roundedCals > 0 && seenFallbackCals.has(roundedCals)) return false;
-              if (roundedCals > 0) seenFallbackCals.add(roundedCals);
-              return true;
-            });
-            todayActsCount = filteredTodayActs.length;
-            const todayWorkoutCals = filteredTodayActs.reduce((s, a) => s + Number(a.calories || a.workout_calories || 0), 0);
-            displayKcal = todayWorkoutCals > 0 ? todayWorkoutCals : (g.active_calories || 0);
-          }
-          let desiredSub = '';
-          if (todayActsCount > 0) {
-            desiredSub = `${todayActsCount} Workout${todayActsCount > 1 ? 's' : ''} Today (${displayKcal} kcal) • Sleep ${sleepNum} • Readiness ${readinessNum}`;
-          } else {
-            desiredSub = `Sleep ${sleepNum} (${sleepRating}) • Readiness ${readinessNum} • RHR ${rhrNum} bpm • 0 Workouts Today`;
-          }
-          if (bSub.innerText !== desiredSub) bSub.innerText = desiredSub;
-        }
       }
 
       // 1.1 MyNetDiary Food Ingestion from Live State (independent of state.garmin)
@@ -4441,8 +4511,6 @@ ${sugarNudgeHtml}
           const hydVal = totalWaterL.toFixed(1);
           const fibVal = Math.round(Number(ml.fiber_g || 0));
           const sodVal = Math.round(Number(ml.sodium_mg || 0));
-          const todayHydEl = document.getElementById('todayHydrationVal');
-          if (todayHydEl) todayHydEl.innerText = `${hydVal}L`;
           const mndWaterEl = document.getElementById('mndWaterVal');
           if (mndWaterEl) mndWaterEl.innerText = `${hydVal}L`;
           const mndFiberEl = document.getElementById('mndFiberVal');
@@ -4686,6 +4754,7 @@ ${sugarNudgeHtml}
         }
       }
 
+      try { syncTodayActionGlanceStrip(); } catch (e) { console.warn('[Telemetry] syncTodayActionGlanceStrip notice:', e); }
       if (typeof renderMyNetDiaryEngine === 'function') {
         try { renderMyNetDiaryEngine(); } catch (e) { console.warn('[Telemetry] renderMyNetDiaryEngine notice:', e); }
       }
@@ -4912,6 +4981,9 @@ ${sugarNudgeHtml}
       let restored = false;
       try {
         restored = restoreActiveSessionFromLocalStorage();
+        if (restored && typeof recoverPendingInlineOvertime === 'function') {
+          recoverPendingInlineOvertime();
+        }
         restoreActivitiesFromLocalStorage();
         renderCurrentExercise();
       } catch (bootExErr) {
@@ -5059,20 +5131,29 @@ ${sugarNudgeHtml}
         const urlParams = new URLSearchParams(window.location.search);
         const tabParam = urlParams.get('tab');
         const kbParam = urlParams.get('kb');
+        const viewParam = urlParams.get('view');
         if (tabParam && ['today', 'train', 'timer', 'health', 'fuel', 'body'].includes(tabParam)) {
           switchTab(tabParam);
           if (tabParam === 'train' && kbParam && ['flow_2h', 'flow_1h', 'grinds'].includes(kbParam) && typeof setKbSubMode === 'function') {
             setKbSubMode(kbParam);
+          }
+          if (tabParam === 'today' && viewParam && ['action', 'coach', 'vitals'].includes(viewParam)) {
+            switchTodayView(viewParam);
           }
         } else if (window.location.hash) {
           const tabKey = window.location.hash.replace('#', '');
           if (['today', 'train', 'timer', 'health', 'fuel', 'body'].includes(tabKey)) {
             switchTab(tabKey);
           }
+          if ((!tabKey || tabKey === 'today') && viewParam && ['action', 'coach', 'vitals'].includes(viewParam)) {
+            switchTodayView(viewParam);
+          }
+        } else if (viewParam && ['action', 'coach', 'vitals'].includes(viewParam)) {
+          switchTodayView(viewParam);
         }
       } catch(e) {}
 
-      if (restored) {
+      if (restored && window._lastRestoredHadWork) {
         const badge = document.getElementById('saveStatusIndicator');
         if (badge) badge.innerText = '🔄 Restored';
       }
@@ -5186,6 +5267,8 @@ ${sugarNudgeHtml}
         fatToBurn = parseFloat(Math.max(0, val - targetWt).toFixed(2));
       }
 
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`;
+
       if (window.athleteProfile) {
         window.athleteProfile.weightKg = val;
         window.athleteProfile.bodyFatPct = bfPct;
@@ -5194,11 +5277,24 @@ ${sugarNudgeHtml}
         window.athleteProfile.fatToLoseKg = fatToBurn;
       }
 
-      // Update DOM
+      window.BAKED_LIVE_STATE = window.BAKED_LIVE_STATE || {};
+      window.BAKED_LIVE_STATE.renpho = {
+        ...(window.BAKED_LIVE_STATE.renpho || {}),
+        weight_kg: val,
+        body_fat_pct: bfPct,
+        lean_mass_kg: newLbm,
+        target_weight_at_15pct: targetWt,
+        fat_to_lose_kg: fatToBurn,
+        bf_estimated: false,
+        weight_source: 'manual_scale_entry',
+        weight_synced_at: todayIso
+      };
+
+      // Update DOM (plain numeric strings inside #vitalScale and #vitalScaleSub to avoid duplicating static kg/% units)
       const vs = document.getElementById('vitalScale');
-      if (vs) vs.innerHTML = `${val.toFixed(2)} <small style="font-size:10px;color:var(--text-muted);font-weight:400;">kg</small>`;
+      if (vs) vs.innerText = Number(val.toFixed(2)).toString().includes('.') ? Number(val.toFixed(2)).toString() : val.toFixed(1);
       const vss = document.getElementById('vitalScaleSub');
-      if (vss) vss.innerText = (bfPct !== null && fatToBurn !== null) ? `${bfPct}% BF (-${fatToBurn}kg)` : '--';
+      if (vss) vss.innerText = bfPct !== null ? bfPct.toFixed(1) : '--';
       const bsw = document.getElementById('bodyScaleWeight');
       if (bsw) bsw.innerText = val.toFixed(2);
       const bsbf = document.getElementById('bodyScaleBf');
@@ -5220,8 +5316,8 @@ ${sugarNudgeHtml}
       } else {
         localStorage.removeItem('pulse_athlete_bf');
       }
-      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`;
       localStorage.setItem('pulse_manual_scale_date', todayIso);
+      try { syncTodayActionGlanceStrip(); } catch (e) {}
 
       const scalePayload = { weight_kg: val, body_fat_pct: hasValidBf ? inpBf : null };
       const _doScaleSync = async () => {
@@ -5386,6 +5482,7 @@ ${sugarNudgeHtml}
 
           _postTelemetryOverride({ sleep_score: score, key: 'sleep_score', value: score, date: todayIso, client_date: todayIso, category: 'garmin' });
 
+          syncTodayActionGlanceStrip();
           renderTodayTrainingRecommendations();
           if (typeof renderBiometricSparklines === 'function') renderBiometricSparklines();
           showToast(`✓ Sleep Score updated to ${score}`);
@@ -5421,6 +5518,7 @@ ${sugarNudgeHtml}
 
           _postTelemetryOverride({ body_battery: bb, key: 'body_battery', value: bb, date: todayIso, client_date: todayIso });
 
+          syncTodayActionGlanceStrip();
           renderTodayTrainingRecommendations();
           if (typeof renderBiometricSparklines === 'function') renderBiometricSparklines();
           showToast(`✓ Body Battery updated to ${bb}%`);
@@ -5463,6 +5561,7 @@ ${sugarNudgeHtml}
 
           _postTelemetryOverride({ training_readiness: tr, key: 'training_readiness', value: tr, date: todayIso, client_date: todayIso });
 
+          syncTodayActionGlanceStrip();
           renderTodayTrainingRecommendations();
           if (typeof renderBiometricSparklines === 'function') renderBiometricSparklines();
           showToast(`✓ Training Readiness updated to ${tr}`);

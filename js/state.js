@@ -845,7 +845,7 @@
       return Boolean(
         (typeof restTimerInterval !== 'undefined' && restTimerInterval) ||
         (typeof tRunning !== 'undefined' && tRunning) ||
-        (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.running)
+        (typeof inlineTimerState !== 'undefined' && inlineTimerState && (inlineTimerState.running || inlineTimerState.overtimeActive))
       );
     }
     function releaseWakeLockIfIdle() {
@@ -980,6 +980,20 @@
     // ==================== LOCAL STORAGE SESSION PERSISTENCE ====================
     let sessionLoggedSets = {};
 
+    function hasLoggedSessionWork(setsObj, inlineObj) {
+      const setsMap = (setsObj && typeof setsObj === 'object' && !Array.isArray(setsObj)) ? setsObj : {};
+      const hasSets = Object.values(setsMap).some((s) => s && s.logged !== false);
+      if (hasSets) return true;
+      const stIn = (inlineObj && typeof inlineObj === 'object') ? inlineObj : null;
+      if (!stIn) return false;
+      return Boolean(
+        Number(stIn.amrapRounds || 0) > 0 ||
+        Number(stIn.elapsedSec || 0) > 0 ||
+        Boolean(stIn.overtimeActive)
+      );
+    }
+    if (typeof window !== 'undefined') window.hasLoggedSessionWork = hasLoggedSessionWork;
+
     function saveActiveSessionToLocalStorage() {
       try {
         const payload = {
@@ -999,9 +1013,15 @@
                 format: inlineTimerState.format,
                 amrapRounds: Number(inlineTimerState.amrapRounds || 0),
                 durationSec: Number(inlineTimerState.durationSec || 0),
-                secsLeft: Number(inlineTimerState.secsLeft || 0),
-                elapsedSec: Number(inlineTimerState.elapsedSec || 0),
-                intermissionMode: inlineTimerState.intermissionMode || 'none_rest'
+                secsLeft: Math.max(0, Number(inlineTimerState.secsLeft || 0)),
+                elapsedSec: Math.max(0, Number(inlineTimerState.elapsedSec || 0)),
+                intermissionMode: inlineTimerState.intermissionMode || 'none_rest',
+                overtimeActive: Boolean(inlineTimerState.overtimeActive),
+                overtimeSec: Math.max(0, Number(inlineTimerState.overtimeSec || 0)),
+                overtimeStartedAtMs: Number(inlineTimerState.overtimeStartedAtMs || 0),
+                checkpointedRounds: (inlineTimerState.checkpointedRounds !== null && inlineTimerState.checkpointedRounds !== undefined)
+                  ? Math.max(0, Number(inlineTimerState.checkpointedRounds))
+                  : null
               }
             : null,
           timestamp: Date.now()
@@ -1015,13 +1035,17 @@
     function restoreActiveSessionFromLocalStorage() {
       try {
         const raw = localStorage.getItem('pulse_active_session');
-        if (!raw) return false;
+        if (!raw) {
+          if (typeof window !== 'undefined') window._lastRestoredHadWork = false;
+          return false;
+        }
         const session = JSON.parse(raw);
         const todayStr = getLocalDateStr();
         if (session && session.date === todayStr && Array.isArray(session.plan) && session.plan.length > 0) {
           const cleanPlan = session.plan.filter((item) => item && typeof item === 'object' && item.id);
           if (cleanPlan.length === 0) {
             try { localStorage.removeItem('pulse_active_session'); } catch (rmErr) {}
+            if (typeof window !== 'undefined') window._lastRestoredHadWork = false;
             return false;
           }
           let restoredPlan = cleanPlan;
@@ -1031,6 +1055,7 @@
           }
           if (!Array.isArray(restoredPlan) || restoredPlan.length === 0) {
             try { localStorage.removeItem('pulse_active_session'); } catch (rmErr) {}
+            if (typeof window !== 'undefined') window._lastRestoredHadWork = false;
             return false;
           }
           activeWorkoutPlan = restoredPlan;
@@ -1043,6 +1068,7 @@
           if (session.activeSessionMeta !== undefined && typeof activeSessionMeta !== 'undefined') activeSessionMeta = session.activeSessionMeta;
           const rawIdx = Number(session.currentExIdx);
           currentExIdx = Number.isFinite(rawIdx) ? Math.max(0, Math.min(Math.round(rawIdx), activeWorkoutPlan.length - 1)) : 0;
+          let isExpiredOvertime = false;
           if (session.inlineState && typeof session.inlineState === 'object' && session.inlineState.exId && typeof inlineTimerState !== 'undefined' && inlineTimerState) {
             inlineTimerState.exId = session.inlineState.exId;
             if (session.inlineState.format) inlineTimerState.format = session.inlineState.format;
@@ -1051,12 +1077,35 @@
             if (Number.isFinite(Number(session.inlineState.secsLeft)) && Number(session.inlineState.secsLeft) >= 0) inlineTimerState.secsLeft = Number(session.inlineState.secsLeft);
             if (Number.isFinite(Number(session.inlineState.elapsedSec)) && Number(session.inlineState.elapsedSec) >= 0) inlineTimerState.elapsedSec = Number(session.inlineState.elapsedSec);
             if (session.inlineState.intermissionMode) inlineTimerState.intermissionMode = session.inlineState.intermissionMode;
+            const otActive = Boolean(session.inlineState.overtimeActive);
+            const otStart = Number(session.inlineState.overtimeStartedAtMs || 0);
+            inlineTimerState.overtimeActive = otActive;
+            inlineTimerState.overtimeSec = otActive ? Math.max(0, Number(session.inlineState.overtimeSec || 0)) : 0;
+            inlineTimerState.overtimeStartedAtMs = otActive ? otStart : 0;
+            inlineTimerState.checkpointedRounds = (otActive && session.inlineState.checkpointedRounds !== null && session.inlineState.checkpointedRounds !== undefined)
+              ? Math.max(0, Number(session.inlineState.checkpointedRounds))
+              : (otActive ? Math.max(0, Number(inlineTimerState.amrapRounds || 0)) : null);
+            inlineTimerState.isFinalizingOvertime = false;
+            if (otActive && otStart > 0) {
+              const elapsedOt = Math.max(0, Math.floor((Date.now() - otStart) / 1000));
+              isExpiredOvertime = elapsedOt >= 180;
+            }
           }
           if (typeof window !== 'undefined') window._userManualArchetype = true;
-          showToast('🔄 Restored in-progress workout session');
+          const hadWork = hasLoggedSessionWork(sessionLoggedSets, session.inlineState) && !isExpiredOvertime;
+          if (typeof window !== 'undefined') window._lastRestoredHadWork = hadWork;
+          if (hadWork) {
+            showToast('🔄 Restored in-progress workout session');
+          } else {
+            console.info('[Boot] Silently restored 0-work workout plan', {
+              archetype: typeof currentArchetypeKey !== 'undefined' ? currentArchetypeKey : null,
+              count: activeWorkoutPlan.length
+            });
+          }
           return true;
         }
       } catch(e) {}
+      if (typeof window !== 'undefined') window._lastRestoredHadWork = false;
       return false;
     }
 
@@ -1097,7 +1146,10 @@
     }
 
     function resetActiveSession() {
+      if (typeof clearInlineOvertimeState === 'function') clearInlineOvertimeState();
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
+      if (typeof stopKbFlowRestCountdown === 'function') stopKbFlowRestCountdown(true);
+      if (typeof closeKbFlowStage === 'function') closeKbFlowStage();
       sessionLoggedSets = {};
       if (typeof sessionExerciseEfforts !== 'undefined') sessionExerciseEfforts = {};
       localStorage.removeItem('pulse_active_session');

@@ -1794,11 +1794,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.39`), `index.html missing ./${s}?v=6.39`);
+        assert(indexHtml.includes(`./${s}?v=6.40`), `index.html missing ./${s}?v=6.40`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.39'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.39'), 'index.html boot splash must display v6.39');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.39'), 'index.html Settings modal must display v6.39');
+      assert(indexHtml.includes('./css/styles.css?v=6.40'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.40'), 'index.html boot splash must display v6.40');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.40'), 'index.html Settings modal must display v6.40');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1964,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.39-20261214');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.40-20261215');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1993,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.39-20261214');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.40-20261215');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -2893,8 +2893,8 @@ async function runAllTests() {
         { date: day3Iso, preset: 'custom', title: 'BARBELL OPTION A', exercisesCompleted: 5, setsLogged: 16, details: { barbell_squat_1: { logged: true } } }
       ]));
       app.ctx.renderTodayTrainingRecommendations();
-      const slotHtml = app.document.getElementById('todayTrainingDynamicSlot').innerHTML;
-      assert(slotHtml.includes('2 / 3 Sessions'), `Expected 2 / 3 Sessions in 7D ledger, got ${slotHtml.match(/7d Strength[\s\S]{0,160}/i)?.[0]}`);
+      const scorecardSlotHtml = app.document.getElementById('todayCoachScorecardSlot').innerHTML;
+      assert(scorecardSlotHtml.includes('2 / 3 Sessions'), `Expected 2 / 3 Sessions in 7D ledger inside #todayCoachScorecardSlot, got ${scorecardSlotHtml.match(/7d Strength[\s\S]{0,160}/i)?.[0]}`);
 
       app.localStorage.clear();
       console.log('PASS [29] Recovery Walk Streak Reset, Strenuous Streak Gating & 7D Strength KB Counting');
@@ -3215,8 +3215,8 @@ async function runAllTests() {
       const scorecard = app.ctx.computeWeeklyHybridScorecard(domsVerdict);
       assert(scorecard && typeof scorecard.scorePct === 'number' && Array.isArray(scorecard.lookahead) && scorecard.lookahead.length === 3, `Unexpected scorecard: ${JSON.stringify(scorecard)}`);
       app.ctx.renderTodayTrainingRecommendations();
-      const todayRecHtml = app.document.getElementById('todayTrainingDynamicSlot').innerHTML;
-      assert(todayRecHtml.includes('WEEKLY HYBRID SCORECARD') && todayRecHtml.includes('Week Score'), 'Today card must render Weekly Hybrid Scorecard & Week Score');
+      const coachScorecardHtml = app.document.getElementById('todayCoachScorecardSlot').innerHTML;
+      assert(coachScorecardHtml.includes('WEEKLY HYBRID SCORECARD') && coachScorecardHtml.includes('Week Score'), 'Coach scorecard slot must render Weekly Hybrid Scorecard & Week Score');
 
       // 4. Personalized Evening MND Close-Out Helper (without breaking #macroGapCloserCard)
       app.eval(`
@@ -4283,13 +4283,16 @@ async function runAllTests() {
         ];
       `);
 
-      // 1. Verify Option 1 placement: #todayCoachAssessmentSlot is placed BEFORE #tomorrowForecastCard and omits old static brief
+      // 1. Verify Coach subview layout: static #todayCoachAssessmentSlot precedes #todayCoachTomorrowSlot in index.html, no duplicate injection in Action, and omits old static brief
       app.ctx.renderTodayTrainingRecommendations();
       const todayHtml = app.document.getElementById('todayTrainingDynamicSlot').innerHTML;
-      const coachIdx = todayHtml.indexOf('id="todayCoachAssessmentSlot"');
-      const tomorrowIdx = todayHtml.indexOf('id="tomorrowForecastCard"');
-      assert(coachIdx > 0, 'Today tab must render #todayCoachAssessmentSlot');
-      assert(tomorrowIdx > coachIdx, '#todayCoachAssessmentSlot must sit directly beneath Today card and above #tomorrowForecastCard (Option 1)');
+      const coachViewIdx = indexHtml.indexOf('id="todayViewCoach"');
+      const staticCoachSlotIdx = indexHtml.indexOf('id="todayCoachAssessmentSlot"');
+      const staticTomorrowSlotIdx = indexHtml.indexOf('id="todayCoachTomorrowSlot"');
+      assert(coachViewIdx > 0 && staticCoachSlotIdx > coachViewIdx, 'index.html must mount static #todayCoachAssessmentSlot inside #todayViewCoach');
+      assert(staticTomorrowSlotIdx > staticCoachSlotIdx, '#todayCoachAssessmentSlot must precede #todayCoachTomorrowSlot inside #todayViewCoach');
+      assert.strictEqual(todayHtml.includes('id="todayCoachAssessmentSlot"'), false, 'Action slot must not dynamically inject duplicate #todayCoachAssessmentSlot');
+      assert(app.document.getElementById('todayCoachTomorrowSlot').innerHTML.includes('id="tomorrowForecastCard"'), 'Coach tomorrow slot must render #tomorrowForecastCard');
       assert.strictEqual(todayHtml.includes('7-DAY EXECUTIVE HYBRID BRIEF'), false, 'Old duplicate static brief must be replaced');
 
       // 2. Render full 4-pillar holistic 7D assessment with XSS escaping check
@@ -4549,8 +4552,8 @@ async function runAllTests() {
       });
       try {
         await appSync.ctx.fetchAnalyticsSummary(true);
-        const slotHtml = appSync.document.getElementById('todayTrainingDynamicSlot').innerHTML;
-        assert(slotHtml.includes('SYSTEMIC DELOAD'), `fetchAnalyticsSummary(true) must re-render Tomorrow Forecast with SYSTEMIC DELOAD: ${slotHtml.slice(0, 400)}`);
+        const tomorrowSlotHtml = appSync.document.getElementById('todayCoachTomorrowSlot').innerHTML;
+        assert(tomorrowSlotHtml.includes('SYSTEMIC DELOAD'), `fetchAnalyticsSummary(true) must re-render Tomorrow Forecast with SYSTEMIC DELOAD: ${tomorrowSlotHtml.slice(0, 400)}`);
       } finally {
         appSync.localStorage.clear();
         appSync.cleanupTimers();
@@ -5397,6 +5400,328 @@ async function runAllTests() {
         app39.cleanupTimers();
       }
       console.log('PASS [55] v6.39 Garmin Watch Upload Lag, Can I Eat This Meal Checker, WoW Coach Strip, 14D Backup Reminder & Full-Screen KB Flow Stage HUD');
+    }
+
+    // [56] v6.40 Red Overtime Timer (+MM:SS), Today Action/Coach/Vitals Sub-Tabs, Minimised Completed Workout & Boot Cleanup
+    {
+      const app40 = createAppHarness();
+      try {
+        const todayIso40 = app40.ctx.getLocalDateStr();
+
+        // 1. HTML Cleanup & Pinned Safety Banner Ordering
+        assert.strictEqual(indexHtml.includes('id="todayHydrationVal"'), false, 'Today hydration widget must be removed from index.html');
+        assert.strictEqual(indexHtml.includes('id="garminBannerTitle"'), false, 'Redundant bottom Garmin banner must be removed from index.html');
+        assert.strictEqual(indexHtml.includes('id="garminBannerSub"'), false, 'Redundant bottom Garmin banner sub must be removed from index.html');
+        const safetyIdx = indexHtml.indexOf('id="autonomicSafetyBanner"');
+        const subviewNavIdx = indexHtml.indexOf('class="today-subview-nav"');
+        assert(safetyIdx > 0 && subviewNavIdx > safetyIdx, 'Safety banners must remain pinned above .today-subview-nav');
+
+        // 2. Boot 0-Work Restore Suppression vs With-Work Toast
+        app40.localStorage.clear();
+        const toastLog40 = [];
+        app40.eval(`
+          athleteInjuries = { lumbar: false, shoulders: false, knees: false, elbows: false, wrists: false, ankles: false };
+          window._origToast40 = showToast;
+          showToast = (msg) => { window._toastCapture40 = window._toastCapture40 || []; window._toastCapture40.push(String(msg)); };
+        `);
+        const sampleKbPlan = [{ id: 'kb_flow_2h_skyline_ladder', name: '2H KB Flow Skyline', format: 'kb_flow', durationSec: 1200, targetWeight: '20kg' }];
+        app40.localStorage.setItem('pulse_active_session', JSON.stringify({
+          date: todayIso40,
+          currentArchetypeKey: 'option_kb',
+          currentExIdx: 0,
+          plan: sampleKbPlan,
+          sets: {},
+          inlineState: { exId: 'kb_flow_2h_skyline_ladder', format: 'kb_flow', secsLeft: 1200, elapsedSec: 0, amrapRounds: 0 }
+        }));
+        const resZero = app40.ctx.restoreActiveSessionFromLocalStorage();
+        assert.strictEqual(resZero, true, '0-work restore must still restore activeWorkoutPlan silently');
+        assert.strictEqual(app40.eval('window._lastRestoredHadWork'), false, '0-work session must set _lastRestoredHadWork = false');
+        assert.strictEqual(app40.eval('(window._toastCapture40 || []).some(m => m.includes("Restored in-progress"))'), false, '0-work restore must NOT emit Restored toast');
+
+        // With-work restore (elapsedSec > 0) MUST emit toast
+        app40.eval('window._toastCapture40 = [];');
+        app40.localStorage.setItem('pulse_active_session', JSON.stringify({
+          date: todayIso40,
+          currentArchetypeKey: 'option_kb',
+          currentExIdx: 0,
+          plan: sampleKbPlan,
+          sets: {},
+          inlineState: { exId: 'kb_flow_2h_skyline_ladder', format: 'kb_flow', secsLeft: 900, elapsedSec: 300, amrapRounds: 3 }
+        }));
+        const resWork = app40.ctx.restoreActiveSessionFromLocalStorage();
+        assert.strictEqual(resWork, true);
+        assert.strictEqual(app40.eval('window._lastRestoredHadWork'), true, 'In-progress session with rounds/elapsed must set _lastRestoredHadWork = true');
+        assert.strictEqual(app40.eval('(window._toastCapture40 || []).some(m => m.includes("Restored in-progress"))'), true, 'In-progress session must show Restored toast');
+
+        // 3. Red Overtime Timer: Entry at 00:00, Dual Silent Rest Cancel, UI & Locks, +1 vs Exact Commit
+        app40.eval(`
+          window._toastCapture40 = [];
+          const kbEx40 = {
+            id: 'kb_flow_ot_40',
+            name: '2H KB Flow Overtime Test',
+            format: 'kb_flow',
+            targetWeight: '20kg',
+            durationSec: 1200,
+            kbRepsPerRound: 36,
+            flowSteps: ['6 Deadlifts', '6 Rows', '6 Squats']
+          };
+          activeWorkoutPlan = [kbEx40, { id: 'deadbug_hold', name: 'Deadbug Hold', setsCount: 3, targetReps: 10, targetWeight: 'Body', rest: '45s' }];
+          currentExIdx = 0;
+          sessionLoggedSets = {};
+          initInlineTimerForExercise(kbEx40, getExerciseFormatConfig(kbEx40));
+          inlineTimerState.amrapRounds = 5;
+          inlineTimerState.secsLeft = 5;
+          inlineTimerState.elapsedSec = 1195;
+          inlineTimerState.running = true;
+          inlineTimerState.kbRestActive = true;
+          inlineTimerState.kbRestRemainingSec = 35;
+          restSecs = 40;
+          restEndTimeMs = Date.now() + 40000;
+        `);
+        app40.ctx.openKbFlowStage();
+        app40.eval('_stepInlineTimerSeconds(20, false);');
+        assert.strictEqual(app40.eval('inlineTimerState.overtimeActive'), true, 'Crossing 00:00 on kb_flow must enter overtimeActive');
+        assert.strictEqual(app40.eval('inlineTimerState.overtimeSec'), 15, 'Overtime must split remainder (+15s)');
+        assert.strictEqual(app40.eval('inlineTimerState.secsLeft'), 0, 'secsLeft must clamp at 0 (never negative)');
+        assert.strictEqual(app40.eval('inlineTimerState.checkpointedRounds'), 5, '00:00 checkpoint must snapshot 5 rounds');
+        assert.strictEqual(app40.eval('inlineTimerState.kbRestActive'), false, 'KB Flow rest must be cancelled silently on overtime entry');
+        assert.strictEqual(app40.eval('restSecs'), 0, 'Global rest must be cancelled silently on overtime entry');
+        assert.strictEqual(app40.ctx.hasActivePulseTimer(), true, 'hasActivePulseTimer() must return true during overtime');
+
+        const stageOtHtml = app40.document.getElementById('kbFlowStageOverlay').innerHTML;
+        assert(stageOtHtml.includes('+00:15') && stageOtHtml.includes('OVERTIME'), `Stage HUD must display +00:15 and OVERTIME: ${stageOtHtml.slice(0, 300)}`);
+        assert(stageOtHtml.includes('Finish with 6 Rounds (+1)') && stageOtHtml.includes('Finish with 5 Rounds'), 'Stage HUD must show concrete stacked overtime finish buttons');
+        assert.strictEqual(stageOtHtml.includes('Spotlight'), false, 'Stage HUD overtime header must hide Spotlight toggle');
+
+        const inlineOtHtml = app40.document.getElementById('setRows').innerHTML;
+        assert(inlineOtHtml.includes('is-overtime') && inlineOtHtml.includes('Finish with 6 Rounds (+1)') && inlineOtHtml.includes('Finish with 5 Rounds'), 'Inline player must render overtime controls');
+        assert.strictEqual(inlineOtHtml.includes('Swap Session'), false, 'Inline player must hide Swap Session during overtime');
+
+        // Locks during overtime
+        app40.ctx.logInlineCondRound('kb_flow_ot_40');
+        app40.ctx.stepInlineRound('kb_flow_ot_40', -1);
+        app40.ctx.toggleInlineTimer('kb_flow_ot_40');
+        app40.ctx.nextExercise();
+        app40.ctx.jumpToExercise(1);
+        app40.ctx.loadDailyArchetype('option_a');
+        app40.ctx.setKbSubMode('grinds');
+        assert.strictEqual(app40.eval('inlineTimerState.overtimeActive'), true, 'Locked actions must not clear overtimeActive');
+        assert.strictEqual(app40.eval('inlineTimerState.amrapRounds'), 5, 'Locked round buttons must not mutate amrapRounds during overtime');
+        assert.strictEqual(app40.eval('currentExIdx'), 0, 'Locked navigation must not leave current exercise during overtime');
+
+        // Manual +1 Final Round commit
+        app40.ctx.finalizeInlineOvertime('kb_flow_ot_40', 'manual_plus_one', { silentModal: true });
+        assert.strictEqual(app40.eval('inlineTimerState.overtimeActive'), false, 'Finalizing overtime must clear overtimeActive');
+        assert.strictEqual(app40.ctx.hasActivePulseTimer(), false, 'Finalizing overtime must mark timer idle for Wake Lock');
+        assert.strictEqual(app40.document.getElementById('kbFlowStageOverlay').classList.contains('active'), false, 'Finalizing overtime must close Stage HUD');
+        const otSet = app40.eval("sessionLoggedSets['kb_flow_ot_40_1']");
+        assert.strictEqual(otSet.rounds, 6, '+1 finish must log 6 rounds');
+        assert.strictEqual(otSet.durationSec, 1215, '+1 finish must log planned + overtime duration (1215s)');
+        assert.strictEqual(otSet.overtimeSec, 15, '+1 finish must persist overtimeSec = 15');
+        assert.strictEqual(otSet.overtimeFinalizedBy, 'manual_plus_one');
+        assert.strictEqual(otSet.checkpointedRounds, 5);
+        const progSaved = JSON.parse(app40.localStorage.getItem('pulse_conditioning_progression') || '{}');
+        assert.strictEqual(progSaved.kb_flow_ot_40.durationSec, 1200, 'Progression baseline must store planned durationSec (1200s), not inflated overtime');
+
+        // Singular 1-round label + Auto-revert at +03:00 cap
+        app40.eval(`
+          const kbEx40b = activeWorkoutPlan[0];
+          initInlineTimerForExercise(kbEx40b, getExerciseFormatConfig(kbEx40b));
+          inlineTimerState.amrapRounds = 1;
+          inlineTimerState.secsLeft = 10;
+          inlineTimerState.elapsedSec = 1190;
+          inlineTimerState.running = true;
+          _stepInlineTimerSeconds(20, false);
+        `);
+        const singleInlineHtml = app40.document.getElementById('setRows').innerHTML;
+        assert(singleInlineHtml.includes('Finish with 2 Rounds (+1)') && singleInlineHtml.includes('Finish with 1 Round') && !singleInlineHtml.includes('Finish with 1 Rounds'), 'Singular Round label must render for 1 round');
+        app40.eval('_stepInlineTimerSeconds(180, true);');
+        assert.strictEqual(app40.eval('inlineTimerState.overtimeActive'), false, '+03:00 cap catch-up must auto-finalize');
+        const capSet = app40.eval("sessionLoggedSets['kb_flow_ot_40_1']");
+        assert.strictEqual(capSet.rounds, 1, '+03:00 auto-revert must commit 00:00 checkpoint (1 round)');
+        assert.strictEqual(capSet.durationSec, 1200, '+03:00 auto-revert must commit planned 1200s duration');
+        assert.strictEqual(capSet.overtimeFinalizedBy, 'auto_revert_3m');
+
+        // 0-Round Overtime Abort preserves prior logged strength sets
+        app40.eval(`
+          sessionLoggedSets = { barbell_squat_1: { weight: 100, reps: 8, logged: true } };
+          const kbEx40c = activeWorkoutPlan[0];
+          initInlineTimerForExercise(kbEx40c, getExerciseFormatConfig(kbEx40c));
+          inlineTimerState.amrapRounds = 0;
+          inlineTimerState.secsLeft = 5;
+          inlineTimerState.elapsedSec = 1195;
+          inlineTimerState.running = true;
+          _stepInlineTimerSeconds(15, false);
+        `);
+        const zeroInlineHtml = app40.document.getElementById('setRows').innerHTML;
+        assert(zeroInlineHtml.includes('Finish with 1 Round (+1)') && zeroInlineHtml.includes('Discard (0 Rounds)'), '0-round overtime must display Discard (0 Rounds)');
+        app40.ctx.finalizeInlineOvertime('kb_flow_ot_40', 'manual_no_extra', { silentModal: true });
+        assert.strictEqual(app40.eval("Boolean(sessionLoggedSets['barbell_squat_1'])"), true, '0-round abort must preserve previously logged strength sets');
+        assert.strictEqual(app40.eval("Boolean(sessionLoggedSets['kb_flow_ot_40_1'])"), false, '0-round abort must NOT log conditioning entry');
+        assert(app40.localStorage.getItem('pulse_active_session'), 'pulse_active_session must remain persisted when prior strength sets exist');
+
+        // Crash Recovery: active overtime (<180s) resumes; expired (>=180s) finalizes silently
+        app40.localStorage.setItem('pulse_active_session', JSON.stringify({
+          date: todayIso40,
+          currentArchetypeKey: 'option_kb',
+          currentExIdx: 0,
+          plan: sampleKbPlan,
+          sets: {},
+          inlineState: {
+            exId: 'kb_flow_2h_skyline_ladder',
+            format: 'kb_flow',
+            secsLeft: 0,
+            elapsedSec: 1200,
+            durationSec: 1200,
+            amrapRounds: 4,
+            overtimeActive: true,
+            overtimeSec: 10,
+            overtimeStartedAtMs: Date.now() - 45000,
+            checkpointedRounds: 4
+          }
+        }));
+        app40.ctx.restoreActiveSessionFromLocalStorage();
+        assert.strictEqual(app40.eval('window._lastRestoredHadWork'), true, 'Active non-expired overtime must count as work on boot');
+        app40.ctx.recoverPendingInlineOvertime();
+        assert.strictEqual(app40.eval('inlineTimerState.overtimeActive'), true, 'Active <180s overtime must resume live on boot');
+        assert(app40.eval('inlineTimerState.overtimeSec >= 44 && inlineTimerState.overtimeSec < 180'), 'Recovered overtimeSec must reflect wall-clock elapsed time');
+        app40.eval('clearInlineOvertimeState(); stopInlineTimer();');
+
+        app40.localStorage.setItem('pulse_active_session', JSON.stringify({
+          date: todayIso40,
+          currentArchetypeKey: 'option_kb',
+          currentExIdx: 0,
+          plan: sampleKbPlan,
+          sets: {},
+          inlineState: {
+            exId: 'kb_flow_2h_skyline_ladder',
+            format: 'kb_flow',
+            secsLeft: 0,
+            elapsedSec: 1200,
+            durationSec: 1200,
+            amrapRounds: 7,
+            overtimeActive: true,
+            overtimeSec: 10,
+            overtimeStartedAtMs: Date.now() - 240000,
+            checkpointedRounds: 7
+          }
+        }));
+        app40.ctx.restoreActiveSessionFromLocalStorage();
+        assert.strictEqual(app40.eval('window._lastRestoredHadWork'), false, 'Expired (>=180s) overtime must suppress boot restore toast');
+        app40.ctx.recoverPendingInlineOvertime();
+        assert.strictEqual(app40.eval('inlineTimerState.overtimeActive'), false, 'Expired overtime must immediately auto-finalize on boot');
+        assert.strictEqual(app40.eval("sessionLoggedSets['kb_flow_2h_skyline_ladder_1']?.overtimeFinalizedBy"), 'crash_recovery_revert');
+        assert.strictEqual(app40.eval("sessionLoggedSets['kb_flow_2h_skyline_ladder_1']?.rounds"), 7);
+
+        // Non-overtime format (EMOM) finishes at 00:00 without entering overtime
+        app40.eval(`
+          const emomEx = { id: 'emom_test_40', name: 'EMOM 10', format: 'emom', durationSec: 600 };
+          activeWorkoutPlan = [emomEx];
+          currentExIdx = 0;
+          sessionLoggedSets = {};
+          initInlineTimerForExercise(emomEx, getExerciseFormatConfig(emomEx));
+          inlineTimerState.secsLeft = 5;
+          inlineTimerState.elapsedSec = 595;
+          inlineTimerState.running = true;
+          _stepInlineTimerSeconds(10, false);
+        `);
+        assert.strictEqual(app40.eval('inlineTimerState.overtimeActive'), false, 'EMOM must NOT enter overtime');
+
+        // 4. Today 3-Sub-Tab Switching, Glance Strip Sync, Alert Pill, Minimised Completed Card & Rest-Day Fix
+        app40.localStorage.clear();
+        assert.strictEqual(app40.ctx.switchTodayView('coach'), 'coach');
+        assert.strictEqual(app40.eval('window.activeTodayView'), 'coach');
+        assert.strictEqual(app40.document.getElementById('todayViewCoach').classList.contains('active'), true);
+        assert.strictEqual(app40.document.getElementById('btnTodayCoach').getAttribute('aria-selected'), 'true');
+        assert.strictEqual(app40.document.getElementById('todayViewAction').classList.contains('active'), false);
+        assert.strictEqual(app40.ctx.switchTodayView('invalid_xss'), 'action', 'Unknown view key must safely default to action');
+        assert.strictEqual(app40.document.getElementById('todayViewAction').classList.contains('active'), true);
+
+        // Live state -> Glance Strip sync + Sleep override + Offline Manual Weight (no double units)
+        app40.ctx.applyLiveStateToDom({
+          date: todayIso40,
+          garmin: { training_readiness: 79, sleep_score: 84, body_battery: 72, resting_hr: 48, steps: 6200, active_calories: 320, today_activities: [], recent_activities: [] },
+          renpho: { weight_kg: 96.4, body_fat_pct: 16.8, lean_mass_kg: 80.2, last_synced: '2026-12-10 06:00:00' },
+          nutrition: { calorie_target: 2400, protein_target_g: 225, carbs_target_g: 210, fat_target_g: 68 }
+        });
+        assert.strictEqual(app40.document.getElementById('glanceReadinessVal').innerText, '79');
+        assert.strictEqual(app40.document.getElementById('glanceSleepVal').innerText, '84');
+        assert.strictEqual(app40.document.getElementById('glanceBatteryVal').innerText, '72%');
+        assert.strictEqual(app40.document.getElementById('glanceRhrVal').innerText, '48');
+        assert.strictEqual(app40.document.getElementById('glanceWeightVal').innerText, '96.4 kg');
+        assert.strictEqual(app40.document.getElementById('glanceBfVal').innerText, '16.8%');
+
+        app40.eval(`TELEMETRY_OVERRIDE_CONFIGS.sleep.apply(91, '${todayIso40}');`);
+        assert.strictEqual(app40.document.getElementById('glanceSleepVal').innerText, '91', 'Sleep override must immediately sync Action Glance Strip');
+
+        app40.document.getElementById('inputManualWeight').value = '95.40';
+        app40.document.getElementById('inputManualBf').value = '16.2';
+        app40.ctx.saveManualWeight();
+        assert.strictEqual(app40.document.getElementById('vitalScale').innerText, '95.4', '#vitalScale must contain plain numeric string (no duplicate kg)');
+        assert.strictEqual(app40.document.getElementById('vitalScaleSub').innerText, '16.2', '#vitalScaleSub must contain plain numeric string (no duplicate %)');
+        assert.strictEqual(app40.document.getElementById('glanceWeightVal').innerText, '95.4 kg', 'Manual weight must immediately sync Action Glance Strip');
+        assert.strictEqual(app40.document.getElementById('glanceBfVal').innerText, '16.2%');
+        app40.ctx.syncTodayActionGlanceStrip();
+        assert.strictEqual(app40.document.getElementById('glanceWeightVal').innerText, '95.4 kg', 'Subsequent syncTodayActionGlanceStrip must preserve offline manual weigh-in');
+
+        // Conditional Coach Alert Pill: hidden on green, shown on amber & spike
+        app40.ctx.renderWeeklyCoachReviewCard({
+          engine: 'deterministic', window_days: 7, headline: 'All good',
+          status: { level: 'green', label: 'On Track', summary: 'Clean week' },
+          actions: { keep: 'Protein', add: 'Fish', dial_back: 'None' },
+          pillars: { food: 'ok', training: 'ok', recovery: 'ok', trajectory: 'ok' },
+          scale_context: { is_spike: false, explanation: '' },
+          highlights: ['ok'], next_week_focus: ['ok']
+        });
+        assert.strictEqual(app40.document.getElementById('todayActionCoachAlertPill').style.display, 'none', 'Green non-spike review must hide Action coach alert pill');
+        app40.ctx.renderWeeklyCoachReviewCard({
+          engine: 'deterministic', window_days: 7, headline: 'Load elevated',
+          status: { level: 'amber', label: 'Solid Output • Trim Load', summary: 'Ease back' },
+          actions: { keep: 'Protein', add: 'Fish', dial_back: 'Walk' },
+          pillars: { food: 'ok', training: 'ok', recovery: 'ok', trajectory: 'ok' },
+          scale_context: { is_spike: false, explanation: '' },
+          highlights: ['ok'], next_week_focus: ['ok']
+        });
+        assert.strictEqual(app40.document.getElementById('todayActionCoachAlertPill').style.display, 'flex', 'Amber review must show Action coach alert pill');
+        assert(app40.document.getElementById('todayActionCoachAlertPill').innerHTML.includes('Trim Load'));
+
+        // Pre-Workout Coach Tomorrow Forecast + Canonical Closeout Targets + Read-Only Vitals Recovery
+        app40.eval(`
+          myNetDiaryData.targets = { calories: 2400, protein: 225, carbs: 210, fat: 68 };
+          myNetDiaryData.totals = { calories: 1400, protein: 125, carbs: 110, fat: 38 };
+        `);
+        app40.ctx.renderTodayTrainingRecommendations();
+        const preTomHtml = app40.document.getElementById('todayCoachTomorrowSlot').innerHTML;
+        assert(preTomHtml.includes('id="tomorrowForecastCard"') && preTomHtml.includes('Tentative (Pre-Workout)'), 'Coach subview must render pre-workout Tomorrow Forecast with Tentative pill');
+        const closeoutSlotHtml = app40.document.getElementById('todayCoachCloseoutSlot').innerHTML;
+        assert(closeoutSlotHtml.includes('/ 225g') && closeoutSlotHtml.includes('/ 68g'), `Closeout must use canonical protein/fat targets (225g/68g): ${closeoutSlotHtml}`);
+        const vitalsRecHtml = app40.document.getElementById('todayVitalsRecoverySlot').innerHTML;
+        assert(vitalsRecHtml.includes('Muscle Recovery Map') && !vitalsRecHtml.includes('Tailor Equipment') && !vitalsRecHtml.includes('Mark Complete'), 'Vitals 72h recovery must be read-only without misplaced workout action buttons');
+        const actionStripHtml = app40.document.getElementById('todayActionCloseoutPreviewSlot').innerHTML;
+        assert(actionStripHtml.includes('Tomorrow:') && actionStripHtml.includes("switchTodayView('coach')"), 'Action must render 2-line closeout & tomorrow preview strip');
+
+        // Minimised Completed Workout (strictly non-interactive <summary>, steps outside <details>)
+        app40.ctx.toggleWorkoutCompleteManual(true, 'workout');
+        const completedActionHtml = app40.document.getElementById('todayTrainingDynamicSlot').innerHTML;
+        assert(completedActionHtml.includes('data-details-key="today_completed_workout"'), 'Completed workout must render collapsed <details>');
+        const summaryMatch = completedActionHtml.match(/<summary[\s\S]*?<\/summary>/i);
+        assert(summaryMatch && !/<button|<a\s|onclick=/i.test(summaryMatch[0]), 'Completed workout <summary> must contain zero interactive controls');
+        const detailsEndIdx = completedActionHtml.indexOf('</details>');
+        const stepsIdx = completedActionHtml.indexOf('Daily Total Steps');
+        assert(detailsEndIdx > 0 && stepsIdx > detailsEndIdx, 'Daily Steps bar must render outside collapsed completed workout <details>');
+
+        // Rest-Day Label Fix
+        app40.ctx.toggleWorkoutCompleteManual(true, 'rest');
+        const restActionHtml = app40.document.getElementById('todayTrainingDynamicSlot').innerHTML;
+        assert(restActionHtml.includes('Rest / Recovery Day Logged'), `Rest day must display Rest / Recovery Day Logged: ${restActionHtml.slice(0, 300)}`);
+        assert.strictEqual(restActionHtml.includes('Option A: Heavy Barbell Strength'), false, 'Rest day must NOT display Option A barbell title');
+        assert.strictEqual(restActionHtml.includes('320 kcal'), false, 'Rest day must NOT display fabricated 320 kcal');
+        assert.strictEqual(restActionHtml.includes('View Logged Sessions'), false, 'Rest day must omit View Logged Sessions button');
+      } finally {
+        app40.localStorage.clear();
+        app40.cleanupTimers();
+      }
+      console.log('PASS [56] v6.40 Red Overtime Timer (+MM:SS), Today Action/Coach/Vitals Sub-Tabs, Minimised Completed Workout & Boot Cleanup');
     }
   } finally {
     app.cleanupTimers();

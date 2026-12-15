@@ -804,6 +804,9 @@ ${removalHtml}
           macroPill.innerText = `${calsLeft.toLocaleString()} kcal • P: ${protLeft}g • C: ${carbsLeft}g • F: ${fatsLeft}g left`;
         }
       }
+      if (typeof refreshTodayCloseoutPreviews === 'function') {
+        try { refreshTodayCloseoutPreviews(); } catch (e) {}
+      }
 
       // 6. Chronological Meal Stream (Collapsed by default)
       renderMndMealStream();
@@ -3563,9 +3566,6 @@ ${days.map(d => {
         myNetDiaryData.totals = { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sodium: 0, water: 0.0 };
       }
       myNetDiaryData.totals.water = Number(((myNetDiaryData.totals.water || 0) + (amountMl / 1000)).toFixed(2));
-
-      const elTodayHydration = document.getElementById('todayHydrationVal');
-      if (elTodayHydration) elTodayHydration.innerText = `${myNetDiaryData.totals.water}L`;
 
       const elMndWater = document.getElementById('mndWaterVal');
       if (elMndWater) elMndWater.innerText = `${myNetDiaryData.totals.water}L`;

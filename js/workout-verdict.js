@@ -421,6 +421,11 @@
     }
 
     function loadDailyArchetype(key) {
+      if (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.overtimeActive) {
+        if (typeof showToast === 'function') showToast('⏱ Finish or discard overtime first');
+        return;
+      }
+      if (typeof clearInlineOvertimeState === 'function') clearInlineOvertimeState();
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
       currentArchetypeKey = key || 'option_a';
       const kbSubMode = getKbSubMode();
@@ -837,9 +842,15 @@
     }
 
     function loadSavedWorkoutTemplate(idx) {
+      if (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.overtimeActive) {
+        if (typeof showToast === 'function') showToast('⏱ Finish or discard overtime first');
+        return false;
+      }
       const list = getSavedWorkoutTemplates();
       const tmpl = list[idx];
       if (!tmpl || !Array.isArray(tmpl.exercise_ids)) return false;
+      if (typeof clearInlineOvertimeState === 'function') clearInlineOvertimeState();
+      if (typeof stopInlineTimer === 'function') stopInlineTimer();
       const allEx = (typeof getAllExercises === 'function') ? getAllExercises() : [];
       const resolved = tmpl.exercise_ids.map(id => {
         const base = allEx.find(e => e && e.id === id);
@@ -961,6 +972,11 @@ ${list.map((t, idx) => `
     }
 
     function pivotToPlanB(choice = 'skipping') {
+      if (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.overtimeActive) {
+        if (typeof showToast === 'function') showToast('⏱ Finish or discard overtime first');
+        return;
+      }
+      if (typeof clearInlineOvertimeState === 'function') clearInlineOvertimeState();
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
       try { localStorage.removeItem('pulse_active_session'); } catch(e) {}
       if (typeof sessionLoggedSets !== 'undefined') sessionLoggedSets = {};
@@ -1720,6 +1736,10 @@ ${list.map((t, idx) => `
     }
 
     function applyPreset(presetKey, opts = {}) {
+      if (!(opts && opts.fromBoot) && typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.overtimeActive) {
+        if (typeof showToast === 'function') showToast('⏱ Finish or discard overtime first');
+        return;
+      }
       currentPreset = presetKey;
       const isFromBoot = Boolean(opts && opts.fromBoot);
       const prevKbWeight = (typeof gearConfig !== 'undefined' && gearConfig.kb && gearConfig.kb.weight) ? gearConfig.kb.weight : null;
@@ -2257,7 +2277,9 @@ function generateWorkoutFromGearAndGoal() {
 
     function getTodayCompletedWorkout() {
       const now = new Date();
-      const todayIsoDate = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+      const todayIsoDate = (typeof getLocalDateStr === 'function')
+        ? getLocalDateStr(now)
+        : `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
       const todayStr = now.toDateString();
 
       // 1. Check merged local + synced PULSE session history strictly for TODAY (with logged work)
@@ -2353,11 +2375,33 @@ function generateWorkoutFromGearAndGoal() {
       try {
         const manualFlag = localStorage.getItem('pulse_strength_done_today');
         const manualDate = localStorage.getItem('pulse_workout_completed_date');
+        const manualType = localStorage.getItem('pulse_workout_completed_type');
+        const manualTypeDate = localStorage.getItem('pulse_workout_completed_type_date');
         if (manualFlag === 'true' && manualDate === todayIsoDate) {
+          if (manualType === 'rest' && manualTypeDate === todayIsoDate) {
+            return {
+              title: 'Rest / Recovery Day Logged',
+              isRestDay: true,
+              durationMin: 0,
+              calories: 0,
+              sessionCount: 0,
+              sessionSummaries: [],
+              recoveryHours: 24,
+              recoveryPill: '🧘 Recovery Day Logged',
+              isStrength: false,
+              isLightOrNonStrength: false,
+              manualComplete: true,
+              source: 'manual_rest',
+              completedAt: todayIsoDate
+            };
+          }
           return {
             title: 'Option A: Heavy Barbell Strength & Hinge',
+            isRestDay: false,
             durationMin: 45,
             calories: 320,
+            sessionCount: 1,
+            sessionSummaries: [],
             recoveryHours: 48,
             recoveryPill: '⏳ 24–48h Recovery Window • In Progress',
             isStrength: true,
@@ -3286,7 +3330,7 @@ function generateWorkoutFromGearAndGoal() {
           reasoning: [
             {
               title: 'Musculoskeletal & Biomechanical Shield',
-              desc: `Today delivered peak mechanical tension to your lower body. These motor units require <strong>24–48 hours for myofibrillar remodeling</strong>. Option B rotates load to rotational core and upper body pushing.`
+              desc: `${completedToday ? 'Today delivered' : 'Recent training delivered'} peak mechanical tension to your lower body. These motor units require <strong>24–48 hours for myofibrillar remodeling</strong>. Option B rotates load to rotational core and upper body pushing.`
             },
             {
               title: 'Heart Rate & Cardiovascular Conditioning',
@@ -3362,9 +3406,10 @@ function generateWorkoutFromGearAndGoal() {
       };
     }
 
-    function renderTomorrowPreviewCard(completedToday) {
-      const rec = generateTomorrowRecommendation(completedToday);
+    function renderTomorrowPreviewCard(completedToday, recOpt = null) {
+      const rec = recOpt || generateTomorrowRecommendation(completedToday);
       const scen = window.tomorrowSleepScenario || 'good';
+      const isTentative = !completedToday;
       const pillStyle = (active, colorHex, bgRgba, borderRgba) => active
         ? `flex:1; padding:6px 8px; border-radius:7px; font-size:10.5px; font-weight:800; background:${bgRgba}; border:1.5px solid ${borderRgba}; color:${colorHex}; cursor:pointer; text-align:center;`
         : `flex:1; padding:6px 8px; border-radius:7px; font-size:10.5px; font-weight:700; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); color:var(--text-muted); cursor:pointer; text-align:center;`;
@@ -3385,9 +3430,12 @@ function generateWorkoutFromGearAndGoal() {
                 🌙 TOMORROW'S TRAINING FORECAST
 </span>
 </div>
+<div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px solid rgba(148,163,184,0.32); color:var(--text-secondary); font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:4px; text-transform:uppercase; letter-spacing:0.04em;">Tentative (Pre-Workout)</span>` : ''}
 <span style="${badgeStyle} font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:4px; text-transform:uppercase; letter-spacing:0.04em;">
               ${rec.badge}
 </span>
+</div>
 </div>
 
           
@@ -3439,7 +3487,7 @@ function generateWorkoutFromGearAndGoal() {
 </div>
 
           
-<details style="margin-top:8px; background:#0d0f14; border:1px solid rgba(255,255,255,0.06); border-radius:9px; overflow:hidden;">
+<details data-details-key="tomorrow_rationale" style="margin-top:8px; background:#0d0f14; border:1px solid rgba(255,255,255,0.06); border-radius:9px; overflow:hidden;">
 <summary style="font-size:11px; font-weight:700; color:var(--text-secondary); padding:9px 12px; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
 <span>🔬 View Physiological Rationale & Wearable Biometrics (4 Factors)</span>
 <span style="font-size:11px; color:var(--text-muted);">▾</span>
@@ -3459,7 +3507,7 @@ function generateWorkoutFromGearAndGoal() {
 </details>
 
           
-<details style="margin-top:6px; background:#0d0f14; border:1px solid rgba(255,255,255,0.06); border-radius:9px; overflow:hidden;">
+<details data-details-key="tomorrow_blueprint" style="margin-top:6px; background:#0d0f14; border:1px solid rgba(255,255,255,0.06); border-radius:9px; overflow:hidden;">
 <summary style="font-size:11px; font-weight:700; color:var(--text-secondary); padding:9px 12px; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
 <span>📋 View Prescribed Movement Blueprint (${rec.blueprint.length} Drills)</span>
 <span style="font-size:11px; color:var(--text-muted);">▾</span>
@@ -4279,6 +4327,7 @@ function generateWorkoutFromGearAndGoal() {
         !_sysOverreach.needsSystemicRecovery &&
         !isRecoveryDayMode &&
         completedCheck &&
+        !completedCheck.isRestDay &&
         completedCheck.isLightOrNonStrength &&
         todayFeeling !== 'beat_up' &&
         effectiveBodyBattery >= 50 &&
@@ -4403,6 +4452,107 @@ function generateWorkoutFromGearAndGoal() {
       };
     }
 
+    function _buildIntradayAndEveningCloseout(v, comp) {
+      let ukHour = 12;
+      try {
+        ukHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: 'numeric', hour12: false }).format(new Date()));
+      } catch(e) {}
+
+      const morningBb = (v.sleepScore || 93) >= 90
+        ? 100
+        : Math.min(100, Math.round((v.sleepScore || 93) * 1.05));
+      const currBb = Number(v.bodyBattery || 64);
+      const bbDrain = Math.max(1, morningBb - currBb);
+      const activeBurn = Number(v.activeCaloriesToday ?? (comp ? comp.calories : 0) ?? 0);
+      const kcalPerBbPt = Math.round((activeBurn / bbDrain) * 10) / 10;
+      const cleanLoad = kcalPerBbPt >= 8 || bbDrain <= 45;
+
+      const mndTotals = (typeof myNetDiaryData !== 'undefined' && myNetDiaryData && myNetDiaryData.totals) ? myNetDiaryData.totals : {};
+      const mndTargets = (typeof myNetDiaryData !== 'undefined' && myNetDiaryData && myNetDiaryData.targets) ? myNetDiaryData.targets : {};
+      const calTarget = (typeof getCanonicalDailyCalorieTarget === 'function')
+        ? Number(getCanonicalDailyCalorieTarget() || v.baseCalTarget || 2570)
+        : Number(v.baseCalTarget || 2570);
+      const loggedCals = Number(mndTotals.calories ?? v.consumedCals ?? 0) || 0;
+      const remCals = Math.max(0, Math.round(calTarget - loggedCals));
+      const pTarget = Math.max(1, Math.round(Number(mndTargets.protein || window.BAKED_LIVE_STATE?.nutrition?.protein_target_g || 200)));
+      const fTarget = Math.max(1, Math.round(Number(mndTargets.fat || window.BAKED_LIVE_STATE?.nutrition?.fat_target_g || 75)));
+      const loggedP = Math.round(Number(mndTotals.protein || 0));
+      const remP = Math.max(0, pTarget - loggedP);
+      const loggedF = Math.round(Number(mndTotals.fat || 0));
+      const remF = Math.max(0, fTarget - loggedF);
+      const estTomorrowReadiness = Math.min(95, Math.round(currBb * 0.45 + 55));
+      const isEvening = ukHour >= 17;
+
+      const goldfishLine = isEvening
+        ? `🌙 EVENING RECOVERY CLOSE-OUT • ${remP}g Protein &amp; ${remF}g Healthy Fat left • Est. Tomorrow Readiness ~${estTomorrowReadiness}`
+        : `🔋 INTRADAY BATTERY PACE: ${morningBb}% ➔ ${currBb}% (-${bbDrain} pts for ${activeBurn} active kcal • ${kcalPerBbPt} kcal/pt)`;
+
+      const headline = isEvening
+        ? `🌙 Evening Close-Out: ${remCals.toLocaleString()} kcal • ${remP}g P • ${remF}g F left`
+        : `🔋 Battery Pace: ${morningBb}% ➔ ${currBb}% (${kcalPerBbPt} kcal/pt • ${remCals.toLocaleString()} kcal left)`;
+
+      const statusBadge = isEvening
+        ? `<span style="font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:5px; background:rgba(139,92,246,0.18); border:1px solid rgba(139,92,246,0.4); color:#c4b5fd;">${remCals} kcal runway</span>`
+        : `<span style="font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:5px; background:${cleanLoad ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.16)'}; border:1px solid ${cleanLoad ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.38)'}; color:${cleanLoad ? '#10b981' : '#fbbf24'};">${cleanLoad ? '✅ Clean Autonomic Load' : '⚠️ Elevated Non-Training Stress'}</span>`;
+
+      const html = `
+<div style="margin-top:0; background:rgba(15,23,42,0.65); border:1px solid rgba(56,189,248,0.22); border-radius:10px; padding:9px 11px;">
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+<div style="font-size:10.5px; font-weight:800; color:${isEvening ? '#c4b5fd' : '#38bdf8'}; line-height:1.35;">
+                ${goldfishLine}
+</div>
+              ${statusBadge}
+</div>
+<details data-details-key="today_evening_closeout" style="margin-top:7px; background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.06); border-radius:7px; overflow:hidden;">
+<summary style="font-size:10.5px; font-weight:700; color:var(--text-secondary); padding:6px 9px; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+<span>🔬 View Intraday Autonomic Drain &amp; Pre-Sleep Close-Out Protocol</span>
+<span style="color:var(--text-muted);">▾</span>
+</summary>
+<div style="padding:8px 10px; border-top:1px solid rgba(255,255,255,0.06); font-size:11px; color:#cbd5e1; line-height:1.45; display:flex; flex-direction:column; gap:5px;">
+<div>• <strong>Autonomic Drain Efficiency:</strong> <strong>-${bbDrain}%</strong> Body Battery (${morningBb}% ➔ ${currBb}%) vs <strong>${activeBurn} active kcal</strong> + <strong>${Number(v.stepsToday || 0).toLocaleString()} steps</strong> = <strong>${kcalPerBbPt} kcal/pt</strong> (${cleanLoad ? 'High Metabolic Efficiency / Low Non-Training Stress' : 'Elevated sympathetic stress outside training'}).</div>
+<div>• <strong>Pre-Sleep Macro Close-Out:</strong> <strong>${remP}g protein</strong> (${loggedP}g / ${pTarget}g) &amp; <strong>${remF}g healthy fat</strong> (${loggedF}g / ${fTarget}g) remaining within <strong>${remCals} kcal</strong> remaining runway.</div>
+<div>• <strong>Evening Checklist:</strong> Cut off heavy hydration &amp; screens 90m pre-bed, take magnesium/electrolytes with final protein-rich feed, and target 7.5–8h sleep to rebound Body Battery toward ~${Math.min(100, currBb + 34)}% (est. tomorrow Readiness ~<strong>${estTomorrowReadiness}</strong>).</div>
+</div>
+</details>
+</div>
+      `;
+      return { html, headline, remCals, remP, remF };
+    }
+
+    function _buildActionCloseoutPreviewHtml(closeoutHeadline, tomorrowRec) {
+      const tomTitle = (tomorrowRec && tomorrowRec.title)
+        ? `🌙 Tomorrow: ${escapeHtml(tomorrowRec.title)}`
+        : '🌙 Tomorrow: Open Coach Forecast';
+      return `
+<button type="button" class="today-action-preview-strip" onclick="if (typeof switchTodayView === 'function') switchTodayView('coach');">
+<div class="today-action-preview-lines">
+<span class="today-action-preview-line1">${closeoutHeadline}</span>
+<span class="today-action-preview-line2">${tomTitle}</span>
+</div>
+<span class="today-action-preview-arrow" aria-hidden="true">➔</span>
+</button>
+      `;
+    }
+
+    function refreshTodayCloseoutPreviews() {
+      const coachCloseoutSlot = document.getElementById('todayCoachCloseoutSlot');
+      const actionPreviewSlot = document.getElementById('todayActionCloseoutPreviewSlot');
+      if (!coachCloseoutSlot && !actionPreviewSlot) return;
+      const runUpdate = () => {
+        const verdict = computeTodayWorkoutVerdict();
+        const completed = (typeof getTodayCompletedWorkout === 'function') ? getTodayCompletedWorkout() : null;
+        const closeoutObj = _buildIntradayAndEveningCloseout(verdict, completed);
+        const tomorrowRec = (typeof window !== 'undefined' && window._lastTomorrowRec)
+          ? window._lastTomorrowRec
+          : ((typeof generateTomorrowRecommendation === 'function') ? generateTomorrowRecommendation(completed || null) : null);
+        if (coachCloseoutSlot) coachCloseoutSlot.innerHTML = closeoutObj.html;
+        if (actionPreviewSlot) actionPreviewSlot.innerHTML = _buildActionCloseoutPreviewHtml(closeoutObj.headline, tomorrowRec);
+      };
+      if (typeof _withPreservedDetails === 'function') _withPreservedDetails(runUpdate);
+      else runUpdate();
+    }
+    if (typeof window !== 'undefined') window.refreshTodayCloseoutPreviews = refreshTodayCloseoutPreviews;
+
     function renderTodayTrainingRecommendations() {
       const slot = document.getElementById('todayTrainingDynamicSlot');
       const dot = document.getElementById('todayTrainingDot');
@@ -4413,7 +4563,10 @@ function generateWorkoutFromGearAndGoal() {
       if (typeof updateArchetypeStarBadge === 'function') {
         updateArchetypeStarBadge(verdict.archetypeKey, verdict.optionLabels);
       }
-      const _hasInProgressWorkout = Boolean(typeof sessionLoggedSets !== 'undefined' && sessionLoggedSets && Object.values(sessionLoggedSets).some((s) => s && s.logged));
+      const _hasInProgressWorkout = (typeof hasLoggedSessionWork === 'function'
+        ? hasLoggedSessionWork(typeof sessionLoggedSets !== 'undefined' ? sessionLoggedSets : null, typeof inlineTimerState !== 'undefined' ? inlineTimerState : null)
+        : Boolean(typeof sessionLoggedSets !== 'undefined' && sessionLoggedSets && Object.values(sessionLoggedSets).some((s) => s && s.logged)))
+        || (typeof hasActivePulseTimer === 'function' && hasActivePulseTimer());
       if (!window._userManualArchetype && !_hasInProgressWorkout && typeof loadDailyArchetype === 'function') {
         if (verdict.archetypeKey === 'option_kb' && !window._userManualKbSubMode && verdict.recommendedKbSubMode) {
           try { localStorage.setItem('pulse_kb_submode', verdict.recommendedKbSubMode); } catch(e) {}
@@ -4431,6 +4584,10 @@ function generateWorkoutFromGearAndGoal() {
       ` : '';
 
       const completed = (typeof getTodayCompletedWorkout === 'function') ? getTodayCompletedWorkout() : null;
+      const tomorrowRec = (typeof generateTomorrowRecommendation === 'function')
+        ? generateTomorrowRecommendation(completed || null)
+        : null;
+      if (typeof window !== 'undefined') window._lastTomorrowRec = tomorrowRec;
 
       if (dot) {
         dot.style.background = completed ? 'var(--primary, #30d158)' : 'var(--primary)';
@@ -4438,7 +4595,7 @@ function generateWorkoutFromGearAndGoal() {
       }
       if (hdrText) {
         if (completed) {
-          hdrText.innerText = "TODAY'S TRAINING COMPLETE";
+          hdrText.innerText = completed.isRestDay ? "TODAY'S RECOVERY • LOGGED" : "TODAY'S TRAINING COMPLETE";
           hdrText.style.color = "var(--primary, #30d158)";
         } else {
           hdrText.innerText = "TODAY'S TRAINING RECOMMENDATIONS";
@@ -4480,7 +4637,7 @@ function generateWorkoutFromGearAndGoal() {
       const pillInactiveStyle = "background:rgba(255,255,255,0.05); color:var(--text-secondary); border-color:rgba(255,255,255,0.12);";
 
       const contextPillsHtml = `
-<div style="margin-bottom:12px; display:flex; flex-direction:column; gap:6px;">
+<div style="margin-bottom:10px; display:flex; flex-direction:column; gap:6px;">
           
 <div style="display:flex; gap:6px; overflow-x:auto; padding-bottom:2px;">
 <button type="button" class="header-pill-btn" onclick="setTodayContext('feeling', 'fresh')" style="flex:1; min-height:30px; font-size:11px; padding:4px 8px; border-radius:6px; cursor:pointer; white-space:nowrap; ${f === 'fresh' ? pillActiveStyle : pillInactiveStyle}">
@@ -4537,11 +4694,11 @@ ${domsChips.map(c => {
 </div>
       `;
 
-      // Collapsed Elephant Accordion
-      const elephantAccordionHtml = `
-<details style="margin-top:12px; background:#0d0f14; border:1px solid rgba(255,255,255,0.06); border-radius:10px; overflow:hidden;">
+      // Read-only 72h Muscle Recovery Map for Vitals subview
+      const vitalsRecoveryHtml = `
+<details data-details-key="today_72h_recovery" style="background:#0d0f14; border:1px solid rgba(255,255,255,0.06); border-radius:10px; overflow:hidden;">
 <summary style="font-size:11.5px; font-weight:700; color:var(--text-secondary); padding:10px 12px; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
-<span>🔬 View Full Biometrics, 72h Load & Muscle Recovery Map</span>
+<span>🔬 View Full Biometrics, 72h Load &amp; Muscle Recovery Map</span>
 <span style="font-size:11.5px; color:var(--text-muted);">▾</span>
 </summary>
 <div style="padding:10px 12px; font-size:11px; color:#a1a1aa; line-height:1.5; border-top:1px solid rgba(255,255,255,0.05); display:flex; flex-direction:column; gap:6px;">
@@ -4551,23 +4708,15 @@ ${domsChips.map(c => {
 <div style="font-weight:700; color:#fff; margin-bottom:3px; text-transform:uppercase; font-size:10px; letter-spacing:0.04em;">Muscle Recovery Map:</div>
 <div>• Upper Push: <strong style="color:${verdict.muscleStatus.upperPush.includes('Fatigued') ? '#f59e0b' : 'var(--primary)'};">${verdict.muscleStatus.upperPush}</strong></div>
 <div>• Upper Pull: <strong style="color:${verdict.muscleStatus.upperPull.includes('Fatigued') ? '#f59e0b' : 'var(--primary)'};">${verdict.muscleStatus.upperPull}</strong></div>
-<div>• Lower & Hinge: <strong style="color:${verdict.muscleStatus.lowerHinge.includes('Fatigued') ? '#f59e0b' : 'var(--primary)'};">${verdict.muscleStatus.lowerHinge}</strong></div>
+<div>• Lower &amp; Hinge: <strong style="color:${verdict.muscleStatus.lowerHinge.includes('Fatigued') ? '#f59e0b' : 'var(--primary)'};">${verdict.muscleStatus.lowerHinge}</strong></div>
 <div>• CNS Recovery: <strong style="color:${verdict.muscleStatus.cns.includes('Debt') ? '#ef4444' : 'var(--primary)'};">${verdict.muscleStatus.cns}</strong></div>
 </div>
 <div>• <strong>Body Recomp Target:</strong> Current ${scaleWeight != null ? scaleWeight : '--'} kg (${bodyFatPct != null ? bodyFatPct : '--'}% BF) ➔ Goal ${targetWeight != null ? targetWeight : '--'} kg (15.0% BF, ${fatToLose != null ? fatToLose : '--'} kg fat to lose, ${leanMass != null ? leanMass : '--'} kg lean mass preserved)</div>
-<div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;">
-<button type="button" class="header-pill-btn" onclick="openEquipmentModal('today')" style="padding:4px 10px; font-size:10.5px; background:rgba(0,229,255,0.08); border:1px solid rgba(0,229,255,0.3); color:var(--primary); font-weight:700; cursor:pointer;">
-                ⚙ Tailor Equipment
-</button>
-<button type="button" class="header-pill-btn" onclick="toggleWorkoutCompleteManual(true)" style="padding:4px 10px; font-size:10.5px; background:rgba(48,209,88,0.12); border:1px solid rgba(48,209,88,0.3); color:var(--primary); font-weight:700; cursor:pointer;">
-                ✓ Mark Complete
-</button>
-</div>
 </div>
 </details>
       `;
 
-      // 7-Day Recomp Ledger computation (Elephant depth, Goldfish 3-metric glance)
+      // 7-Day Recomp Ledger computation (Coach subview)
       const now7 = Date.now();
       const sevenDaysMs = 7 * 24 * 3600 * 1000;
       const allRecentActs = (typeof recentActivitiesData !== 'undefined' && Array.isArray(recentActivitiesData) && recentActivitiesData.length > 0)
@@ -4638,7 +4787,7 @@ ${domsChips.map(c => {
         { k: 'mobility', label: '🧘 5m Mobility' }
       ];
       const weeklyScorecardHtml = `
-<div style="margin-top:10px; padding:9px 11px; background:rgba(255,255,255,0.03); border:1px solid rgba(0,229,255,0.2); border-radius:10px;">
+<div style="padding:10px 12px; background:rgba(255,255,255,0.03); border:1px solid rgba(0,229,255,0.2); border-radius:10px;">
 <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
 <strong style="font-size:11px; color:#fff; letter-spacing:0.04em;">🗓 WEEKLY HYBRID SCORECARD • ZERO-GUILT LEDGER</strong>
 <span style="font-size:10.5px; font-weight:800; color:${scorecard.scorePct >= 75 ? '#34d399' : 'var(--primary)'};">${scorecard.scorePct}% Week Score</span>
@@ -4655,6 +4804,20 @@ ${domsChips.map(c => {
 <div style="background:rgba(0,0,0,0.28); padding:5px 4px; border-radius:7px; border:1px solid rgba(255,255,255,0.06);">
 <div style="font-size:9px; color:var(--text-muted); font-weight:700;">7D PROTEIN</div>
 <div style="font-size:12px; font-weight:800; color:var(--cyan); margin-top:1px;">${scorecard.avgProtein7d != null ? `${scorecard.avgProtein7d}g` : '--'}</div>
+</div>
+</div>
+<div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-top:8px; padding-top:7px; border-top:1px solid rgba(255,255,255,0.06); text-align:center;">
+<div>
+<div style="font-size:9.5px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">7d Active Burn</div>
+<div style="font-size:11.5px; font-weight:800; color:var(--primary); margin-top:1px;">${totalActiveBurn7d.toLocaleString()} kcal <span style="font-size:9.5px; color:var(--text-muted);">(${avgActiveBurn7d}/d)</span></div>
+</div>
+<div>
+<div style="font-size:9.5px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">7d Strength</div>
+<div style="font-size:11.5px; font-weight:800; color:${strengthSessions7d >= 3 ? '#10b981' : '#fbbf24'}; margin-top:1px;">${strengthSessions7d} / 3 Sessions</div>
+</div>
+<div>
+<div style="font-size:9.5px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">7d Deficit Pace</div>
+<div style="font-size:11.5px; font-weight:800; color:#c4b5fd; margin-top:1px;">-${targetDeficit}/d (~${weeklyFatLossEstG}g/wk)</div>
 </div>
 </div>
 <div style="margin-top:7px; display:flex; flex-wrap:wrap; gap:5px; align-items:center; font-size:10.5px; color:var(--text-secondary);">
@@ -4678,8 +4841,9 @@ ${habitItems.map(h => {
 </div>
       `;
 
-      const stepBarHtml = `
-<div style="margin-top:10px; padding:9px 11px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:9px;">
+      // Slim continuous Daily Steps bar (remains visible on Action outside collapsed completed workout)
+      const dailyStepsOnlyHtml = `
+<div style="margin-top:8px; padding:8px 11px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:9px;">
 <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; margin-bottom:5px;">
 <span style="color:var(--text-secondary); font-weight:700;">👣 Daily Total Steps: <strong style="color:#fff;">${verdict.stepsToday.toLocaleString()}</strong> / 12,000</span>
 <span style="color:${verdict.stepsRemaining === 0 ? '#10b981' : 'var(--primary)'}; font-weight:800;">
@@ -4689,195 +4853,12 @@ ${habitItems.map(h => {
 <div style="width:100%; height:5px; background:rgba(255,255,255,0.07); border-radius:999px; overflow:hidden;">
 <div style="width:${verdict.stepPct}%; height:100%; background:linear-gradient(90deg, #00F0FF, #3B82F6); border-radius:999px;"></div>
 </div>
-          
-<div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-top:8px; padding-top:7px; border-top:1px solid rgba(255,255,255,0.06); text-align:center;">
-<div>
-<div style="font-size:9.5px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">7d Active Burn</div>
-<div style="font-size:11.5px; font-weight:800; color:var(--primary); margin-top:1px;">${totalActiveBurn7d.toLocaleString()} kcal <span style="font-size:9.5px; color:var(--text-muted);">(${avgActiveBurn7d}/d)</span></div>
-</div>
-<div>
-<div style="font-size:9.5px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">7d Strength</div>
-<div style="font-size:11.5px; font-weight:800; color:${strengthSessions7d >= 3 ? '#10b981' : '#fbbf24'}; margin-top:1px;">${strengthSessions7d} / 3 Sessions</div>
-</div>
-<div>
-<div style="font-size:9.5px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">7d Deficit Pace</div>
-<div style="font-size:11.5px; font-weight:800; color:#c4b5fd; margin-top:1px;">-${targetDeficit}/d (~${weeklyFatLossEstG}g/wk)</div>
-</div>
-</div>
 </div>
       `;
 
-      function renderIntradayAndEveningCloseoutHtml(v, comp) {
-        let ukHour = 12;
-        try {
-          ukHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: 'numeric', hour12: false }).format(new Date()));
-        } catch(e) {}
+      const closeoutObj = _buildIntradayAndEveningCloseout(verdict, completed);
 
-        const morningBb = (v.sleepScore || 93) >= 90
-          ? 100
-          : Math.min(100, Math.round((v.sleepScore || 93) * 1.05));
-        const currBb = Number(v.bodyBattery || 64);
-        const bbDrain = Math.max(1, morningBb - currBb);
-        const activeBurn = Number(v.activeCaloriesToday ?? (comp ? comp.calories : 0) ?? 0);
-        const kcalPerBbPt = Math.round((activeBurn / bbDrain) * 10) / 10;
-        const cleanLoad = kcalPerBbPt >= 8 || bbDrain <= 45;
-
-        const mndTotals = (typeof myNetDiaryData !== 'undefined' && myNetDiaryData && myNetDiaryData.totals) ? myNetDiaryData.totals : {};
-        const remCals = Math.max(0, Math.round((v.baseCalTarget || 2570) - (v.consumedCals || Number(mndTotals.calories || 0) || 0)));
-        const loggedP = Math.round(Number(mndTotals.protein || 0));
-        const remP = Math.max(0, 200 - loggedP);
-        const loggedF = Math.round(Number(mndTotals.fat || 0));
-        const remF = Math.max(0, 75 - loggedF);
-        const estTomorrowReadiness = Math.min(95, Math.round(currBb * 0.45 + 55));
-        const isEvening = ukHour >= 17;
-
-        const goldfishLine = isEvening
-          ? `🌙 EVENING RECOVERY CLOSE-OUT • ${remP}g Protein &amp; ${remF}g Healthy Fat left • Est. Tomorrow Readiness ~${estTomorrowReadiness}`
-          : `🔋 INTRADAY BATTERY PACE: ${morningBb}% ➔ ${currBb}% (-${bbDrain} pts for ${activeBurn} active kcal • ${kcalPerBbPt} kcal/pt)`;
-
-        const statusBadge = isEvening
-          ? `<span style="font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:5px; background:rgba(139,92,246,0.18); border:1px solid rgba(139,92,246,0.4); color:#c4b5fd;">${remCals} kcal runway</span>`
-          : `<span style="font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:5px; background:${cleanLoad ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.16)'}; border:1px solid ${cleanLoad ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.38)'}; color:${cleanLoad ? '#10b981' : '#fbbf24'};">${cleanLoad ? '✅ Clean Autonomic Load' : '⚠️ Elevated Non-Training Stress'}</span>`;
-
-        return `
-<div style="margin-top:10px; background:rgba(15,23,42,0.65); border:1px solid rgba(56,189,248,0.22); border-radius:10px; padding:9px 11px;">
-<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-<div style="font-size:10.5px; font-weight:800; color:${isEvening ? '#c4b5fd' : '#38bdf8'}; line-height:1.35;">
-                ${goldfishLine}
-</div>
-              ${statusBadge}
-</div>
-<details style="margin-top:7px; background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.06); border-radius:7px; overflow:hidden;">
-<summary style="font-size:10.5px; font-weight:700; color:var(--text-secondary); padding:6px 9px; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
-<span>🔬 View Intraday Autonomic Drain &amp; Pre-Sleep Close-Out Protocol</span>
-<span style="color:var(--text-muted);">▾</span>
-</summary>
-<div style="padding:8px 10px; border-top:1px solid rgba(255,255,255,0.06); font-size:11px; color:#cbd5e1; line-height:1.45; display:flex; flex-direction:column; gap:5px;">
-<div>• <strong>Autonomic Drain Efficiency:</strong> <strong>-${bbDrain}%</strong> Body Battery (${morningBb}% ➔ ${currBb}%) vs <strong>${activeBurn} active kcal</strong> + <strong>${Number(v.stepsToday || 0).toLocaleString()} steps</strong> = <strong>${kcalPerBbPt} kcal/pt</strong> (${cleanLoad ? 'High Metabolic Efficiency / Low Non-Training Stress' : 'Elevated sympathetic stress outside training'}).</div>
-<div>• <strong>Pre-Sleep Macro Close-Out:</strong> <strong>${remP}g protein</strong> (${loggedP}g / 200g) &amp; <strong>${remF}g healthy fat</strong> (${loggedF}g / 75g) remaining within <strong>${remCals} kcal</strong> remaining runway.</div>
-<div>• <strong>Evening Checklist:</strong> Cut off heavy hydration &amp; screens 90m pre-bed, take magnesium/electrolytes with final protein-rich feed, and target 7.5–8h sleep to rebound Body Battery toward ~${Math.min(100, currBb + 34)}% (est. tomorrow Readiness ~<strong>${estTomorrowReadiness}</strong>).</div>
-</div>
-</details>
-</div>
-        `;
-      }
-
-      function renderWeeklyExecutiveBriefHtml(v, sw, bfPct, tw, ftl, lm, burn7d, avgBurn7d, strSessions7d, wkFatLossG) {
-        const mndHist = (typeof myNetDiaryData !== 'undefined' && myNetDiaryData && myNetDiaryData.history) ? myNetDiaryData.history : {};
-        const avg7d = (mndHist && mndHist.averages_7d)
-          ? mndHist.averages_7d
-          : { calories: 2544, protein: 259, fat: 64.4, fiber: 39.9 };
-
-        let strengthActs = 0, strengthCals = 0;
-        let combatCondActs = 0, combatCondCals = 0;
-        let walkActs = 0, walkCals = 0;
-        let totalDur7d = 0;
-
-        acts7d.forEach(a => {
-          if (!a) return;
-          const nm = `${a.name || ''} ${a.subTitle || a.sub_title || ''} ${a.activity_type_key || ''}`.toLowerCase();
-          const c = Number(a.calories || 0);
-          totalDur7d += Number(a.durationMin || a.duration_min || 0);
-          const p = (typeof parseWorkoutNoteDetails === 'function') ? parseWorkoutNoteDetails(nm, a) : {};
-          if (/strength|barbell|lift|gym/i.test(nm) && !p.hasBodyCombat && !p.hasJumpRope) {
-            strengthActs += 1;
-            strengthCals += c;
-          } else if (/walk|stroll|hike|ruck/i.test(nm)) {
-            walkActs += 1;
-            walkCals += c;
-          } else {
-            combatCondActs += 1;
-            combatCondCals += c;
-          }
-        });
-
-        const fatToLoseNum = (ftl != null && Number.isFinite(Number(ftl))) ? Number(ftl) : null;
-        const wkLossKg = Math.max(0.25, wkFatLossG / 1000);
-        const estWeeks = fatToLoseNum !== null ? Math.max(2, Math.round((fatToLoseNum * 1000) / Math.max(250, wkFatLossG))) : null;
-        const cumDeficitKcal = fatToLoseNum !== null ? Math.round(fatToLoseNum * 7700) : null;
-        const swStr = (sw != null && Number.isFinite(Number(sw))) ? `${sw}` : '--';
-        const bfStr = (bfPct != null && Number.isFinite(Number(bfPct))) ? `${bfPct}` : '--';
-        const lmStr = (lm != null && Number.isFinite(Number(lm))) ? `${lm}` : '--';
-        const twStr = (tw != null && Number.isFinite(Number(tw))) ? `${tw}` : '--';
-        const ftlStr = fatToLoseNum !== null ? `${fatToLoseNum.toFixed(2)}kg to 15.0%` : 'Pending scan';
-        const wholeFoodPct = Math.round(Number(mndHist.whole_food_pct || 86));
-
-        return `
-<div class="card" style="margin-top:12px; padding:12px 14px; background:#111520; border:1px solid rgba(0,229,255,0.22); border-radius:12px;">
-            
-<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:9px;">
-<div style="font-size:11px; font-weight:800; color:#fff; letter-spacing:0.05em;">
-                📈 7-DAY EXECUTIVE HYBRID BRIEF
-</div>
-<span style="font-size:10px; font-weight:800; color:#10b981; background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.35); padding:2px 8px; border-radius:5px;">
-                ${estWeeks !== null ? `On Pace: ~${wkLossKg.toFixed(2)} kg/wk ➔ 15.0% BF in ~${estWeeks} wks` : `Pace: ~${wkLossKg.toFixed(2)} kg/wk • Pending Scan`}
-</span>
-</div>
-
-            
-<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:7px;">
-<div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:8px; padding:7px 9px;">
-<div style="font-size:9.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Scale (Measured)</div>
-<div style="font-size:12px; font-weight:800; color:#fff; margin-top:2px;">${swStr}kg • ${bfStr}% BF</div>
-<div style="font-size:10px; color:var(--cyan); margin-top:1px;">${ftlStr}</div>
-</div>
-<div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:8px; padding:7px 9px;">
-<div style="font-size:9.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">7d Training</div>
-<div style="font-size:12px; font-weight:800; color:#fff; margin-top:2px;">${strSessions7d}/3 Strength • ${acts7d.length} Total</div>
-<div style="font-size:10px; color:var(--text-muted); margin-top:1px;">${Math.round(totalDur7d)}m active time</div>
-</div>
-<div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:8px; padding:7px 9px;">
-<div style="font-size:9.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">7d Active Burn</div>
-<div style="font-size:12px; font-weight:800; color:var(--primary); margin-top:2px;">${burn7d.toLocaleString()} kcal</div>
-<div style="font-size:10px; color:var(--text-muted); margin-top:1px;">${avgBurn7d}/d avg</div>
-</div>
-<div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:8px; padding:7px 9px;">
-<div style="font-size:9.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">7d Nutrition</div>
-<div style="font-size:11.5px; font-weight:800; color:#c4b5fd; margin-top:2px;">${Math.round(avg7d.protein)}g P • ${Math.round(avg7d.fat)}g F • ${Math.round(avg7d.fiber)}g Fib</div>
-<div style="font-size:10px; color:var(--text-muted); margin-top:1px;">${Math.round(avg7d.calories).toLocaleString()} kcal/d avg</div>
-</div>
-</div>
-
-            
-<details style="margin-top:9px; background:#0b0e16; border:1px solid rgba(255,255,255,0.06); border-radius:8px; overflow:hidden;">
-<summary style="font-size:11px; font-weight:700; color:var(--cyan); padding:8px 11px; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
-<span>🐘 Expand Full 7-Day Recomp, Modality &amp; Micronutrient Ledger</span>
-<span style="color:var(--text-muted);">▾</span>
-</summary>
-<div style="padding:10px 12px; border-top:1px solid rgba(255,255,255,0.05); font-size:11px; color:#cbd5e1; line-height:1.5; display:flex; flex-direction:column; gap:7px;">
-<div>
-<strong style="color:#fff;">1. Body Composition &amp; Scale Trajectory (Measured Only):</strong>
-                  Scale weight <strong>${swStr} kg</strong> • ${(window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.renpho && (window.BAKED_LIVE_STATE.renpho.bf_estimated || (window.BAKED_LIVE_STATE.renpho.weight_source || window.BAKED_LIVE_STATE.renpho.source) === 'live_mynetdiary_weight')) ? 'Estimated body fat (awaiting Renpho)' : 'Scale-measured body fat'} <strong>${bfStr}%</strong> • Lean mass <strong>${lmStr} kg</strong> • Target weight at 15.0% BF: <strong>${twStr} kg</strong> • Remaining fat to lose: <strong>${fatToLoseNum !== null ? fatToLoseNum.toFixed(2) : '--'} kg</strong>${cumDeficitKcal !== null ? ` (~<strong>${cumDeficitKcal.toLocaleString()} kcal</strong> cumulative deficit)` : ''}.
-</div>
-<div>
-<strong style="color:#fff;">2. 7-Day Modality Mix (${acts7d.length} sessions • ${Math.round(totalDur7d)}m):</strong>
-                  Barbell/Strength: <strong>${strengthActs}</strong> sessions (${strengthCals.toLocaleString()} kcal) • Body Combat / Jump Rope / KB Conditioning: <strong>${combatCondActs}</strong> sessions (${combatCondCals.toLocaleString()} kcal) • Walking / Steps: <strong>${walkActs}</strong> sessions (${walkCals.toLocaleString()} kcal).
-</div>
-<div>
-<strong style="color:#fff;">3. 7-Day Nutrition vs. Targets:</strong>
-                  Protein <strong>${Math.round(avg7d.protein)}g</strong> vs 200g target • Fat <strong>${Number(avg7d.fat).toFixed(1)}g</strong> vs 80g floor (add flaxseed/nuts or oily fish on lower-fat days to protect endocrine recovery) • Fiber <strong>${Number(avg7d.fiber).toFixed(1)}g</strong> vs 35g target • Whole-Food Ratio <strong>~${wholeFoodPct}%</strong>.
-</div>
-</div>
-</details>
-</div>
-        `;
-      }
-
-      const intradayEveningHtml = renderIntradayAndEveningCloseoutHtml(verdict, completed);
-      const weeklyExecutiveBriefHtml = renderWeeklyExecutiveBriefHtml(
-        verdict,
-        scaleWeight,
-        bodyFatPct,
-        targetWeight,
-        fatToLose,
-        leanMass,
-        totalActiveBurn7d,
-        avgActiveBurn7d,
-        strengthSessions7d,
-        weeklyFatLossEstG
-      );
-
-      const sessCount = completed ? (completed.sessionCount || 1) : 0;
+      const sessCount = completed ? (completed.isRestDay ? 0 : (completed.sessionCount || 1)) : 0;
       const bonusOptionLabel = verdict.burnMoreGuarded
         ? 'Easy Zone 2 walk only (Recovery Guard — no HIIT/strength finishers)'
         : (sessCount >= 2
@@ -4900,7 +4881,7 @@ ${habitItems.map(h => {
       const remBg = pRemoval.tone === 'danger' ? 'rgba(239,68,68,0.12)' : (pRemoval.tone === 'success' ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)');
       const remBorder = pRemoval.tone === 'danger' ? 'rgba(239,68,68,0.42)' : (pRemoval.tone === 'success' ? 'rgba(16,185,129,0.42)' : 'rgba(245,158,11,0.42)');
       const plateauRemovalHtml = (pTrim.active && pRemoval.shouldRemove) ? `
-<div id="todayPlateauTrimRemovalCard" style="margin-top:10px; padding:10px 12px; background:${remBg}; border:1px solid ${remBorder}; border-radius:10px;">
+<div id="todayPlateauTrimRemovalCard" style="margin-top:8px; padding:10px 12px; background:${remBg}; border:1px solid ${remBorder}; border-radius:10px;">
 <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
 <strong style="font-size:10.5px; color:${remColor}; text-transform:uppercase; letter-spacing:0.04em;">${escapeHtml(pRemoval.badge)} • Remove -${pTrim.trim_kcal} kcal Cut</strong>
 </div>
@@ -4930,7 +4911,7 @@ ${habitItems.map(h => {
         : 'margin-top:6px; width:100%; padding:5px 6px; font-size:10.5px; font-weight:800; background:rgba(139,92,246,0.25); color:#fff; border:1px solid rgba(139,92,246,0.45); border-radius:5px; cursor:pointer;';
 
       const plateauDualHtml = `${plateauRemovalHtml}${(verdict.isPlateaued || verdict.roomForMore) ? `
-<div style="margin-top:10px; padding:10px; background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.25); border-radius:10px;">
+<div style="margin-top:8px; padding:10px; background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.25); border-radius:10px;">
 <div style="font-size:10.5px; font-weight:800; color:#fbbf24; text-transform:uppercase; letter-spacing:0.05em; margin-bottom:6px;">
             ⚖️ ${verdict.isPlateaued && verdict.trendDays >= 3 ? `Weight/BF Plateau (${verdict.weightDeltaKg >= 0 ? '+' : ''}${verdict.weightDeltaKg}kg over ${verdict.trendDays}d)` : `Goal Runway (${scaleWeight}kg / ${bodyFatPct}% → 15.0%)`} • Pick Your Lever
 </div>
@@ -4952,195 +4933,211 @@ ${pTrim.active ? `<div style="margin-top:5px; text-align:center;"><a href="#" on
 </div>
       ` : ''}`;
 
-      if (completed && verdict.roomForMore && verdict.secondSession) {
-        if (hdrText) {
-          hdrText.innerText = "TODAY'S TRAINING • ROOM FOR MORE";
-          hdrText.style.color = "var(--primary)";
-        }
-        const sec = verdict.secondSession;
-        slot.innerHTML = `
-          ${contextPillsHtml}
-
-          
-<div class="card" style="padding:15px; margin-bottom:12px; background:var(--surface-card, #14161e); border:1px solid rgba(0,229,255,0.4); border-radius:12px; box-shadow:0 4px 20px rgba(0,0,0,0.35);">
+      const writeSlots = () => {
+        if (completed && verdict.roomForMore && verdict.secondSession) {
+          if (hdrText) {
+            hdrText.innerText = "TODAY'S TRAINING • ROOM FOR MORE";
+            hdrText.style.color = "var(--primary)";
+          }
+          const sec = verdict.secondSession;
+          slot.innerHTML = `
+            ${contextPillsHtml}
+<div class="card" style="padding:14px; background:var(--surface-card, #14161e); border:1px solid rgba(0,229,255,0.4); border-radius:12px; box-shadow:0 4px 20px rgba(0,0,0,0.35);">
 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
 <span style="font-size:10px; font-weight:800; color:#000; background:var(--primary); padding:3px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.04em;">
                 ⚡ LIGHT AM (${completed.calories} kcal) • ROOM FOR MORE
 </span>
-<span style="font-size:10.5px; color:var(--text-muted);">
-<span onclick="openSleepOverridePrompt()" style="cursor:pointer; text-decoration:underline dotted; color:var(--text-secondary);" title="Tap to override Sleep Score">Sleep ${verdict.sleepScore} ✎</span> • Battery ${verdict.bodyBattery}% • Readiness ${verdict.readiness}
-</span>
 </div>
-
 <div style="font-size:16px; font-weight:800; color:#fff; margin-top:8px; font-family:var(--font-sans);">
               Second Session: ${escapeHtml(sec.title)}
 </div>
-
 <div style="font-size:12px; color:#d4d4d8; line-height:1.45; margin-top:5px;">
               ${sec.reason}
 </div>
-
             ${restrictionBannerHtml}
-            ${stepBarHtml}
-            ${weeklyScorecardHtml}
-            ${intradayEveningHtml}
-            ${plateauDualHtml}
-
 <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
-<button class="btn-action-primary" onclick="openWorkoutTabFromVerdict()" style="flex:2; min-width:190px; height:44px; font-size:12.5px; font-weight:800; background:var(--primary); color:#000; box-shadow:0 0 15px rgba(0,229,255,0.25); cursor:pointer;">
+<button type="button" class="btn-action-primary" onclick="openWorkoutTabFromVerdict()" style="flex:2; min-width:190px; height:44px; font-size:12.5px; font-weight:800; background:var(--primary); color:#000; box-shadow:0 0 15px rgba(0,229,255,0.25); cursor:pointer;">
                 ▶ Open Second Session (~${sec.durationMin}m) ➔
 </button>
-<button class="btn-action-primary" onclick="viewCompletedWorkoutBreakdown()" style="flex:1; min-width:120px; height:44px; font-size:11.5px; font-weight:700; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15); color:#fff; cursor:pointer;">
+<button type="button" class="btn-action-primary" onclick="viewCompletedWorkoutBreakdown()" style="flex:1; min-width:120px; height:44px; font-size:11.5px; font-weight:700; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15); color:#fff; cursor:pointer;">
                 AM Log (${completed.calories})
 </button>
 </div>
-
 <div style="text-align:center; margin-top:10px;">
-<span style="font-size:10.5px; color:var(--text-muted); text-decoration:underline; cursor:pointer;" onclick="toggleWorkoutCompleteManual(true)">
+<span style="font-size:10.5px; color:var(--text-muted); text-decoration:underline; cursor:pointer;" onclick="toggleWorkoutCompleteManual(true, 'workout')">
                 ✓ I'm Done for Today (Mark Complete)
 </span>
 </div>
 </div>
-
-<div id="todayCoachAssessmentSlot" style="margin-bottom:12px;"></div>
-          ${typeof renderTomorrowPreviewCard === 'function' ? renderTomorrowPreviewCard(completed) : ''}
-          ${elephantAccordionHtml}
-        `;
-      } else if (completed) {
-        const proteinTarget = (window.BAKED_LIVE_STATE?.nutrition?.protein_target_g) || 200;
-        const badgeLabel = sessCount >= 2
-          ? `✓ ${sessCount} SESSIONS LOGGED TODAY (${completed.calories} KCAL)`
-          : (verdict.bankingForTomorrow
-              ? (verdict.tomorrowIsHeavyStrength ? '🛡️ RECOVERY COMPLETE • BANKING FOR TOMORROW' : '✓ RECOVERY COMPLETE')
-              : `✓ TODAY'S TRAINING COMPLETE`);
-        if (hdrText) {
-          hdrText.innerText = sessCount >= 2
-            ? `TODAY'S TRAINING • ${sessCount} SESSIONS COMPLETE`
-            : (verdict.bankingForTomorrow ? "TODAY'S RECOVERY • COMPLETE" : "TODAY'S TRAINING COMPLETE");
-          hdrText.style.color = "var(--primary, #30d158)";
-        }
-
-        const tomorrowProtectionHtml = verdict.tomorrowProtectionNote
-          ? `<div id="tomorrowProtectionCallout" style="margin-top:9px; padding:9px 11px; border-radius:8px; background:rgba(0,229,255,0.08); border:1px solid rgba(0,229,255,0.28); font-size:11.5px; color:#e0f7fa; line-height:1.45;">
-              <strong>🛡️ Protecting Tomorrow's Session:</strong> ${escapeHtml(verdict.tomorrowProtectionNote)}
-            </div>`
-          : '';
-
-        const sessionChipsHtml = (Array.isArray(completed.sessionSummaries) && completed.sessionSummaries.length > 1)
-          ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
-              ${completed.sessionSummaries.map((s, idx) => `
-<span style="font-size:10.5px; font-weight:700; color:${idx === 0 ? 'var(--primary)' : 'var(--cyan)'}; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); padding:3px 8px; border-radius:6px;">
-                  Session ${idx + 1}: ${escapeHtml(s.title)} (${s.durationMin}m • ${s.calories} kcal)
-</span>
-              `).join('')}
-</div>`
-          : '';
-
-        slot.innerHTML = `
-          ${contextPillsHtml}
-
-          
-<div class="card" style="padding:15px; margin-bottom:12px; background:var(--surface-card, #14161e); border:1px solid rgba(48,209,88,0.35); border-radius:12px; box-shadow:0 4px 20px rgba(0,0,0,0.35);">
-<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-<span style="font-size:10px; font-weight:800; color:var(--primary, #30d158); background:rgba(48,209,88,0.12); border:1px solid rgba(48,209,88,0.3); padding:3px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.04em;">
-                ${badgeLabel}
-</span>
-<span style="font-size:10.5px; color:var(--text-muted);">
-<span onclick="openSleepOverridePrompt()" style="cursor:pointer; text-decoration:underline dotted; color:var(--text-secondary);" title="Tap to override Sleep Score">Sleep ${verdict.sleepScore} ✎</span> • Battery ${verdict.bodyBattery}% • Readiness ${verdict.readiness}
-</span>
-</div>
-
-<div style="font-size:16px; font-weight:800; color:#fff; margin-top:8px; font-family:var(--font-sans);">
-              ${escapeHtml(completed.title || 'Completed Session')}
-</div>
-
-            ${sessionChipsHtml}
-
-<div style="font-size:12px; color:#d4d4d8; line-height:1.45; margin-top:6px;">
-              You've completed <strong>${sessCount} ${sessCount === 1 ? 'session' : 'sessions'}</strong> totaling <strong>${completed.durationMin || 45}m</strong> (<strong>${completed.calories || 320} kcal</strong> active burn) today. Lock in your ${proteinTarget}g protein anchor and recovery so lean mass rebuilds cleanly.
-</div>
-
-            ${tomorrowProtectionHtml}
-            ${stepBarHtml}
-            ${weeklyScorecardHtml}
-            ${intradayEveningHtml}
+            ${dailyStepsOnlyHtml}
             ${plateauDualHtml}
+          `;
+        } else if (completed) {
+          const isRestDone = Boolean(completed.isRestDay);
+          const proteinTarget = (window.BAKED_LIVE_STATE?.nutrition?.protein_target_g) || 200;
+          const badgeLabel = isRestDone
+            ? '🧘 REST / RECOVERY DAY LOGGED'
+            : (sessCount >= 2
+              ? `✓ ${sessCount} SESSIONS LOGGED TODAY (${completed.calories} KCAL)`
+              : (verdict.bankingForTomorrow
+                  ? (verdict.tomorrowIsHeavyStrength ? '🛡️ RECOVERY COMPLETE • BANKING FOR TOMORROW' : '✓ RECOVERY COMPLETE')
+                  : `✓ TODAY'S TRAINING COMPLETE`));
+          if (hdrText) {
+            hdrText.innerText = isRestDone
+              ? "TODAY'S RECOVERY • LOGGED"
+              : (sessCount >= 2
+                ? `TODAY'S TRAINING • ${sessCount} SESSIONS COMPLETE`
+                : (verdict.bankingForTomorrow ? "TODAY'S RECOVERY • COMPLETE" : "TODAY'S TRAINING COMPLETE"));
+            hdrText.style.color = "var(--primary, #30d158)";
+          }
 
-<div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
-<button class="btn-action-primary" onclick="viewCompletedWorkoutBreakdown()" style="flex:1; min-width:160px; height:42px; font-size:12px; font-weight:700; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15); color:#fff; display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;">
-                View Logged Sessions (${sessCount}) ➔
-</button>
-<button class="btn-action-primary" onclick="document.getElementById('tomorrowForecastCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });" style="flex:1; min-width:180px; height:42px; font-size:12px; font-weight:700; background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.3); color:var(--primary); display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;">
-                Open Tomorrow's Focus ➔
+          const tomorrowProtectionHtml = verdict.tomorrowProtectionNote
+            ? `<div id="tomorrowProtectionCallout" style="margin-top:9px; padding:9px 11px; border-radius:8px; background:rgba(0,229,255,0.08); border:1px solid rgba(0,229,255,0.28); font-size:11.5px; color:#e0f7fa; line-height:1.45;">
+                <strong>🛡️ Protecting Tomorrow's Session:</strong> ${escapeHtml(verdict.tomorrowProtectionNote)}
+              </div>`
+            : '';
+
+          const sessionChipsHtml = (Array.isArray(completed.sessionSummaries) && completed.sessionSummaries.length > 1)
+            ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+                ${completed.sessionSummaries.map((s, idx) => `
+<span style="font-size:10.5px; font-weight:700; color:${idx === 0 ? 'var(--primary)' : 'var(--cyan)'}; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); padding:3px 8px; border-radius:6px;">
+                    Session ${idx + 1}: ${escapeHtml(s.title)} (${s.durationMin}m • ${s.calories} kcal)
+</span>
+                `).join('')}
+</div>`
+            : '';
+
+          const durVal = completed.durationMin != null ? completed.durationMin : 45;
+          const calVal = completed.calories != null ? completed.calories : 320;
+          const summaryMetaHtml = isRestDone
+            ? ''
+            : `<div style="font-size:11px; color:var(--text-muted);">${sessCount} ${sessCount === 1 ? 'session' : 'sessions'} • ${durVal}m • ${calVal} kcal</div>`;
+
+          slot.innerHTML = `
+<details data-details-key="today_completed_workout" class="today-completed-details">
+<summary class="today-completed-summary">
+<div style="display:flex; flex-direction:column; gap:4px; min-width:0; flex:1;">
+<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+<span style="font-size:9.5px; font-weight:800; color:var(--primary, #30d158); background:rgba(48,209,88,0.12); border:1px solid rgba(48,209,88,0.3); padding:2px 7px; border-radius:4px; text-transform:uppercase; letter-spacing:0.04em;">
+                    ${badgeLabel}
+</span>
+</div>
+<div style="font-size:14.5px; font-weight:800; color:#fff; font-family:var(--font-sans); line-height:1.25;">
+                  ${escapeHtml(completed.title || 'Completed Session')}
+</div>
+                ${summaryMetaHtml}
+</div>
+<span class="today-completed-chevron" aria-hidden="true">▾</span>
+</summary>
+<div class="today-completed-body">
+              ${sessionChipsHtml}
+<div style="font-size:12px; color:#d4d4d8; line-height:1.45;">
+                ${isRestDone
+                  ? `Rest / recovery day logged. Lock in your ${proteinTarget}g protein anchor and restorative sleep so tomorrow's readiness rebounds cleanly.`
+                  : `You've completed <strong>${sessCount} ${sessCount === 1 ? 'session' : 'sessions'}</strong> totaling <strong>${durVal}m</strong> (<strong>${calVal} kcal</strong> active burn) today. Lock in your ${proteinTarget}g protein anchor and recovery so lean mass rebuilds cleanly.`}
+</div>
+              ${tomorrowProtectionHtml}
+<div style="margin-top:6px;">${contextPillsHtml}</div>
+<div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap;">
+                ${isRestDone ? '' : `<button type="button" class="btn-action-primary" onclick="viewCompletedWorkoutBreakdown()" style="flex:1; min-width:150px; height:42px; font-size:12px; font-weight:700; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15); color:#fff; display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;">View Logged Sessions (${sessCount}) ➔</button>`}
+<button type="button" class="btn-action-primary" onclick="if (typeof switchTodayView === 'function') switchTodayView('coach', 'tomorrowForecastCard');" style="flex:1; min-width:170px; height:42px; font-size:12px; font-weight:700; background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.3); color:var(--primary); display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;">
+                  Open Tomorrow's Focus ➔
 </button>
 </div>
-
-<div style="text-align:center; margin-top:10px;">
+<div style="text-align:center; margin-top:6px;">
 <span style="font-size:10.5px; color:var(--text-muted); text-decoration:underline; cursor:pointer;" onclick="toggleWorkoutCompleteManual(false)">
-                ↺ Log Another Session
+                  ↺ Log Another Session
 </span>
 </div>
 </div>
-
-<div id="todayCoachAssessmentSlot" style="margin-bottom:12px;"></div>
-          ${typeof renderTomorrowPreviewCard === 'function' ? renderTomorrowPreviewCard(completed) : ''}
-          ${elephantAccordionHtml}
-        `;
-      } else {
-        // NOT completed
-        const ctaButtonsHtml = verdict.isRest
-          ? `
+</details>
+            ${dailyStepsOnlyHtml}
+            ${plateauDualHtml}
+          `;
+        } else {
+          // NOT completed
+          const ctaButtonsHtml = verdict.isRest
+            ? `
 <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
-<button class="btn-action-primary" onclick="toggleWorkoutCompleteManual(true)" style="flex:1; min-width:160px; height:42px; font-size:12px; font-weight:800; background:var(--primary); color:#000; cursor:pointer;">
+<button type="button" class="btn-action-primary" onclick="toggleWorkoutCompleteManual(true, 'rest')" style="flex:1; min-width:160px; height:42px; font-size:12px; font-weight:800; background:var(--primary); color:#000; cursor:pointer;">
                 ✓ Log Rest Day
 </button>
-<button class="btn-action-primary" onclick="openWorkoutTabFromVerdict()" style="flex:1; min-width:160px; font-size:12px; font-weight:700; background:rgba(255,255,255,0.08); color:#fff; border:1px solid rgba(255,255,255,0.12); cursor:pointer;">
+<button type="button" class="btn-action-primary" onclick="openWorkoutTabFromVerdict()" style="flex:1; min-width:160px; font-size:12px; font-weight:700; background:rgba(255,255,255,0.08); color:#fff; border:1px solid rgba(255,255,255,0.12); cursor:pointer;">
                 Open Recovery Options →
 </button>
 </div>
-          `
-          : `
-<button class="btn-action-primary" onclick="openWorkoutTabFromVerdict()" style="height:44px; font-size:13px; font-weight:800; width:100%; margin-top:12px; background:var(--primary); color:#000; box-shadow:0 0 15px rgba(0,229,255,0.25); cursor:pointer;">
+            `
+            : `
+<button type="button" class="btn-action-primary" onclick="openWorkoutTabFromVerdict()" style="height:44px; font-size:13px; font-weight:800; width:100%; margin-top:12px; background:var(--primary); color:#000; box-shadow:0 0 15px rgba(0,229,255,0.25); cursor:pointer;">
 <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="display:inline-block; vertical-align:middle; margin-right:4px;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
               Open Recommended Workouts →
 </button>
-          `;
+<div style="text-align:center; margin-top:8px;">
+<span style="font-size:10.5px; color:var(--text-muted); text-decoration:underline; cursor:pointer;" onclick="toggleWorkoutCompleteManual(true, 'workout')">
+              ✓ Mark Today Complete
+</span>
+</div>
+            `;
 
-        slot.innerHTML = `
-          ${contextPillsHtml}
-
-          
-<div class="card" style="padding:15px; margin-bottom:12px; background:var(--surface-card, #14161e); border:1px solid rgba(0,229,255,0.3); border-radius:12px; box-shadow:0 4px 20px rgba(0,0,0,0.35);">
+          slot.innerHTML = `
+            ${contextPillsHtml}
+<div class="card" style="padding:14px; background:var(--surface-card, #14161e); border:1px solid rgba(0,229,255,0.3); border-radius:12px; box-shadow:0 4px 20px rgba(0,0,0,0.35);">
 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
 <span style="font-size:10px; font-weight:800; color:var(--primary); background:var(--primary-dim); padding:3px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.04em;">
                 ${verdict.badge}
 </span>
-<span style="font-size:10.5px; color:var(--text-muted);">
-<span onclick="openSleepOverridePrompt()" style="cursor:pointer; text-decoration:underline dotted; color:var(--text-secondary);" title="Tap to override Sleep Score">Sleep ${verdict.sleepScore} ✎</span> • <span onclick="openBodyBatteryOverridePrompt()" style="cursor:pointer; text-decoration:underline dotted; color:var(--text-secondary);" title="Tap to override Body Battery">Battery ${verdict.bodyBattery}% ✎</span> • <span onclick="openReadinessOverridePrompt()" style="cursor:pointer; text-decoration:underline dotted; color:var(--text-secondary);" title="Tap to override Training Readiness">Readiness ${verdict.readiness} ✎</span>
-</span>
 </div>
-
 <div style="font-size:16px; font-weight:800; color:#fff; margin-top:8px; font-family:var(--font-sans);">
               ${verdict.title}
 </div>
-            
 <div style="font-size:12px; color:#d4d4d8; line-height:1.45; margin-top:5px;">
               ${verdict.goldfishReason}
 </div>
-
             ${restrictionBannerHtml}
-            ${stepBarHtml}
-            ${weeklyScorecardHtml}
-            ${intradayEveningHtml}
-            ${plateauDualHtml}
             ${ctaButtonsHtml}
 </div>
+            ${dailyStepsOnlyHtml}
+            ${plateauDualHtml}
+          `;
+        }
 
-<div id="todayCoachAssessmentSlot" style="margin-bottom:12px;"></div>
-          ${elephantAccordionHtml}
-        `;
+        // Populate Action 2-line Evening Close-Out & Tomorrow Preview strip
+        const actionPreviewSlot = document.getElementById('todayActionCloseoutPreviewSlot');
+        if (actionPreviewSlot) {
+          actionPreviewSlot.innerHTML = _buildActionCloseoutPreviewHtml(closeoutObj.headline, tomorrowRec);
+        }
+
+        // Populate Coach subview slots
+        const scorecardSlot = document.getElementById('todayCoachScorecardSlot');
+        if (scorecardSlot) {
+          scorecardSlot.innerHTML = weeklyScorecardHtml;
+        }
+        const coachCloseoutSlot = document.getElementById('todayCoachCloseoutSlot');
+        if (coachCloseoutSlot) {
+          coachCloseoutSlot.innerHTML = closeoutObj.html;
+        }
+        const tomorrowSlot = document.getElementById('todayCoachTomorrowSlot');
+        if (tomorrowSlot) {
+          tomorrowSlot.innerHTML = (typeof renderTomorrowPreviewCard === 'function')
+            ? renderTomorrowPreviewCard(completed || null, tomorrowRec)
+            : '';
+        }
+
+        // Populate Vitals subview 72h recovery slot
+        const vitalsRecoverySlot = document.getElementById('todayVitalsRecoverySlot');
+        if (vitalsRecoverySlot) {
+          vitalsRecoverySlot.innerHTML = vitalsRecoveryHtml;
+        }
+      };
+
+      if (typeof _withPreservedDetails === 'function') {
+        _withPreservedDetails(writeSlots);
+      } else {
+        writeSlots();
       }
-      if (typeof renderWeeklyCoachReviewCard === 'function') {
+
+      const coachAssessmentSlot = document.getElementById('todayCoachAssessmentSlot');
+      if (coachAssessmentSlot && !coachAssessmentSlot.innerHTML && typeof renderWeeklyCoachReviewCard === 'function') {
         try { renderWeeklyCoachReviewCard(); } catch(e) {}
       }
     }
@@ -5275,19 +5272,30 @@ ${pTrim.active ? `<div style="margin-top:5px; text-align:center;"><a href="#" on
       launchDynamicWorkout(optId);
     }
 
-    function toggleWorkoutCompleteManual(isComplete) {
+    function toggleWorkoutCompleteManual(isComplete, type = 'workout') {
       const todayIsoDate = typeof getLocalDateStr === 'function' ? getLocalDateStr() : new Date().toISOString().split('T')[0];
       try {
         if (isComplete) {
           localStorage.setItem('pulse_strength_done_today', 'true');
           localStorage.setItem('pulse_workout_completed_date', todayIsoDate);
+          if (type === 'rest') {
+            localStorage.setItem('pulse_workout_completed_type', 'rest');
+            localStorage.setItem('pulse_workout_completed_type_date', todayIsoDate);
+          } else {
+            localStorage.removeItem('pulse_workout_completed_type');
+            localStorage.removeItem('pulse_workout_completed_type_date');
+          }
         } else {
           localStorage.setItem('pulse_strength_done_today', 'false');
           localStorage.removeItem('pulse_workout_completed_date');
+          localStorage.removeItem('pulse_workout_completed_type');
+          localStorage.removeItem('pulse_workout_completed_type_date');
         }
       } catch(e) {}
       beep(isComplete ? 880 : 600, 0.1);
-      showToast(isComplete ? "Today's session marked complete. Next-day recommendation generated." : 'Reopened pre-workout prescription mode.');
+      showToast(isComplete
+        ? (type === 'rest' ? 'Rest / recovery day logged. Tomorrow forecast updated.' : "Today's session marked complete. Next-day recommendation generated.")
+        : 'Reopened pre-workout prescription mode.');
       renderTodayTrainingRecommendations();
     }
 function viewCompletedWorkoutBreakdown() {

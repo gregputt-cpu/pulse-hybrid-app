@@ -649,6 +649,10 @@
     }
 
     function setKbSubMode(mode) {
+      if (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.overtimeActive) {
+        if (typeof showToast === 'function') showToast('⏱ Finish or discard overtime first');
+        return;
+      }
       const valid = (mode === 'flow_2h' || mode === 'flow_1h' || mode === 'grinds') ? mode : 'grinds';
       if (typeof window !== 'undefined') window._userManualKbSubMode = true;
       try { localStorage.setItem('pulse_kb_submode', valid); } catch(e) {}
