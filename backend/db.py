@@ -1,11 +1,12 @@
 import os
 import json
 import math
+import uuid
 import sqlite3
 import logging
 import threading
 from contextlib import closing, contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -246,6 +247,43 @@ def _init_db_unlocked() -> None:
                 applied_at TEXT
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS daily_resilience_checkins (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL DEFAULT 'default',
+                checkin_date TEXT NOT NULL,
+                broken_sleep INTEGER NOT NULL CHECK (broken_sleep BETWEEN 1 AND 5),
+                deep_fatigue INTEGER NOT NULL CHECK (deep_fatigue BETWEEN 1 AND 5),
+                push_through_urge INTEGER NOT NULL CHECK (push_through_urge BETWEEN 1 AND 5),
+                mask_withdrawal INTEGER NOT NULL CHECK (mask_withdrawal BETWEEN 1 AND 5),
+                brain_fog_edge INTEGER NOT NULL CHECK (brain_fog_edge BETWEEN 1 AND 5),
+                inner_critic INTEGER NOT NULL CHECK (inner_critic BETWEEN 1 AND 5),
+                pressure_score INTEGER GENERATED ALWAYS AS (
+                    broken_sleep + deep_fatigue + push_through_urge +
+                    mask_withdrawal + brain_fog_edge + inner_critic
+                ) STORED,
+                unlogged_episode_flag INTEGER NOT NULL DEFAULT 0 CHECK (unlogged_episode_flag IN (0, 1)),
+                short_note TEXT CHECK (short_note IS NULL OR length(short_note) <= 140),
+                client_updated_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE (user_id, checkin_date)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS workout_deload_events (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL DEFAULT 'default',
+                workout_date TEXT NOT NULL,
+                trigger_reasons_json TEXT NOT NULL DEFAULT '[]',
+                deload_suggested INTEGER NOT NULL DEFAULT 1 CHECK (deload_suggested IN (0, 1)),
+                deload_overridden INTEGER NOT NULL DEFAULT 0 CHECK (deload_overridden IN (0, 1)),
+                overridden_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE (user_id, workout_date)
+            )
+        """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_renpho_timestamp ON renpho_history(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_strength_timestamp ON strength_logs(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_strength_exercise ON strength_logs(exercise_id)")
@@ -259,6 +297,30 @@ def _init_db_unlocked() -> None:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_paroxysmal_onset ON paroxysmal_episodes(onset_time DESC)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_paroxysmal_date ON paroxysmal_episodes(date_str DESC)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_paroxysmal_client_evt ON paroxysmal_episodes(client_event_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_resilience_checkins_user_date ON daily_resilience_checkins(user_id, checkin_date DESC)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_workout_deload_events_user_date ON workout_deload_events(user_id, workout_date DESC)")
+        cursor.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_daily_resilience_checkins_updated_at
+            AFTER UPDATE ON daily_resilience_checkins
+            FOR EACH ROW
+            WHEN NEW.updated_at = OLD.updated_at
+            BEGIN
+                UPDATE daily_resilience_checkins
+                SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE id = NEW.id;
+            END
+        """)
+        cursor.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_workout_deload_events_updated_at
+            AFTER UPDATE ON workout_deload_events
+            FOR EACH ROW
+            WHEN NEW.updated_at = OLD.updated_at
+            BEGIN
+                UPDATE workout_deload_events
+                SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE id = NEW.id;
+            END
+        """)
 
         cursor.execute("SELECT value FROM kv_store WHERE key = 'migrated_renpho_muscle_kg_v1'")
         if cursor.fetchone() is None:
@@ -1810,5 +1872,313 @@ def get_paroxysmal_episodes(days: int = 365, conn: Optional[sqlite3.Connection] 
             ORDER BY onset_time DESC, created_at DESC
             """,
             (cutoff_date,),
+        ).fetchall()
+    return [_row_to_paroxysmal_episode(r) for r in rows]
+
+
+# ==================== DAILY RESILIENCE PRESSURE GAUGE & DELOAD HOOKS ====================
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _row_to_resilience_checkin(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "user_id": str(row["user_id"]),
+        "checkin_date": str(row["checkin_date"]),
+        "broken_sleep": int(row["broken_sleep"]),
+        "deep_fatigue": int(row["deep_fatigue"]),
+        "push_through_urge": int(row["push_through_urge"]),
+        "mask_withdrawal": int(row["mask_withdrawal"]),
+        "brain_fog_edge": int(row["brain_fog_edge"]),
+        "inner_critic": int(row["inner_critic"]),
+        "pressure_score": int(row["pressure_score"]),
+        "unlogged_episode_flag": bool(row["unlogged_episode_flag"]),
+        "short_note": row["short_note"],
+        "client_updated_at": str(row["client_updated_at"]),
+        "created_at": str(row["created_at"]),
+        "updated_at": str(row["updated_at"]),
+    }
+
+
+def _row_to_workout_deload_event(row: sqlite3.Row) -> Dict[str, Any]:
+    reasons = [str(x) for x in _safe_json_loads(row["trigger_reasons_json"], [])]
+    return {
+        "id": str(row["id"]),
+        "user_id": str(row["user_id"]),
+        "workout_date": str(row["workout_date"]),
+        "trigger_reasons": reasons,
+        "deload_suggested": bool(row["deload_suggested"]),
+        "deload_overridden": bool(row["deload_overridden"]),
+        "overridden_at": row["overridden_at"],
+        "created_at": str(row["created_at"]),
+        "updated_at": str(row["updated_at"]),
+    }
+
+
+def get_resilience_checkin(
+    checkin_date: str,
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict[str, Any]]:
+    _ensure_initialized()
+    d_key = str(checkin_date or "")[:10]
+    if not d_key:
+        return None
+    with _managed_conn(conn) as active_conn:
+        row = active_conn.execute(
+            "SELECT * FROM daily_resilience_checkins WHERE user_id = ? AND checkin_date = ?",
+            (str(user_id or "default"), d_key),
+        ).fetchone()
+    return _row_to_resilience_checkin(row) if row else None
+
+
+def upsert_resilience_checkin(
+    checkin_date: str,
+    metrics: Dict[str, int],
+    unlogged_episode_flag: bool,
+    short_note: Optional[str],
+    client_updated_at: str,
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Tuple[Dict[str, Any], bool]:
+    _ensure_initialized()
+    d_key = str(checkin_date)[:10]
+    uid = str(user_id or "default")
+    now_iso = _utc_now_iso()
+    new_id = str(uuid.uuid4())
+    with _managed_conn(conn) as active_conn:
+        existing = active_conn.execute(
+            "SELECT id FROM daily_resilience_checkins WHERE user_id = ? AND checkin_date = ?",
+            (uid, d_key),
+        ).fetchone()
+        created = existing is None
+        active_conn.execute(
+            """
+            INSERT INTO daily_resilience_checkins (
+                id, user_id, checkin_date,
+                broken_sleep, deep_fatigue, push_through_urge,
+                mask_withdrawal, brain_fog_edge, inner_critic,
+                unlogged_episode_flag, short_note, client_updated_at,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, checkin_date) DO UPDATE SET
+                broken_sleep = excluded.broken_sleep,
+                deep_fatigue = excluded.deep_fatigue,
+                push_through_urge = excluded.push_through_urge,
+                mask_withdrawal = excluded.mask_withdrawal,
+                brain_fog_edge = excluded.brain_fog_edge,
+                inner_critic = excluded.inner_critic,
+                unlogged_episode_flag = excluded.unlogged_episode_flag,
+                short_note = excluded.short_note,
+                client_updated_at = excluded.client_updated_at,
+                updated_at = excluded.updated_at
+            """,
+            (
+                new_id,
+                uid,
+                d_key,
+                int(metrics["broken_sleep"]),
+                int(metrics["deep_fatigue"]),
+                int(metrics["push_through_urge"]),
+                int(metrics["mask_withdrawal"]),
+                int(metrics["brain_fog_edge"]),
+                int(metrics["inner_critic"]),
+                1 if unlogged_episode_flag else 0,
+                short_note,
+                str(client_updated_at),
+                now_iso,
+                now_iso,
+            ),
+        )
+        row = active_conn.execute(
+            "SELECT * FROM daily_resilience_checkins WHERE user_id = ? AND checkin_date = ?",
+            (uid, d_key),
+        ).fetchone()
+    return _row_to_resilience_checkin(row), created
+
+
+def clear_resilience_unlogged_flag(
+    checkin_date: str,
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict[str, Any]]:
+    _ensure_initialized()
+    d_key = str(checkin_date)[:10]
+    uid = str(user_id or "default")
+    now_iso = _utc_now_iso()
+    with _managed_conn(conn) as active_conn:
+        active_conn.execute(
+            """
+            UPDATE daily_resilience_checkins
+            SET unlogged_episode_flag = 0, updated_at = ?
+            WHERE user_id = ? AND checkin_date = ?
+            """,
+            (now_iso, uid, d_key),
+        )
+        row = active_conn.execute(
+            "SELECT * FROM daily_resilience_checkins WHERE user_id = ? AND checkin_date = ?",
+            (uid, d_key),
+        ).fetchone()
+    return _row_to_resilience_checkin(row) if row else None
+
+
+def get_resilience_checkins_range(
+    from_date: str,
+    to_date: str,
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> List[Dict[str, Any]]:
+    _ensure_initialized()
+    uid = str(user_id or "default")
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute(
+            """
+            SELECT * FROM daily_resilience_checkins
+            WHERE user_id = ? AND checkin_date >= ? AND checkin_date <= ?
+            ORDER BY checkin_date ASC
+            """,
+            (uid, str(from_date)[:10], str(to_date)[:10]),
+        ).fetchall()
+    return [_row_to_resilience_checkin(r) for r in rows]
+
+
+def get_workout_deload_event(
+    workout_date: str,
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict[str, Any]]:
+    _ensure_initialized()
+    d_key = str(workout_date or "")[:10]
+    if not d_key:
+        return None
+    uid = str(user_id or "default")
+    with _managed_conn(conn) as active_conn:
+        row = active_conn.execute(
+            "SELECT * FROM workout_deload_events WHERE user_id = ? AND workout_date = ?",
+            (uid, d_key),
+        ).fetchone()
+    return _row_to_workout_deload_event(row) if row else None
+
+
+def upsert_workout_deload_suggestion(
+    workout_date: str,
+    trigger_reasons: List[str],
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    _ensure_initialized()
+    d_key = str(workout_date)[:10]
+    uid = str(user_id or "default")
+    now_iso = _utc_now_iso()
+    reasons_json = json.dumps([str(r) for r in (trigger_reasons or [])], allow_nan=False)
+    with _managed_conn(conn) as active_conn:
+        active_conn.execute(
+            """
+            INSERT INTO workout_deload_events (
+                id, user_id, workout_date, trigger_reasons_json,
+                deload_suggested, deload_overridden, overridden_at,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 1, 0, NULL, ?, ?)
+            ON CONFLICT(user_id, workout_date) DO UPDATE SET
+                trigger_reasons_json = excluded.trigger_reasons_json,
+                deload_suggested = 1,
+                updated_at = excluded.updated_at
+            """,
+            (str(uuid.uuid4()), uid, d_key, reasons_json, now_iso, now_iso),
+        )
+        row = active_conn.execute(
+            "SELECT * FROM workout_deload_events WHERE user_id = ? AND workout_date = ?",
+            (uid, d_key),
+        ).fetchone()
+    return _row_to_workout_deload_event(row)
+
+
+def upsert_workout_deload_override(
+    workout_date: str,
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    _ensure_initialized()
+    d_key = str(workout_date)[:10]
+    uid = str(user_id or "default")
+    now_iso = _utc_now_iso()
+    with _managed_conn(conn) as active_conn:
+        active_conn.execute(
+            """
+            INSERT INTO workout_deload_events (
+                id, user_id, workout_date, trigger_reasons_json,
+                deload_suggested, deload_overridden, overridden_at,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, '[]', 1, 1, ?, ?, ?)
+            ON CONFLICT(user_id, workout_date) DO UPDATE SET
+                deload_overridden = 1,
+                overridden_at = COALESCE(workout_deload_events.overridden_at, excluded.overridden_at),
+                updated_at = excluded.updated_at
+            """,
+            (str(uuid.uuid4()), uid, d_key, now_iso, now_iso, now_iso),
+        )
+        row = active_conn.execute(
+            "SELECT * FROM workout_deload_events WHERE user_id = ? AND workout_date = ?",
+            (uid, d_key),
+        ).fetchone()
+    return _row_to_workout_deload_event(row)
+
+
+def get_workout_deload_events_range(
+    from_date: str,
+    to_date: str,
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> List[Dict[str, Any]]:
+    _ensure_initialized()
+    uid = str(user_id or "default")
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute(
+            """
+            SELECT * FROM workout_deload_events
+            WHERE user_id = ? AND workout_date >= ? AND workout_date <= ?
+            ORDER BY workout_date ASC
+            """,
+            (uid, str(from_date)[:10], str(to_date)[:10]),
+        ).fetchall()
+    return [_row_to_workout_deload_event(r) for r in rows]
+
+
+def get_daily_biometrics_range(
+    from_date: str,
+    to_date: str,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Dict[str, Any]]:
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute(
+            """
+            SELECT date_str, sleep_score, resting_hr, body_battery, training_readiness, source, updated_at,
+                   hrv_last_night, hrv_weekly_avg, hrv_status, hrv_baseline_low, avg_stress, sleep_avg_stress
+            FROM daily_biometrics
+            WHERE date_str >= ? AND date_str <= ?
+            ORDER BY date_str ASC
+            """,
+            (str(from_date)[:10], str(to_date)[:10]),
+        ).fetchall()
+    return {str(r["date_str"]): dict(r) for r in rows}
+
+
+def get_paroxysmal_episodes_between(
+    from_date: str,
+    to_date: str,
+    conn: Optional[sqlite3.Connection] = None,
+) -> List[Dict[str, Any]]:
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute(
+            """
+            SELECT * FROM paroxysmal_episodes
+            WHERE date_str >= ? AND date_str <= ?
+            ORDER BY onset_time ASC, created_at ASC
+            """,
+            (str(from_date)[:10], str(to_date)[:10]),
         ).fetchall()
     return [_row_to_paroxysmal_episode(r) for r in rows]

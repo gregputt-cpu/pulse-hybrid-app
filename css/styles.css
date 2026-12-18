@@ -5694,3 +5694,720 @@ body.workout-focus-mode .rest-bar-box.rest-active {
   gap: 6px;
   margin-bottom: 12px;
 }
+
+/* ==================== DAILY RESILIENCE PRESSURE GAUGE & CLINICAL SUMMARY (ZERO HARDCODED HEX) ==================== */
+.resilience-health-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.resilience-health-link-btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+
+.resilience-card {
+  background: var(--resilience-card);
+  border: 1px solid var(--resilience-border);
+  border-radius: 14px;
+  padding: 14px;
+  color: var(--resilience-text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.resilience-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.resilience-card-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.resilience-card-kicker {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--resilience-text-muted);
+}
+
+.resilience-date-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resilience-date-chip {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--resilience-text-primary);
+  font-family: var(--font-mono);
+}
+
+.resilience-date-toggle-btn {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--resilience-pill-idle-border);
+  background: var(--resilience-pill-idle-bg);
+  color: var(--resilience-text-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.resilience-score-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.resilience-score-value {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--resilience-text-primary);
+}
+
+.resilience-band-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--resilience-text-on-fill);
+}
+
+.resilience-band-badge.tone-steady {
+  background: var(--resilience-steady);
+}
+
+.resilience-band-badge.tone-building {
+  background: var(--resilience-building);
+}
+
+.resilience-band-badge.tone-high_strain {
+  background: var(--resilience-high-strain);
+}
+
+.resilience-metrics-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.resilience-metric-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.resilience-metric-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.resilience-metric-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--resilience-text-primary);
+}
+
+.resilience-pill-group {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(44px, 1fr));
+  gap: 6px;
+}
+
+.resilience-pill {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--resilience-pill-idle-border);
+  background: var(--resilience-pill-idle-bg);
+  color: var(--resilience-text-primary);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+.resilience-pill.is-active {
+  color: var(--resilience-text-on-fill);
+  font-weight: 800;
+}
+
+.resilience-pill.is-active.tone-steady {
+  background: var(--resilience-steady);
+  border-color: var(--resilience-steady);
+}
+
+.resilience-pill.is-active.tone-building {
+  background: var(--resilience-building);
+  border-color: var(--resilience-building);
+}
+
+.resilience-pill.is-active.tone-high_strain {
+  background: var(--resilience-high-strain);
+  border-color: var(--resilience-high-strain);
+}
+
+.resilience-metric-anchors {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--resilience-text-muted);
+}
+
+.resilience-episode-section {
+  padding-top: 8px;
+  border-top: 1px solid var(--resilience-border);
+}
+
+.resilience-episode-linked {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--resilience-steady);
+  background: var(--resilience-card-elevated);
+  color: var(--resilience-text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.resilience-episode-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.resilience-yn-group {
+  display: flex;
+  gap: 8px;
+}
+
+.resilience-yn-btn {
+  min-width: 56px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--resilience-pill-idle-border);
+  background: var(--resilience-pill-idle-bg);
+  color: var(--resilience-text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.resilience-yn-btn.is-active {
+  background: var(--resilience-steady);
+  border-color: var(--resilience-steady);
+  color: var(--resilience-text-on-fill);
+  font-weight: 800;
+}
+
+.resilience-yn-btn.is-active.is-yes {
+  background: var(--resilience-high-strain);
+  border-color: var(--resilience-high-strain);
+  color: var(--resilience-text-on-fill);
+}
+
+.resilience-note-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.resilience-note-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.resilience-note-label,
+.resilience-note-counter {
+  font-size: 11px;
+  color: var(--resilience-text-muted);
+  font-weight: 600;
+}
+
+.resilience-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--resilience-pill-idle-border);
+  background: var(--resilience-surface);
+  color: var(--resilience-text-primary);
+  font-size: 13px;
+}
+
+.resilience-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resilience-save-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.resilience-save-status {
+  font-size: 11.5px;
+  color: var(--resilience-text-muted);
+  font-weight: 700;
+}
+
+.resilience-btn-primary,
+.resilience-btn-secondary,
+.resilience-btn-link,
+.resilience-btn-deload,
+.resilience-btn-override,
+.resilience-range-btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.resilience-btn-primary,
+.resilience-btn-deload {
+  background: var(--resilience-steady);
+  border: 1px solid var(--resilience-steady);
+  color: var(--resilience-text-on-fill);
+}
+
+.resilience-btn-secondary,
+.resilience-btn-override,
+.resilience-range-btn {
+  background: var(--resilience-pill-idle-bg);
+  border: 1px solid var(--resilience-pill-idle-border);
+  color: var(--resilience-text-primary);
+}
+
+.resilience-range-btn.is-active {
+  background: var(--resilience-building);
+  border-color: var(--resilience-building);
+  color: var(--resilience-text-on-fill);
+}
+
+.resilience-btn-link {
+  background: transparent;
+  border: 1px solid var(--resilience-border);
+  color: var(--resilience-text-primary);
+}
+
+.resilience-pill:focus-visible,
+.resilience-yn-btn:focus-visible,
+.resilience-date-toggle-btn:focus-visible,
+.resilience-btn-primary:focus-visible,
+.resilience-btn-secondary:focus-visible,
+.resilience-btn-link:focus-visible,
+.resilience-btn-deload:focus-visible,
+.resilience-btn-override:focus-visible,
+.resilience-range-btn:focus-visible,
+.resilience-input:focus-visible {
+  outline: 2px solid var(--resilience-focus-ring);
+  outline-offset: 2px;
+}
+
+.resilience-deload-banner {
+  background: var(--resilience-banner-bg);
+  border: 1px solid var(--resilience-building);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--resilience-text-primary);
+}
+
+.resilience-deload-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resilience-deload-text {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.resilience-deload-active-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--resilience-steady);
+  color: var(--resilience-text-on-fill);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.resilience-deload-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resilience-sheet-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--resilience-sheet-backdrop);
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  z-index: 1200;
+}
+
+.resilience-sheet-overlay.open {
+  display: flex;
+}
+
+.resilience-sheet-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--resilience-card);
+  border: 1px solid var(--resilience-border);
+  border-radius: 16px;
+  padding: 16px;
+  color: var(--resilience-text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.resilience-sheet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.resilience-sheet-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--resilience-text-primary);
+}
+
+.resilience-sheet-sub {
+  font-size: 12px;
+  color: var(--resilience-text-muted);
+  margin-top: 2px;
+}
+
+.resilience-sheet-close {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--resilience-pill-idle-border);
+  background: var(--resilience-pill-idle-bg);
+  color: var(--resilience-text-primary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.resilience-sheet-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.resilience-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--resilience-text-muted);
+  font-weight: 700;
+}
+
+.resilience-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#clinicalSummaryContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 24px;
+}
+
+.resilience-clinical-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.resilience-clinical-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.resilience-clinical-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--resilience-text-primary);
+}
+
+.resilience-clinical-sub {
+  font-size: 11.5px;
+  color: var(--resilience-text-muted);
+}
+
+.resilience-range-group,
+.resilience-chart-controls {
+  display: flex;
+  gap: 6px;
+}
+
+.resilience-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resilience-section-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--resilience-text-primary);
+}
+
+.resilience-section-sub,
+.resilience-empty-copy {
+  font-size: 12px;
+  color: var(--resilience-text-muted);
+}
+
+.resilience-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.resilience-chart-grid-line {
+  stroke: var(--resilience-chart-grid);
+  stroke-width: 1;
+}
+
+.resilience-chart-axis-text {
+  fill: var(--resilience-text-muted);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+
+.resilience-chart-episode-bg {
+  fill: var(--resilience-episode-band);
+}
+
+.resilience-chart-episode-stripe {
+  stroke: var(--resilience-episode-stripe);
+}
+
+.resilience-chart-episode-marker {
+  fill: var(--resilience-high-strain);
+}
+
+.resilience-chart-pressure-line {
+  stroke: var(--resilience-text-primary);
+}
+
+.resilience-chart-point.tone-steady {
+  fill: var(--resilience-steady);
+}
+
+.resilience-chart-point.tone-building {
+  fill: var(--resilience-building);
+}
+
+.resilience-chart-point.tone-high_strain {
+  fill: var(--resilience-high-strain);
+}
+
+.resilience-chart-garmin-line.mode-hrv_overnight,
+.resilience-chart-garmin-marker.mode-hrv_overnight {
+  stroke: var(--resilience-chart-hrv);
+  fill: var(--resilience-chart-hrv);
+}
+
+.resilience-chart-garmin-line.mode-avg_stress,
+.resilience-chart-garmin-marker.mode-avg_stress {
+  stroke: var(--resilience-chart-stress);
+  fill: var(--resilience-chart-stress);
+}
+
+.resilience-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--resilience-text-muted);
+}
+
+.resilience-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.resilience-legend-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 4px;
+}
+
+.resilience-legend-swatch.is-solid {
+  background: var(--resilience-text-primary);
+}
+
+.resilience-legend-swatch.is-dashed.mode-hrv_overnight {
+  border-top: 2px dashed var(--resilience-chart-hrv);
+}
+
+.resilience-legend-swatch.is-dashed.mode-avg_stress {
+  border-top: 2px dashed var(--resilience-chart-stress);
+}
+
+.resilience-legend-swatch.is-hatched {
+  height: 10px;
+  background: var(--resilience-episode-stripe);
+  border: 1px solid var(--resilience-high-strain);
+}
+
+.resilience-table-wrap {
+  overflow-x: auto;
+}
+
+.resilience-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.resilience-table th,
+.resilience-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--resilience-border);
+  text-align: left;
+  color: var(--resilience-text-primary);
+}
+
+.resilience-table th {
+  color: var(--resilience-text-muted);
+  font-weight: 700;
+}
+
+.resilience-drivers-list,
+.resilience-episode-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+}
+
+.resilience-driver-row,
+.resilience-deload-summary,
+.resilience-episode-log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.resilience-driver-count {
+  font-family: var(--font-mono);
+  color: var(--resilience-text-muted);
+}
+
+.resilience-deload-summary {
+  padding-top: 8px;
+  border-top: 1px solid var(--resilience-border);
+  color: var(--resilience-text-muted);
+}
+
+.resilience-episode-log-item {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--resilience-card-elevated);
+  border: 1px solid var(--resilience-border);
+}
+
+.resilience-episode-log-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--resilience-text-muted);
+}
+
+.resilience-export-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resilience-pill {
+    transition: none;
+  }
+}
+
+@media print {
+  html,
+  body,
+  .app-screen,
+  .app-main {
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: var(--resilience-surface) !important;
+    color: var(--resilience-text-primary) !important;
+    border: none !important;
+  }
+
+  .app-header,
+  .bottom-nav,
+  .resilience-no-print,
+  .toast,
+  .resilience-sheet-overlay,
+  .tab-panel:not(#tab-clinical-summary) {
+    display: none !important;
+  }
+
+  #tab-clinical-summary {
+    display: block !important;
+  }
+}

@@ -20,7 +20,9 @@ const SCRIPT_ORDER = [
   'js/fuel-engine.js',
   'js/telemetry.js',
   'js/diagnostics.js',
-  'js/autonomic-tracker.js'
+  'js/autonomic-tracker.js',
+  'js/resilience-constants.js',
+  'js/resilience.js'
 ];
 
 const indexHtml = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
@@ -1794,11 +1796,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.40`), `index.html missing ./${s}?v=6.40`);
+        assert(indexHtml.includes(`./${s}?v=6.41`), `index.html missing ./${s}?v=6.41`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.40'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.40'), 'index.html boot splash must display v6.40');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.40'), 'index.html Settings modal must display v6.40');
+      assert(indexHtml.includes('./css/styles.css?v=6.41'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.41'), 'index.html boot splash must display v6.41');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.41'), 'index.html Settings modal must display v6.41');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1964,7 +1966,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.40-20261215');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.41-20261218');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1993,7 +1995,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.40-20261215');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.41-20261218');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload

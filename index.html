@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PULSE • Hybrid Athlete OS</title>
-  <link rel="manifest" href="/manifest.json?v=6.40">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=6.40">
-  <link rel="apple-touch-icon" href="/icon-192.png?v=6.40">
+  <link rel="manifest" href="/manifest.json?v=6.41">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=6.41">
+  <link rel="apple-touch-icon" href="/icon-192.png?v=6.41">
   <meta name="theme-color" content="#06080e">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -15,7 +15,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/styles.css?v=6.40">
+  <link rel="stylesheet" href="./css/theme/resilienceTokens.css?v=6.41">
+  <link rel="stylesheet" href="./css/styles.css?v=6.41">
 </head>
 <body>
 
@@ -45,7 +46,7 @@
       </svg>
     </div>
     <div style="font-family:'Space Grotesk',sans-serif; font-size:24px; font-weight:700; letter-spacing:0.22em; color:#fff; margin-top:16px; text-shadow:0 0 18px rgba(0,229,255,0.45);">PULSE</div>
-    <div style="font-size:10.5px; font-weight:700; letter-spacing:0.24em; color:#00e5ff; margin-top:4px;">HYBRID ATHLETE OS • v6.40</div>
+    <div style="font-size:10.5px; font-weight:700; letter-spacing:0.24em; color:#00e5ff; margin-top:4px;">HYBRID ATHLETE OS • v6.41</div>
   </div>
 
   <div class="app-screen">
@@ -178,6 +179,9 @@
             </div>
             <div id="todayTrainingDynamicSlot"></div>
           </div>
+
+          <!-- EVENING RESILIENCE PRESSURE GAUGE -->
+          <div id="resilienceCheckinSlot"></div>
 
           <!-- COMPACT 2-LINE EVENING CLOSE-OUT & TOMORROW PREVIEW STRIP -->
           <div id="todayActionCloseoutPreviewSlot"></div>
@@ -386,6 +390,8 @@
         <!-- VIEW A: PRESCRIBED EXERCISE PLAYER -->
         <div id="trainViewPrescribed" style="min-height:calc(100% - 34px); display:flex; flex-direction:column; justify-content:flex-start; gap:6px;">
           
+          <div id="resilienceDeloadBannerSlot" style="display:none;"></div>
+
           <!-- EQUIPMENT STATUS & GEAR CUSTOMIZER -->
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.06); padding:4px 8px; border-radius:7px; font-size:11px;">
             <div style="display:flex; align-items:center; gap:5px;">
@@ -592,8 +598,13 @@
       <!-- ==================== TAB 3: HEALTH (AUTONOMIC EPISODE & ILLNESS TRACKER) ==================== -->
       <main id="tab-health" class="tab-panel">
         <div class="health-tab-header">
-          <strong class="health-tab-title">🛡️ Health &amp; Autonomic Tracker</strong>
-          <div class="health-tab-subtitle">Non-diagnostic funny turn log, prodromal telemetry &amp; sick-day protection</div>
+          <div class="resilience-health-header-row">
+            <div>
+              <strong class="health-tab-title">🛡️ Health &amp; Autonomic Tracker</strong>
+              <div class="health-tab-subtitle">Non-diagnostic funny turn log, prodromal telemetry &amp; sick-day protection</div>
+            </div>
+            <button type="button" class="btn-subview resilience-health-link-btn" onclick="openClinicalSummary()">Clinical Summary →</button>
+          </div>
         </div>
 
         <div class="autonomic-subview-nav">
@@ -1216,6 +1227,11 @@
 
       </main>
 
+      <!-- ==================== CLINICAL SUMMARY VIEW (/clinical-summary) ==================== -->
+      <main id="tab-clinical-summary" class="tab-panel">
+        <div id="clinicalSummaryContainer"></div>
+      </main>
+
     </div>
 
     <!-- FIXED BOTTOM NAVIGATION (56px) -->
@@ -1471,7 +1487,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <div>
             <strong style="font-size:15px; font-weight:800; color:#fff;">PULSE Settings</strong>
-            <div style="font-size:11.5px; color:var(--text-muted); margin-top:1px;">Hybrid Athlete OS • v6.40</div>
+            <div style="font-size:11.5px; color:var(--text-muted); margin-top:1px;">Hybrid Athlete OS • v6.41</div>
           </div>
           <span class="btn-modal-close" onclick="closeQuickSettingsModal()" style="cursor:pointer; font-size:18px; color:var(--text-muted); padding:2px 6px;">✕</span>
         </div>
@@ -2454,18 +2470,22 @@
       <span>⚡</span> <span id="toastMsg">Ready</span>
     </div>
 
+    <div id="resilienceQuickEpisodeSheet" class="resilience-sheet-overlay" role="dialog" aria-modal="true" aria-hidden="true" onclick="if(event.target === this) dismissQuickEpisodeSheet()"></div>
+
   </div>
 
   <!-- JAVASCRIPT LOGIC -->
-  <script src="./js/state.js?v=6.40"></script>
-  <script src="./js/workout-catalog.js?v=6.40"></script>
-  <script src="./js/workout-verdict.js?v=6.40"></script>
-  <script src="./js/workout-player.js?v=6.40"></script>
-  <script src="./js/workout-timers.js?v=6.40"></script>
-  <script src="./js/charts.js?v=6.40"></script>
-  <script src="./js/fuel-engine.js?v=6.40"></script>
-  <script src="./js/telemetry.js?v=6.40"></script>
-  <script src="./js/diagnostics.js?v=6.40"></script>
-  <script src="./js/autonomic-tracker.js?v=6.40"></script>
+  <script src="./js/state.js?v=6.41"></script>
+  <script src="./js/workout-catalog.js?v=6.41"></script>
+  <script src="./js/workout-verdict.js?v=6.41"></script>
+  <script src="./js/workout-player.js?v=6.41"></script>
+  <script src="./js/workout-timers.js?v=6.41"></script>
+  <script src="./js/charts.js?v=6.41"></script>
+  <script src="./js/fuel-engine.js?v=6.41"></script>
+  <script src="./js/telemetry.js?v=6.41"></script>
+  <script src="./js/diagnostics.js?v=6.41"></script>
+  <script src="./js/autonomic-tracker.js?v=6.41"></script>
+  <script src="./js/resilience-constants.js?v=6.41"></script>
+  <script src="./js/resilience.js?v=6.41"></script>
 </body>
 </html>

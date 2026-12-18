@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, Union, List, Tuple
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Request, Response
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,6 +42,8 @@ from garmin_sync_service import GarminSyncService
 from mnd_sync_service import MyNetDiarySyncService
 from renpho_sync_service import RenphoSyncService
 import db
+import resilience_pdf
+import resilience_service
 import set_matcher
 import state_store
 import time_utils
@@ -217,8 +219,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
     allow_credentials=bool(_allowed_origins),
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Timezone"],
     expose_headers=["X-Pulse-Wake-Sync", "X-Pulse-Sleep-Mode"],
 )
 
@@ -247,11 +249,15 @@ async def api_auth_and_cache_middleware(request: Request, call_next):
         )
     if response.status_code == 200 and path.startswith(("/css/", "/js/")) and "v" in request.query_params:
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    elif path == "/" or path.endswith((".html", ".js", ".css", ".json")) or path.startswith("/api/"):
+    elif path.startswith("/api/v1/resilience/"):
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    elif path in ("/", "/clinical-summary") or path.endswith((".html", ".js", ".css", ".json")) or path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
-    if path == "/" or path.endswith(".html"):
+    if path in ("/", "/clinical-summary") or path.endswith(".html"):
         response.headers["Permissions-Policy"] = "microphone=(self)"
     return response
 
@@ -466,6 +472,7 @@ if os.path.isdir(os.path.join(static_dir, "js")):
 
 @app.get("/")
 @app.get("/index.html")
+@app.get("/clinical-summary")
 def root():
     static_index = os.path.join(static_dir, "index.html")
     if os.path.exists(static_index):
@@ -3285,6 +3292,10 @@ def export_full_pulse_backup(format: str = "json", days: int = 365):
         biometrics_rows = db.get_daily_biometrics(days=bounded_days, conn=conn)
         illness_logs = db.get_illness_logs(days=bounded_days, conn=conn)
         episodes = db.get_paroxysmal_episodes(days=bounded_days, conn=conn)
+        resilience_from = (uk_now().date() - timedelta(days=bounded_days)).isoformat()
+        resilience_to = uk_now().date().isoformat()
+        resilience_checkins = db.get_resilience_checkins_range(resilience_from, resilience_to, conn=conn)
+        workout_deload_events = db.get_workout_deload_events_range(resilience_from, resilience_to, conn=conn)
         raw_prefs = db.get_kv("client_preferences_v1", conn=conn)
         raw_freq_foods = db.get_kv("mnd_frequent_foods_v1", conn=conn)
         raw_coach = db.get_kv("weekly_coach_review_v1", conn=conn)
@@ -3314,6 +3325,8 @@ def export_full_pulse_backup(format: str = "json", days: int = 365):
         "daily_biometrics": biometrics_rows,
         "illness_logs": illness_logs,
         "paroxysmal_episodes": episodes,
+        "resilience_checkins": resilience_checkins,
+        "workout_deload_events": workout_deload_events,
         "preferences": _safe_json_load(raw_prefs, {}),
         "frequent_mnd_foods": _safe_json_load(raw_freq_foods, []),
         "weekly_coach_review": _safe_json_load(raw_coach, None),
@@ -3375,3 +3388,177 @@ def export_full_pulse_backup(format: str = "json", days: int = 365):
         media_type="application/json; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="pulse-full-backup.json"'},
     )
+
+
+# ==================== DAILY RESILIENCE PRESSURE GAUGE & CLINICAL SUMMARY ====================
+
+def _resilience_error_response(exc: Exception) -> JSONResponse:
+    if isinstance(exc, resilience_service.ResilienceValidationError):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": exc.message, "errors": exc.errors},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    if isinstance(exc, resilience_service.ResilienceConflictError):
+        return JSONResponse(
+            status_code=409,
+            content={"error": "stale_write", "server_record": exc.server_record},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    raise exc
+
+
+@app.put("/api/v1/resilience/checkins/{checkin_date}")
+def put_resilience_checkin(
+    checkin_date: str,
+    payload: Dict[str, Any],
+    request: Request,
+    tz: Optional[str] = Query(default=None),
+):
+    _reject_non_finite_json(payload, "resilience_checkin")
+    try:
+        _, tz_info = resilience_service.resolve_tz(tz, request.headers.get("x-timezone"))
+        record, created = resilience_service.save_checkin(checkin_date, payload, tz_info=tz_info)
+        return JSONResponse(
+            status_code=201 if created else 200,
+            content=record,
+            headers={"Cache-Control": "no-store, private"},
+        )
+    except (resilience_service.ResilienceValidationError, resilience_service.ResilienceConflictError) as exc:
+        return _resilience_error_response(exc)
+
+
+@app.post("/api/v1/resilience/checkins/{checkin_date}/quick-log-episode")
+def quick_log_resilience_episode(
+    checkin_date: str,
+    payload: Dict[str, Any],
+    request: Request,
+    tz: Optional[str] = Query(default=None),
+):
+    _reject_non_finite_json(payload, "quick_log_episode")
+    try:
+        _, tz_info = resilience_service.resolve_tz(tz, request.headers.get("x-timezone"))
+        state = load_live_state()
+        result = resilience_service.quick_log_episode_for_checkin(
+            checkin_date,
+            payload,
+            tz_info=tz_info,
+            live_state=state,
+        )
+        return JSONResponse(
+            status_code=200,
+            content=result,
+            headers={"Cache-Control": "no-store, private"},
+        )
+    except (resilience_service.ResilienceValidationError, resilience_service.ResilienceConflictError) as exc:
+        return _resilience_error_response(exc)
+
+
+@app.get("/api/v1/resilience/checkins")
+def get_resilience_checkins(
+    request: Request,
+    from_date: Optional[str] = Query(default=None, alias="from"),
+    to_date: Optional[str] = Query(default=None, alias="to"),
+    tz: Optional[str] = Query(default=None),
+):
+    try:
+        tz_name, tz_info = resilience_service.resolve_tz(tz, request.headers.get("x-timezone"))
+        records = resilience_service.list_checkins(from_date, to_date, tz_info=tz_info)
+        return JSONResponse(
+            status_code=200,
+            content={"checkins": records, "count": len(records), "timezone": tz_name},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    except resilience_service.ResilienceValidationError as exc:
+        return _resilience_error_response(exc)
+
+
+@app.get("/api/v1/resilience/deload-status")
+def get_resilience_deload_status(
+    request: Request,
+    date_param: Optional[str] = Query(default=None, alias="date"),
+    tz: Optional[str] = Query(default=None),
+):
+    try:
+        _, tz_info = resilience_service.resolve_tz(tz, request.headers.get("x-timezone"))
+        status = resilience_service.get_deload_status(date_param, tz_info=tz_info)
+        return JSONResponse(
+            status_code=200,
+            content=status,
+            headers={"Cache-Control": "no-store, private"},
+        )
+    except resilience_service.ResilienceValidationError as exc:
+        return _resilience_error_response(exc)
+
+
+@app.post("/api/v1/resilience/deload-override")
+def post_resilience_deload_override(payload: Dict[str, Any]):
+    _reject_non_finite_json(payload, "deload_override")
+    try:
+        event = resilience_service.record_deload_override((payload or {}).get("workout_date"))
+        return JSONResponse(
+            status_code=200,
+            content={"success": True, **event},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    except resilience_service.ResilienceValidationError as exc:
+        return _resilience_error_response(exc)
+
+
+@app.get("/api/v1/resilience/clinical-summary")
+def get_resilience_clinical_summary(
+    request: Request,
+    days: int = Query(default=30),
+    tz: Optional[str] = Query(default=None),
+):
+    try:
+        tz_name, tz_info = resilience_service.resolve_tz(tz, request.headers.get("x-timezone"))
+        summary = resilience_service.build_clinical_summary(days, tz_name=tz_name, tz_info=tz_info)
+        return JSONResponse(
+            status_code=200,
+            content=summary,
+            headers={"Cache-Control": "no-store, private"},
+        )
+    except resilience_service.ResilienceValidationError as exc:
+        return _resilience_error_response(exc)
+
+
+@app.get("/api/v1/resilience/clinical-summary/export")
+def export_resilience_clinical_summary(
+    request: Request,
+    days: int = Query(default=30),
+    format: str = Query(default="pdf"),
+    tz: Optional[str] = Query(default=None),
+):
+    fmt = str(format or "pdf").strip().lower()
+    if fmt not in ("pdf", "csv"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Validation failed", "errors": {"format": "format must be 'pdf' or 'csv'"}},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    try:
+        tz_name, tz_info = resilience_service.resolve_tz(tz, request.headers.get("x-timezone"))
+        summary = resilience_service.build_clinical_summary(days, tz_name=tz_name, tz_info=tz_info)
+        file_date = summary["to_date"]
+        if fmt == "csv":
+            csv_body = resilience_service.serialize_clinical_summary_csv(summary)
+            return Response(
+                content=csv_body,
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="pulse-clinical-summary-{file_date}.csv"',
+                    "Cache-Control": "no-store, private",
+                },
+            )
+        pdf_bytes = resilience_pdf.generate_clinical_summary_pdf(summary)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="pulse-clinical-summary-{file_date}.pdf"',
+                "Cache-Control": "no-store, private",
+            },
+        )
+    except resilience_service.ResilienceValidationError as exc:
+        return _resilience_error_response(exc)
