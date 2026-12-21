@@ -3239,8 +3239,9 @@ ${opts.map(o => {
 
       const weightEl = document.getElementById('customSwapWeight');
       const rawWeight = weightEl ? weightEl.value.trim() : 'Body';
-      const parsedNumWeight = parseFloat(rawWeight);
-      const weight = (!isNaN(parsedNumWeight) && isFinite(rawWeight)) ? parsedNumWeight : (rawWeight || 'Body');
+      const weight = (typeof _parseNumericWeightOrBody === 'function')
+        ? _parseNumericWeightOrBody(rawWeight)
+        : ((!isNaN(parseFloat(rawWeight)) && isFinite(rawWeight)) ? parseFloat(rawWeight) : (rawWeight || 'Body'));
 
       const repsEl = document.getElementById('customSwapReps');
       const rawReps = repsEl ? repsEl.value.trim() : '12';
@@ -3373,7 +3374,12 @@ ${opts.map(o => {
       if (query && !hasExactMatch) {
         const rawSearchInput = document.getElementById('swapSearchInput');
         const rawQueryText = rawSearchInput ? rawSearchInput.value.trim() : query;
-        const defaultFam = currentFamily || 'horizontal_push';
+        const isQueryNonBarbell = /\b(dumbbell|db|kettlebell|kb|bodyweight|band)\b/i.test(rawQueryText);
+        const isQueryBarbell = /\b(barbell|bb)\b/i.test(rawQueryText) && !isQueryNonBarbell;
+        const isQueryVerticalPush = /\b(overhead|ohp|military|shoulder\s*press|push\s*press|z-?press|arnold\s*press|strict\s*press)\b/i.test(rawQueryText);
+        const defaultFam = isQueryVerticalPush ? 'vertical_push' : (currentFamily || 'horizontal_push');
+        const defaultWeight = isQueryBarbell ? (isQueryVerticalPush ? '40' : '20') : 'Body';
+        const defaultRest = isQueryBarbell ? '90s' : '60s';
         const initialRationale = generateAutoRationale(rawQueryText, defaultFam);
 
         createCardHtml = `
@@ -3398,7 +3404,7 @@ ${opts.map(o => {
 <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">
 <div>
 <label style="font-size:10px; color:var(--text-muted); display:block; margin-bottom:2px;">Weight:</label>
-<input id="customSwapWeight" type="text" value="Body" style="width:100%; background:var(--surface-elevated); border:1px solid var(--border); color:#fff; font-size:11.5px; padding:4px 6px; border-radius:6px; outline:none; box-sizing:border-box;">
+<input id="customSwapWeight" type="text" value="${escapeHtml(defaultWeight)}" style="width:100%; background:var(--surface-elevated); border:1px solid var(--border); color:#fff; font-size:11.5px; padding:4px 6px; border-radius:6px; outline:none; box-sizing:border-box;">
 </div>
 <div>
 <label style="font-size:10px; color:var(--text-muted); display:block; margin-bottom:2px;">Reps:</label>
@@ -3407,10 +3413,10 @@ ${opts.map(o => {
 <div>
 <label style="font-size:10px; color:var(--text-muted); display:block; margin-bottom:2px;">Rest:</label>
 <select id="customSwapRest" style="width:100%; background:var(--surface-elevated); border:1px solid var(--border); color:#fff; font-size:11.5px; padding:4px 4px; border-radius:6px; outline:none; box-sizing:border-box;">
-<option value="45s">45s</option>
-<option value="60s" selected>60s</option>
-<option value="75s">75s</option>
-<option value="90s">90s</option>
+<option value="45s" ${defaultRest === '45s' ? 'selected' : ''}>45s</option>
+<option value="60s" ${defaultRest === '60s' ? 'selected' : ''}>60s</option>
+<option value="75s" ${defaultRest === '75s' ? 'selected' : ''}>75s</option>
+<option value="90s" ${defaultRest === '90s' ? 'selected' : ''}>90s</option>
 </select>
 </div>
 </div>
@@ -3500,20 +3506,27 @@ ${opts.map(o => {
       const sets = setsInput ? parseInt(setsInput.value, 10) || 3 : 3;
       const reps = repsInput ? (parseInt(repsInput.value, 10) || repsInput.value || 8) : 8;
       const weightRaw = weightInput ? weightInput.value.trim() : 'Body';
-      const weight = !isNaN(parseFloat(weightRaw)) && isFinite(weightRaw) ? parseFloat(weightRaw) : (weightRaw || 'Body');
+      const weight = (typeof _parseNumericWeightOrBody === 'function')
+        ? _parseNumericWeightOrBody(weightRaw)
+        : ((!isNaN(parseFloat(weightRaw)) && isFinite(weightRaw)) ? parseFloat(weightRaw) : (weightRaw || 'Body'));
 
       const customId = `custom_${Date.now()}`;
-      const newExItem = {
-        id: customId,
-        name: name,
-        family: "functional",
-        targetWeight: weight,
-        targetReps: reps,
-        setsCount: sets,
-        rest: "60s",
-        cue: "Focus on strict form and controlled cadence.",
-        rationale: "Custom athlete entry added mid-workout."
-      };
+      const newExItem = (typeof createCustomExerciseObj === 'function')
+        ? { ...createCustomExerciseObj(customId, name, 'functional', weight, reps, '60s', '', ''), setsCount: sets }
+        : {
+            id: customId,
+            name: name,
+            family: "functional",
+            targetWeight: weight,
+            targetReps: reps,
+            setsCount: sets,
+            rest: "60s",
+            cue: "Focus on strict form and controlled cadence.",
+            rationale: "Custom athlete entry added mid-workout."
+          };
+      if (typeof saveCustomExercise === 'function') {
+        saveCustomExercise(newExItem);
+      }
 
       if (typeof swapModalMode !== 'undefined' && swapModalMode === 'swap' && activeWorkoutPlan[currentExIdx]) {
         activeWorkoutPlan[currentExIdx] = newExItem;
@@ -3588,8 +3601,9 @@ ${opts.map(o => {
       const repsIn = document.getElementById('editLoadReps') || document.getElementById('editLoadRepsInput');
 
       const rawWeight = weightIn ? weightIn.value.trim() : '';
-      const parsedNumWeight = parseFloat(rawWeight);
-      const targetWeight = (!isNaN(parsedNumWeight) && isFinite(rawWeight)) ? parsedNumWeight : (rawWeight || 'Body');
+      const targetWeight = (typeof _parseNumericWeightOrBody === 'function')
+        ? _parseNumericWeightOrBody(rawWeight)
+        : ((!isNaN(parseFloat(rawWeight)) && isFinite(rawWeight)) ? parseFloat(rawWeight) : (rawWeight || 'Body'));
 
       const rawReps = repsIn ? repsIn.value.trim() : '8';
       const parsedNumReps = parseInt(rawReps, 10);
@@ -3626,6 +3640,14 @@ ${opts.map(o => {
         activeWorkoutPlan[currentExIdx].targetReps = targetReps;
         saveActiveSessionToLocalStorage();
         renderCurrentExercise();
+      }
+
+      // 3b. Persist updated weight/reps on saved custom exercise if applicable
+      if (typeof getCustomExercises === 'function' && typeof saveCustomExercise === 'function') {
+        const customMatch = getCustomExercises().find(e => e.id === exId);
+        if (customMatch) {
+          saveCustomExercise({ ...customMatch, targetWeight, targetReps });
+        }
       }
 
       // 4. Fire POST to /api/prescription/override via pulseApiFetch + offline queue
@@ -3765,7 +3787,16 @@ ${opts.map(o => {
       btn.classList.add('done');
       btn.innerText = 'Logged';
 
-      const isBodyweight = (loggedW === 0) || !numTargetW || numTargetW <= 0 || /^(body|bw)/i.test(String(activeExObj?.targetWeight || ''));
+      const isBodyweight = (loggedW <= 0);
+      if (!isBodyweight && loggedW > 0 && activeExObj && (!numTargetW || numTargetW <= 0 || /^(body|bw)/i.test(String(activeExObj.targetWeight || '')))) {
+        activeExObj.targetWeight = loggedW;
+        if (typeof getCustomExercises === 'function' && typeof saveCustomExercise === 'function') {
+          const customMatch = getCustomExercises().find(e => e.id === exId);
+          if (customMatch) {
+            saveCustomExercise({ ...customMatch, targetWeight: loggedW });
+          }
+        }
+      }
       const belowWarmupThreshold = (numTargetW > 0) && !isBodyweight && (loggedW > 0) && (loggedW < 0.75 * numTargetW);
       const priorSameWeightKeys = [];
       if (belowWarmupThreshold && typeof sessionLoggedSets === 'object' && sessionLoggedSets) {

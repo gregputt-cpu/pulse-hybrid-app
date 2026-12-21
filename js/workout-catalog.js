@@ -383,18 +383,172 @@
     }
 
     // ==================== PERSONAL CUSTOM EXERCISES & PREFERENCES ====================
+    function _parseNumericWeightOrBody(rawWeight) {
+      if (typeof rawWeight === 'number' && Number.isFinite(rawWeight)) {
+        return rawWeight > 0 ? Math.round(rawWeight * 10) / 10 : 'Body';
+      }
+      const s = String(rawWeight ?? '').trim();
+      if (!s || /^(body(?:weight)?|bw)$/i.test(s)) return 'Body';
+      const stripped = s.replace(/\s*kg$/i, '').trim();
+      if (/^\d+(?:\.\d+)?$/.test(stripped)) {
+        const num = parseFloat(stripped);
+        if (Number.isFinite(num)) return num > 0 ? Math.round(num * 10) / 10 : 'Body';
+      }
+      return s;
+    }
+
+    function repairCorruptedPrescription(rx) {
+      if (!rx || typeof rx !== 'object') return { rx, repaired: false };
+      const parsedW = _parseNumericWeightOrBody(rx.weight);
+      const parsedLastW = _parseNumericWeightOrBody(rx.last_logged_weight);
+      const isBadW = (parsedW === 'Body') || (typeof parsedW === 'number' && parsedW <= 0);
+      if (isBadW && typeof parsedLastW === 'number' && parsedLastW > 0) {
+        const rawLastR = parseInt(rx.last_logged_reps, 10);
+        const lastR = (Number.isFinite(rawLastR) && rawLastR > 0) ? rawLastR : (parseInt(rx.reps, 10) || 8);
+        const nextW = rx.status === 'progressed' ? Math.round((parsedLastW + 2.5) * 10) / 10 : parsedLastW;
+        const calcE1 = Math.round(parsedLastW * (1 + lastR / 30) * 10) / 10;
+        const prevE1 = (typeof rx.e1rm === 'number' && Number.isFinite(rx.e1rm)) ? rx.e1rm : 0;
+        return {
+          repaired: true,
+          rx: {
+            ...rx,
+            weight: nextW,
+            reps: lastR,
+            last_logged_weight: parsedLastW,
+            last_logged_reps: lastR,
+            last_e1rm: calcE1,
+            e1rm: Math.max(prevE1, calcE1),
+            last_updated: new Date().toISOString()
+          }
+        };
+      }
+      return { rx, repaired: false };
+    }
+
+    function _getMergedRxMapForCatalog() {
+      let localMap = {};
+      try {
+        const raw = localStorage.getItem('pulse_strength_prescriptions');
+        if (raw) localMap = JSON.parse(raw) || {};
+      } catch (e) {}
+      const bakedMap = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.strength_prescriptions) || {};
+      return { ...bakedMap, ...localMap };
+    }
+
+    function normalizeCustomExerciseObj(exObj, rxMap = null) {
+      if (!exObj || typeof exObj !== 'object') return { ex: exObj, changed: false };
+      const nm = String(exObj.name || '').trim();
+      const isNonBarbell = /\b(dumbbell|db|kettlebell|kb|bodyweight|band)\b/i.test(nm);
+      const isBarbell = /\b(barbell|bb)\b/i.test(nm) && !isNonBarbell;
+      const isVerticalPush = /\b(overhead|ohp|military|shoulder\s*press|push\s*press|z-?press|arnold\s*press|strict\s*press)\b/i.test(nm);
+      const isHeavyCompound = /\b(press|squat|row|rdl|deadlift)\b/i.test(nm);
+
+      let changed = false;
+      const origFamily = exObj.family || 'horizontal_push';
+      let family = origFamily;
+      let cue = exObj.cue;
+      let rationale = exObj.rationale;
+
+      if (isVerticalPush && (!origFamily || origFamily === 'horizontal_push' || origFamily === 'functional')) {
+        family = 'vertical_push';
+        changed = true;
+        const oldDefaultCue = generateAutoCue(nm, origFamily);
+        if (!cue || cue === oldDefaultCue || cue === 'Focus on strict form and controlled cadence.') {
+          cue = generateAutoCue(nm, 'vertical_push');
+        }
+        const oldDefaultRat = generateAutoRationale(nm, origFamily);
+        if (!rationale || rationale === oldDefaultRat || rationale === 'Custom athlete entry added mid-workout.') {
+          rationale = generateAutoRationale(nm, 'vertical_push');
+        }
+      }
+
+      const gear = Array.isArray(exObj.requiredGear) ? [...exObj.requiredGear] : [];
+      if (isBarbell && !gear.includes('barbell')) {
+        gear.push('barbell');
+        changed = true;
+      }
+
+      let rest = exObj.rest || '60s';
+      if (isBarbell && isHeavyCompound && rest === '60s') {
+        rest = '90s';
+        changed = true;
+      }
+
+      const rawTargetW = exObj.targetWeight !== undefined ? exObj.targetWeight : 'Body';
+      let targetWeight = _parseNumericWeightOrBody(rawTargetW);
+      if (isBarbell && (targetWeight === 'Body' || (typeof targetWeight === 'number' && targetWeight <= 0))) {
+        const rx = rxMap && exObj.id ? rxMap[exObj.id] : null;
+        const rxW = rx ? _parseNumericWeightOrBody(rx.weight) : 'Body';
+        const rxLastW = rx ? _parseNumericWeightOrBody(rx.last_logged_weight) : 'Body';
+        if (typeof rxW === 'number' && rxW > 0) targetWeight = rxW;
+        else if (typeof rxLastW === 'number' && rxLastW > 0) targetWeight = rxLastW;
+        else targetWeight = isVerticalPush ? 40 : 20;
+      }
+      if (targetWeight !== rawTargetW) {
+        changed = true;
+      }
+
+      const rawTargetR = exObj.targetReps !== undefined ? exObj.targetReps : 10;
+      const parsedR = parseInt(rawTargetR, 10);
+      const targetReps = (Number.isFinite(parsedR) && parsedR > 0) ? parsedR : rawTargetR;
+
+      const normalized = {
+        ...exObj,
+        name: nm || 'Custom Exercise',
+        family,
+        targetWeight,
+        targetReps,
+        rest,
+        cue: cue || generateAutoCue(nm, family),
+        rationale: rationale || generateAutoRationale(nm, family),
+        requiredGear: gear,
+        getBaseWeight: () => targetWeight,
+        getBaseReps: () => targetReps
+      };
+      return { ex: normalized, changed };
+    }
+
     function getCustomExercises() {
+      let list = [];
+      let fromLocal = false;
       try {
         const raw = localStorage.getItem('pulse_custom_exercises');
         if (raw) {
-          const list = JSON.parse(raw);
-          if (Array.isArray(list)) return list;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            list = parsed;
+            fromLocal = true;
+          }
         }
       } catch(e) {}
-      if (window.BAKED_LIVE_STATE?.exercise_preferences?.custom_exercises && Array.isArray(window.BAKED_LIVE_STATE.exercise_preferences.custom_exercises)) {
-        return window.BAKED_LIVE_STATE.exercise_preferences.custom_exercises;
+      if (!fromLocal && window.BAKED_LIVE_STATE?.exercise_preferences?.custom_exercises && Array.isArray(window.BAKED_LIVE_STATE.exercise_preferences.custom_exercises)) {
+        list = window.BAKED_LIVE_STATE.exercise_preferences.custom_exercises;
       }
-      return [];
+      if (!list.length) return [];
+
+      const rxMap = _getMergedRxMapForCatalog();
+      let anyChanged = false;
+      const repaired = list.map((item) => {
+        const res = normalizeCustomExerciseObj(item, rxMap);
+        if (res.changed) anyChanged = true;
+        return res.ex;
+      });
+      if (anyChanged) {
+        const serializable = repaired.map(({ getBaseWeight, getBaseReps, ...rest }) => rest);
+        try {
+          localStorage.setItem('pulse_custom_exercises', JSON.stringify(serializable));
+        } catch (e) {}
+        if (typeof window !== 'undefined') {
+          if (!window.BAKED_LIVE_STATE) window.BAKED_LIVE_STATE = {};
+          if (!window.BAKED_LIVE_STATE.exercise_preferences) window.BAKED_LIVE_STATE.exercise_preferences = {};
+          window.BAKED_LIVE_STATE.exercise_preferences.custom_exercises = serializable;
+          if (!window._pulseCustomExRepairSynced) {
+            window._pulseCustomExRepairSynced = true;
+            syncExercisePreferencesToApi({ custom_exercises: serializable });
+          }
+        }
+      }
+      return repaired;
     }
 
     async function syncExercisePreferencesToApi(prefs) {
@@ -420,12 +574,15 @@
 
     function saveCustomExercise(exObj) {
       if (!exObj || !exObj.id) return;
-      const list = getCustomExercises();
-      const existingIdx = list.findIndex(e => e.id === exObj.id);
+      const rxMap = _getMergedRxMapForCatalog();
+      const { ex: normalized } = normalizeCustomExerciseObj(exObj, rxMap);
+      const { getBaseWeight, getBaseReps, ...serializable } = normalized;
+      const list = getCustomExercises().map(({ getBaseWeight: _gw, getBaseReps: _gr, ...rest }) => rest);
+      const existingIdx = list.findIndex(e => e.id === serializable.id);
       if (existingIdx >= 0) {
-        list[existingIdx] = exObj;
+        list[existingIdx] = serializable;
       } else {
-        list.push(exObj);
+        list.push(serializable);
       }
       try {
         localStorage.setItem('pulse_custom_exercises', JSON.stringify(list));
@@ -437,14 +594,12 @@
     }
 
     function createCustomExerciseObj(id, name, family, weight, reps, rest, cue, rationale) {
-      return {
+      const base = {
         id: id || ('custom_' + Date.now()),
         name: name || 'Custom Exercise',
         family: family || 'horizontal_push',
         targetWeight: weight !== undefined ? weight : 'Body',
         targetReps: reps !== undefined ? reps : 10,
-        getBaseWeight: () => weight !== undefined ? weight : 'Body',
-        getBaseReps: () => reps !== undefined ? reps : 10,
         setsCount: 3,
         rest: rest || '60s',
         cue: cue || generateAutoCue(name, family),
@@ -452,6 +607,13 @@
         goals: ["recomp", "work_capacity"],
         requiredGear: []
       };
+      return normalizeCustomExerciseObj(base, _getMergedRxMapForCatalog()).ex;
+    }
+
+    if (typeof window !== 'undefined') {
+      window._parseNumericWeightOrBody = _parseNumericWeightOrBody;
+      window.normalizeCustomExerciseObj = normalizeCustomExerciseObj;
+      window.repairCorruptedPrescription = repairCorruptedPrescription;
     }
 
     function getAllExercises() {

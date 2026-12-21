@@ -1026,8 +1026,25 @@ ${list.map((t, idx) => `
       } catch(e) {}
 
       const bakedMap = (window.BAKED_LIVE_STATE && window.BAKED_LIVE_STATE.strength_prescriptions) || {};
-      const localRx = rxMap[exId] || null;
-      const bakedRx = bakedMap[exId] || null;
+      let localRx = rxMap[exId] || null;
+      let bakedRx = bakedMap[exId] || null;
+      if (typeof repairCorruptedPrescription === 'function') {
+        if (localRx) {
+          const repLocal = repairCorruptedPrescription(localRx);
+          if (repLocal.repaired) {
+            localRx = repLocal.rx;
+            rxMap[exId] = localRx;
+            try { localStorage.setItem('pulse_strength_prescriptions', JSON.stringify(rxMap)); } catch (e) {}
+          }
+        }
+        if (bakedRx) {
+          const repBaked = repairCorruptedPrescription(bakedRx);
+          if (repBaked.repaired) {
+            bakedRx = repBaked.rx;
+            bakedMap[exId] = bakedRx;
+          }
+        }
+      }
       const parseTs = (obj) => {
         if (!obj) return 0;
         const rawTs = obj.last_updated || obj.updated_at || 0;
@@ -1041,8 +1058,13 @@ ${list.map((t, idx) => `
         rx = localRx || bakedRx || {};
       }
 
-      const weight = rx.weight ?? rx.last_logged_weight ?? (ex && typeof ex.getBaseWeight === 'function' ? ex.getBaseWeight() : (ex?.targetWeight ?? 'Body'));
+      let weight = rx.weight ?? rx.last_logged_weight ?? (ex && typeof ex.getBaseWeight === 'function' ? ex.getBaseWeight() : (ex?.targetWeight ?? 'Body'));
       const reps = rx.reps ?? rx.last_logged_reps ?? (ex && typeof ex.getBaseReps === 'function' ? ex.getBaseReps() : (ex?.targetReps ?? 8));
+      const isBarbellEx = Boolean(ex && Array.isArray(ex.requiredGear) && ex.requiredGear.includes('barbell'));
+      if (isBarbellEx && (weight === 'Body' || weight === 'body' || (typeof weight === 'number' && weight <= 0))) {
+        const baseW = (ex && typeof ex.getBaseWeight === 'function' ? ex.getBaseWeight() : ex?.targetWeight);
+        weight = (typeof baseW === 'number' && baseW > 0) ? baseW : 40;
+      }
 
       return {
         weight,

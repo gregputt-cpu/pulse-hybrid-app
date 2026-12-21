@@ -1796,11 +1796,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.41`), `index.html missing ./${s}?v=6.41`);
+        assert(indexHtml.includes(`./${s}?v=6.42`), `index.html missing ./${s}?v=6.42`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.41'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.41'), 'index.html boot splash must display v6.41');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.41'), 'index.html Settings modal must display v6.41');
+      assert(indexHtml.includes('./css/styles.css?v=6.42'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.42'), 'index.html boot splash must display v6.42');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.42'), 'index.html Settings modal must display v6.42');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1966,7 +1966,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.41-20261218');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.42-20261221');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1995,7 +1995,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.41-20261218');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.42-20261221');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -5724,6 +5724,84 @@ async function runAllTests() {
         app40.cleanupTimers();
       }
       console.log('PASS [56] v6.40 Red Overtime Timer (+MM:SS), Today Action/Coach/Vitals Sub-Tabs, Minimised Completed Workout & Boot Cleanup');
+    }
+
+    // [57] v6.42 Custom Barbell Overhead Press Repair & Weighted Progression Fix
+    {
+      const app42 = createAppHarness();
+      try {
+        // 1. Corrupted custom exercise & prescription auto-repair
+        app42.localStorage.setItem('pulse_custom_exercises', JSON.stringify([
+          {
+            id: 'custom_ohp_test',
+            name: 'Barbell Overhead Press',
+            family: 'horizontal_push',
+            targetWeight: 'Body',
+            targetReps: 8,
+            rest: '60s',
+            requiredGear: []
+          }
+        ]));
+        app42.localStorage.setItem('pulse_strength_prescriptions', JSON.stringify({
+          custom_ohp_test: {
+            weight: 'Body',
+            reps: 9,
+            status: 'progressed',
+            last_logged_weight: 40,
+            last_logged_reps: 8
+          }
+        }));
+        app42.ctx.window._pulseCustomExRepairSynced = false;
+
+        const customs = app42.ctx.getCustomExercises();
+        assert.strictEqual(customs.length, 1);
+        assert.strictEqual(customs[0].family, 'vertical_push', 'Overhead Press must normalize to vertical_push');
+        assert(customs[0].requiredGear.includes('barbell'), 'Barbell Overhead Press must include barbell requiredGear for plate calculator');
+        assert.strictEqual(customs[0].rest, '90s', 'Barbell Overhead Press default rest must upgrade from 60s to 90s');
+        assert.strictEqual(customs[0].targetWeight, 40, 'targetWeight must recover from last_logged_weight=40');
+
+        const repairedRx = app42.ctx.getPrescribedLoad('custom_ohp_test', customs[0]);
+        assert.strictEqual(repairedRx.weight, 42.5, `Expected progressed prescription 42.5kg, got ${repairedRx.weight}`);
+        assert.strictEqual(repairedRx.reps, 8, `Expected repaired reps 8 (not 9), got ${repairedRx.reps}`);
+
+        // 2. _parseNumericWeightOrBody handles "40kg" and "Body"
+        assert.strictEqual(app42.ctx._parseNumericWeightOrBody('40kg'), 40);
+        assert.strictEqual(app42.ctx._parseNumericWeightOrBody('42.5 kg'), 42.5);
+        assert.strictEqual(app42.ctx._parseNumericWeightOrBody('Body'), 'Body');
+        assert.strictEqual(app42.ctx._parseNumericWeightOrBody(''), 'Body');
+
+        // 3. Logging 40 x 8 even if targetWeight starts as 'Body' uses WEIGHTED progression (+2.5kg), NOT +1 rep
+        app42.eval(`
+          activeWorkoutPlan = [{
+            id: 'custom_ohp_log_test',
+            name: 'Barbell Overhead Press',
+            family: 'vertical_push',
+            targetWeight: 'Body',
+            targetReps: 8,
+            setsCount: 3,
+            rest: '90s',
+            requiredGear: ['barbell']
+          }];
+          currentExIdx = 0;
+          sessionLoggedSets = {};
+        `);
+        app42.document.getElementById('wIn_0_1').value = '40';
+        app42.document.getElementById('rIn_0_1').value = '8';
+        const btn = app42.document.createElement('button');
+        btn.closest = () => app42.document.createElement('div');
+        app42.ctx.logSet(btn, 1, 'custom_ohp_log_test', 'Body', 8);
+
+        const bannerMsg = app42.document.getElementById('autoregMessage').innerText;
+        assert(bannerMsg.includes('+2.5kg') && bannerMsg.includes('42.5kg'), `Expected +2.5kg -> 42.5kg message, got: ${bannerMsg}`);
+        assert.strictEqual(bannerMsg.includes('+1 rep'), false, `Weighted OHP must NEVER trigger +1 rep message: ${bannerMsg}`);
+        const savedRxMap = JSON.parse(app42.localStorage.getItem('pulse_strength_prescriptions'));
+        assert.strictEqual(savedRxMap.custom_ohp_log_test.weight, 42.5);
+        assert.strictEqual(savedRxMap.custom_ohp_log_test.reps, 8);
+      } finally {
+        app42.localStorage.clear();
+        app42.cleanupTimers();
+      }
+      console.log('PASS [57] v6.42 Custom Barbell Overhead Press Repair & Weighted Progression Fix');
     }
   } finally {
     app.cleanupTimers();

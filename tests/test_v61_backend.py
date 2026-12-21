@@ -2137,6 +2137,58 @@ def test_6_routes_analytics_and_idempotency() -> None:
     assert wow.get("sleep_score", {}).get("current") is not None and wow.get("sleep_score", {}).get("previous") is not None
     assert wow.get("morning_bb", {}).get("current") is not None and wow.get("morning_bb", {}).get("previous") is not None
 
+    # v6.42: Custom Barbell Overhead Press & bodyweight-misclassified prescription auto-repair
+    repair_state = {
+        "exercise_preferences": {
+            "custom_exercises": [
+                {
+                    "id": "custom_ohp_1",
+                    "name": "Barbell Overhead Press",
+                    "family": "horizontal_push",
+                    "targetWeight": "Body",
+                    "targetReps": 8,
+                    "rest": "60s",
+                    "requiredGear": [],
+                },
+                {
+                    "id": "custom_ohp_2",
+                    "name": "Strict Barbell Shoulder Press",
+                    "family": "functional",
+                    "targetWeight": "40kg",
+                    "targetReps": 8,
+                    "rest": "60s",
+                    "requiredGear": [],
+                },
+            ]
+        },
+        "strength_prescriptions": {
+            "custom_ohp_1": {
+                "weight": "Body",
+                "reps": 9,
+                "status": "progressed",
+                "last_logged_weight": 40,
+                "last_logged_reps": 8,
+            }
+        },
+    }
+    assert main._normalize_custom_exercises_and_prescriptions(repair_state) is True
+    rep_ex1 = repair_state["exercise_preferences"]["custom_exercises"][0]
+    assert rep_ex1["family"] == "vertical_push"
+    assert "barbell" in rep_ex1["requiredGear"]
+    assert rep_ex1["rest"] == "90s"
+    assert rep_ex1["targetWeight"] == 42.5
+    rep_rx1 = repair_state["strength_prescriptions"]["custom_ohp_1"]
+    assert rep_rx1["weight"] == 42.5
+    assert rep_rx1["reps"] == 8
+    assert rep_rx1["e1rm"] == 50.7
+
+    rep_ex2 = repair_state["exercise_preferences"]["custom_exercises"][1]
+    assert rep_ex2["family"] == "vertical_push"
+    assert "barbell" in rep_ex2["requiredGear"]
+    assert rep_ex2["targetWeight"] == 40
+    # Idempotent on second pass
+    assert main._normalize_custom_exercises_and_prescriptions(repair_state) is False
+
     print("PASS [6] Routes, Analytics & Scoped Idempotency")
 
 

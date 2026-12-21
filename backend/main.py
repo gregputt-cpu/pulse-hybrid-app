@@ -179,6 +179,14 @@ def maybe_trigger_wake_sync(min_interval_sec: int = _WAKE_SYNC_MIN_INTERVAL_SEC,
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    try:
+        with state_store.state_lock(LIVE_STATE_PATH):
+            st = load_live_state(raise_on_corrupt=False)
+            if isinstance(st, dict) and _normalize_custom_exercises_and_prescriptions(st):
+                save_live_state(st)
+                logger.info("[Startup] Repaired custom barbell/OHP exercises and prescriptions in live_state.")
+    except Exception as exc:
+        logger.warning(f"[Startup] Custom exercise normalization notice: {exc}")
     if _is_sleep_friendly_mode():
         logger.info(
             "[Scheduler] Sleep-friendly mode active (5m idle BackgroundScheduler disabled "
@@ -2533,6 +2541,106 @@ def override_prescription(payload: PrescriptionOverridePayload):
     return {"success": True, "exercise_id": payload.exercise_id, "prescription": item}
 
 
+def _parse_weight_or_body_py(raw_val: Any) -> Any:
+    if raw_val is None or isinstance(raw_val, bool):
+        return "Body"
+    if isinstance(raw_val, (int, float)):
+        f = float(raw_val)
+        if math.isfinite(f) and f > 0:
+            return round(f, 1)
+        return "Body"
+    s = str(raw_val).strip()
+    if not s or re.match(r"^(body(?:weight)?|bw)$", s, flags=re.IGNORECASE):
+        return "Body"
+    stripped = re.sub(r"\s*kg$", "", s, flags=re.IGNORECASE).strip()
+    if re.match(r"^\d+(?:\.\d+)?$", stripped):
+        f = float(stripped)
+        if math.isfinite(f):
+            return round(f, 1) if f > 0 else "Body"
+    return s
+
+
+def _normalize_custom_exercises_and_prescriptions(state: Dict[str, Any]) -> bool:
+    """Repair corrupted barbell/overhead-press custom exercises and bodyweight-misclassified prescriptions."""
+    if not isinstance(state, dict):
+        return False
+    changed = False
+    rx_map = state.get("strength_prescriptions")
+    if not isinstance(rx_map, dict):
+        rx_map = {}
+
+    # 1. Repair prescriptions misclassified as 'Body' when last_logged_weight > 0
+    for ex_id, rx in list(rx_map.items()):
+        if not isinstance(rx, dict):
+            continue
+        parsed_w = _parse_weight_or_body_py(rx.get("weight"))
+        parsed_last_w = _parse_weight_or_body_py(rx.get("last_logged_weight"))
+        is_bad_w = (parsed_w == "Body") or (isinstance(parsed_w, (int, float)) and parsed_w <= 0)
+        if is_bad_w and isinstance(parsed_last_w, (int, float)) and parsed_last_w > 0:
+            raw_last_r = _coerce_int_reps(rx.get("last_logged_reps"))
+            last_r = raw_last_r if (raw_last_r is not None and raw_last_r > 0) else (_coerce_int_reps(rx.get("reps")) or 8)
+            next_w = round(float(parsed_last_w) + 2.5, 1) if rx.get("status") == "progressed" else round(float(parsed_last_w), 1)
+            calc_e1 = round(float(parsed_last_w) * (1.0 + last_r / 30.0), 1)
+            prev_e1_raw = rx.get("e1rm")
+            prev_e1 = float(prev_e1_raw) if isinstance(prev_e1_raw, (int, float)) and not isinstance(prev_e1_raw, bool) else 0.0
+            rx["weight"] = next_w
+            rx["reps"] = last_r
+            rx["last_logged_weight"] = round(float(parsed_last_w), 1)
+            rx["last_logged_reps"] = last_r
+            rx["last_e1rm"] = calc_e1
+            rx["e1rm"] = max(prev_e1, calc_e1)
+            rx["last_updated"] = uk_now().isoformat()
+            changed = True
+
+    # 2. Repair custom barbell / overhead press exercises
+    prefs = state.get("exercise_preferences")
+    customs = prefs.get("custom_exercises") if isinstance(prefs, dict) else None
+    if isinstance(customs, list):
+        for ex in customs:
+            if not isinstance(ex, dict):
+                continue
+            nm = str(ex.get("name") or "").strip()
+            is_non_bb = bool(re.search(r"\b(dumbbell|db|kettlebell|kb|bodyweight|band)\b", nm, flags=re.IGNORECASE))
+            is_bb = bool(re.search(r"\b(barbell|bb)\b", nm, flags=re.IGNORECASE)) and not is_non_bb
+            is_vpush = bool(re.search(r"\b(overhead|ohp|military|shoulder\s*press|push\s*press|z-?press|arnold\s*press|strict\s*press)\b", nm, flags=re.IGNORECASE))
+            is_heavy = bool(re.search(r"\b(press|squat|row|rdl|deadlift)\b", nm, flags=re.IGNORECASE))
+
+            if is_vpush and str(ex.get("family") or "").strip() in ("", "horizontal_push", "functional"):
+                ex["family"] = "vertical_push"
+                changed = True
+
+            gear = ex.get("requiredGear")
+            if not isinstance(gear, list):
+                gear = []
+                ex["requiredGear"] = gear
+            if is_bb and "barbell" not in gear:
+                gear.append("barbell")
+                changed = True
+
+            if is_bb and is_heavy and str(ex.get("rest") or "60s").strip() == "60s":
+                ex["rest"] = "90s"
+                changed = True
+
+            raw_tw = ex.get("targetWeight", "Body")
+            parsed_tw = _parse_weight_or_body_py(raw_tw)
+            if is_bb and (parsed_tw == "Body" or (isinstance(parsed_tw, (int, float)) and parsed_tw <= 0)):
+                ex_id = ex.get("id")
+                rx = rx_map.get(ex_id) if ex_id else None
+                rx_w = _parse_weight_or_body_py(rx.get("weight")) if isinstance(rx, dict) else "Body"
+                rx_last_w = _parse_weight_or_body_py(rx.get("last_logged_weight")) if isinstance(rx, dict) else "Body"
+                if isinstance(rx_w, (int, float)) and rx_w > 0:
+                    parsed_tw = rx_w
+                elif isinstance(rx_last_w, (int, float)) and rx_last_w > 0:
+                    parsed_tw = rx_last_w
+                else:
+                    parsed_tw = 40.0 if is_vpush else 20.0
+            if parsed_tw != raw_tw:
+                ex["targetWeight"] = int(parsed_tw) if isinstance(parsed_tw, float) and parsed_tw.is_integer() else parsed_tw
+                changed = True
+
+    return changed
+
+
 @app.post("/api/preferences/exercises")
 def update_exercise_preferences(payload: ExercisePreferencesPayload):
     _reject_non_finite_json(payload.custom_exercises, "custom_exercises")
@@ -2547,6 +2655,7 @@ def update_exercise_preferences(payload: ExercisePreferencesPayload):
             prefs["permanent_swaps"] = payload.permanent_swaps
         if payload.hidden_exercises is not None:
             prefs["hidden_exercises"] = payload.hidden_exercises
+        _normalize_custom_exercises_and_prescriptions(state)
         save_live_state(state)
     return {"success": True, "exercise_preferences": state["exercise_preferences"]}
 
