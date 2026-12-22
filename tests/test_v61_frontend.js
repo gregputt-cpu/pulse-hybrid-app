@@ -1796,11 +1796,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.42`), `index.html missing ./${s}?v=6.42`);
+        assert(indexHtml.includes(`./${s}?v=6.43`), `index.html missing ./${s}?v=6.43`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.42'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.42'), 'index.html boot splash must display v6.42');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.42'), 'index.html Settings modal must display v6.42');
+      assert(indexHtml.includes('./css/styles.css?v=6.43'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.43'), 'index.html boot splash must display v6.43');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.43'), 'index.html Settings modal must display v6.43');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1966,7 +1966,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.42-20261221');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.43-20261222');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1995,7 +1995,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.42-20261221');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.43-20261222');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -5802,6 +5802,83 @@ async function runAllTests() {
         app42.cleanupTimers();
       }
       console.log('PASS [57] v6.42 Custom Barbell Overhead Press Repair & Weighted Progression Fix');
+    }
+
+    // [58] v6.43 Equipment-Aware Tomorrow Forecast, Archetype Filtering & Custom Gear Sync
+    {
+      const app43 = createAppHarness();
+      try {
+        app43.localStorage.clear();
+        const nowIso = new Date().toISOString();
+        app43.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+        app43.eval(`
+          athleteInjuries = normalizeAthleteInjuries({});
+          window._userManualArchetype = false;
+          currentPreset = 'custom';
+          gearConfig = {
+            barbell: { active: true },
+            bench: { active: true },
+            pullupbar: { active: false },
+            landmine: { active: false },
+            dipbar: { active: false },
+            db: { active: false, weight: '2×22.5kg' },
+            kb: { active: false, weight: '20kg' },
+            slamball: { active: false, weight: '10kg' },
+            sandbag: { active: false, weight: '15kg' },
+            ropes: { active: false },
+            speedrope: { active: false },
+            lowceiling: { active: true }
+          };
+          recentActivitiesData = [
+            { id: 'g_walk_skip', name: 'Cardio', subTitle: 'Elmbridge Walking + Jump Rope', calories: 297, durationMin: 35, rawDate: ${JSON.stringify(nowIso)}, isToday: true, source: 'garmin_oauth' }
+          ];
+          window.BAKED_LIVE_STATE = window.BAKED_LIVE_STATE || {};
+          window.BAKED_LIVE_STATE.session_history = [];
+          window.BAKED_LIVE_STATE.garmin = { sleep_score: 85, training_readiness: 85, body_battery: 80, resting_hr: 50, steps: 6000 };
+          window.tomorrowSleepScenario = 'good';
+        `);
+
+        // 1. Good sleep + lower fatigued -> Option A Upper-Body Barbell, zero KB/DB/Slam Ball/Speed Rope
+        const completedLower = { title: 'Elmbridge Walking + Jump Rope', calories: 297, sessionCount: 1, isLightOrNonStrength: true, isStrength: false };
+        const recGood43 = app43.ctx.generateTomorrowRecommendation(completedLower, 'good');
+        assert.strictEqual(recGood43.presetKey, 'option_a', `Expected option_a for barbell+bench custom gear, got ${recGood43.presetKey}`);
+        assert.strictEqual(recGood43.equipment, 'Barbell, Squat Rack & Flat Bench', `Unexpected equipment label: ${recGood43.equipment}`);
+        const goodBlob = `${recGood43.title} ${recGood43.subtitle} ${recGood43.equipment} ${recGood43.blueprint.map(b => b.name).join(' | ')}`;
+        assert.strictEqual(/kettlebell|dumbbell|slam ball|speed rope/i.test(goodBlob), false, `Good forecast leaked unchecked gear: ${goodBlob}`);
+
+        // 2. Moderate sleep under same barbell+bench custom gear -> Barbell (NOT option_kb / KB / DB)
+        const recMod43 = app43.ctx.generateTomorrowRecommendation(completedLower, 'moderate');
+        assert.strictEqual(recMod43.presetKey, 'option_a', `Expected option_a on moderate sleep for barbell+bench custom gear, got ${recMod43.presetKey}`);
+        const modBlob = `${recMod43.title} ${recMod43.subtitle} ${recMod43.equipment} ${recMod43.blueprint.map(b => b.name).join(' | ')}`;
+        assert.strictEqual(/kettlebell|dumbbell|slam ball|speed rope/i.test(modBlob), false, `Moderate forecast leaked unchecked gear: ${modBlob}`);
+
+        // 3. loadDailyArchetype('option_a') and ('option_b') must exclude unchecked gear
+        app43.ctx.loadDailyArchetype('option_a');
+        const planA = app43.eval('activeWorkoutPlan');
+        const idsA = planA.map(e => e.id);
+        assert.strictEqual(idsA.includes('pull_ups'), false, `option_a must exclude pull_ups when pullupbar unchecked: ${idsA.join(',')}`);
+        assert.strictEqual(idsA.includes('landmine_press'), false, `option_a must exclude landmine_press when landmine unchecked: ${idsA.join(',')}`);
+        assert.strictEqual(idsA.some(id => /^(kb_|db_)/.test(id)), false, `option_a must exclude KB/DB: ${idsA.join(',')}`);
+
+        app43.ctx.loadDailyArchetype('option_b');
+        const planB = app43.eval('activeWorkoutPlan');
+        const idsB = planB.map(e => e.id);
+        for (const forbidden of ['speed_rope_intervals', 'kb_swings', 'db_press', 'for_time_kb_chipper', 'emom_hybrid_10', 'amrap_hybrid_10']) {
+          assert.strictEqual(idsB.includes(forbidden), false, `option_b must exclude ${forbidden} when unchecked: ${idsB.join(',')}`);
+        }
+
+        // 4. toggleGear() & closeEquipmentModal() clear stale pulse_tomorrow_gear and refresh forecast
+        assert.strictEqual(app43.localStorage.getItem('pulse_tomorrow_gear'), 'kb_heavy');
+        app43.ctx.toggleGear('dipbar');
+        assert.strictEqual(app43.localStorage.getItem('pulse_tomorrow_gear'), 'gym', 'toggleGear must clear stale kb_heavy when barbell active and kb inactive');
+        app43.ctx.closeEquipmentModal();
+        const forecastHtml = app43.document.getElementById('tomorrowForecastSlot') ? app43.document.getElementById('tomorrowForecastSlot').innerHTML : '';
+        assert.strictEqual(/Kettlebells \(24/i.test(forecastHtml), false, 'Closed modal refresh must not render stale KB forecast');
+      } finally {
+        app43.localStorage.clear();
+        app43.cleanupTimers();
+      }
+      console.log('PASS [58] v6.43 Equipment-Aware Tomorrow Forecast, Archetype Filtering & Custom Gear Sync');
     }
   } finally {
     app.cleanupTimers();

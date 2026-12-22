@@ -95,6 +95,76 @@
       return true;
     }
 
+    const _KB_CENTRIC_HYBRID_IDS = new Set([
+      'for_time_kb_chipper',
+      'emom_hybrid_10',
+      'amrap_hybrid_10'
+    ]);
+
+    function _isExerciseGearCompatible(ex, gCfg, archetypeKey = '') {
+      if (!ex) return false;
+      if (!_hasRequiredGearForExercise(ex, gCfg)) return false;
+      if (gCfg && typeof gCfg === 'object' && archetypeKey !== 'option_kb' && gCfg.kb && !gCfg.kb.active) {
+        if (_KB_CENTRIC_HYBRID_IDS.has(ex.id)) return false;
+      }
+      return true;
+    }
+
+    function _filterAndSwapForEquipment(candidateObjs, gCfg, allExercises, injuries, swapOpts, archetypeKey = '') {
+      if (!Array.isArray(candidateObjs) || !gCfg || typeof gCfg !== 'object') {
+        return Array.isArray(candidateObjs) ? candidateObjs : [];
+      }
+      const catalog = Array.isArray(allExercises) ? allExercises : [];
+      const inj = injuries || (typeof athleteInjuries !== 'undefined' ? athleteInjuries : {});
+      const prefGear = (swapOpts && swapOpts.preferredGear) ? String(swapOpts.preferredGear) : null;
+      const usedIds = new Set();
+      candidateObjs.forEach((ex) => {
+        if (ex && ex.id && _isExerciseGearCompatible(ex, gCfg, archetypeKey)) {
+          usedIds.add(ex.id);
+        }
+      });
+
+      const pickGearReplacement = (origEx) => {
+        const origFam = origEx && origEx.family ? origEx.family : '';
+        const isEligible = (cand) => {
+          if (!cand || !cand.id || usedIds.has(cand.id)) return false;
+          if (cand.format === 'kb_flow') return false;
+          if (!_isExerciseGearCompatible(cand, gCfg, archetypeKey)) return false;
+          if (isExerciseContraindicated(cand, inj)) return false;
+          return true;
+        };
+        const hasPref = (cand) => Boolean(prefGear && Array.isArray(cand.requiredGear) && cand.requiredGear.includes(prefGear));
+        const isBwOrMob = (cand) => (
+          cand.family === 'core' ||
+          cand.family === 'cardio' ||
+          cand.family === 'mobility' ||
+          !Array.isArray(cand.requiredGear) ||
+          cand.requiredGear.length === 0
+        );
+        return catalog.find(c => isEligible(c) && hasPref(c) && origFam && c.family === origFam)
+          || catalog.find(c => isEligible(c) && origFam && c.family === origFam)
+          || catalog.find(c => isEligible(c) && hasPref(c))
+          || catalog.find(c => isEligible(c) && isBwOrMob(c))
+          || catalog.find(c => isEligible(c))
+          || null;
+      };
+
+      const out = [];
+      for (const ex of candidateObjs) {
+        if (!ex || !ex.id) continue;
+        if (_isExerciseGearCompatible(ex, gCfg, archetypeKey)) {
+          out.push(ex);
+          continue;
+        }
+        const replacement = pickGearReplacement(ex);
+        if (replacement) {
+          usedIds.add(replacement.id);
+          out.push({ ...replacement });
+        }
+      }
+      return out;
+    }
+
     function _doesDomainRestrictExercise(exId, domain, inj, isKbFlow) {
       const kbFlowJoints = isKbFlow ? KB_FLOW_CONTRAINDICATIONS[exId] : null;
       if (isKbFlow) {
@@ -407,6 +477,7 @@
         const g = (typeof gearConfig !== 'undefined' && gearConfig) ? gearConfig : {};
         const parts = [];
         if (g.barbell && g.barbell.active) parts.push('20kg Bar & Rack');
+        if (g.bench && g.bench.active) parts.push('Flat Bench');
         if (g.pullupbar && g.pullupbar.active) parts.push('Pull-Up Bar');
         if (g.landmine && g.landmine.active) parts.push('Landmine');
         if (g.dipbar && g.dipbar.active) parts.push('Dip Station');
@@ -614,7 +685,8 @@
         }
       } else {
         const candidateObjs = preferredIds.map((fid) => resolveExObj(fid));
-        plannedObjs = applyJointSafeSwaps(candidateObjs, targetCount, athleteInjuries, gCfg, swapOpts);
+        const gearFilteredObjs = _filterAndSwapForEquipment(candidateObjs, gCfg, allExercises, athleteInjuries, swapOpts, currentArchetypeKey);
+        plannedObjs = applyJointSafeSwaps(gearFilteredObjs, targetCount, athleteInjuries, gCfg, swapOpts);
       }
 
       if (currentArchetypeKey === 'option_a') {
@@ -1732,6 +1804,18 @@ ${list.map((t, idx) => `
       beep(650, 0.05);
 
       currentPreset = 'custom';
+      const hasBarbell = Boolean(gearConfig.barbell && gearConfig.barbell.active);
+      const hasKb = Boolean(gearConfig.kb && gearConfig.kb.active);
+      if (gearKey === 'kb' && !hasKb) {
+        if (typeof window !== 'undefined') {
+          window._userManualArchetype = false;
+          window._userManualKbSubMode = false;
+        }
+        if (typeof currentArchetypeKey !== 'undefined' && currentArchetypeKey === 'option_kb') {
+          currentArchetypeKey = hasBarbell ? 'option_a' : 'option_b';
+        }
+      }
+      try { localStorage.setItem('pulse_tomorrow_gear', (!hasBarbell && hasKb) ? 'kb_heavy' : (hasBarbell ? 'gym' : 'custom')); } catch(e) {}
       document.querySelectorAll('.btn-preset').forEach(b => b.classList.remove('active'));
       const customBtn = document.getElementById('presetCustom');
       if (customBtn) customBtn.classList.add('active');
@@ -1763,6 +1847,13 @@ ${list.map((t, idx) => `
         return;
       }
       currentPreset = presetKey;
+      if (typeof window !== 'undefined') {
+        window._userManualArchetype = false;
+        window._userManualKbSubMode = false;
+      }
+      if (presetKey === 'gym' && typeof currentArchetypeKey !== 'undefined' && currentArchetypeKey === 'option_kb') {
+        currentArchetypeKey = 'option_a';
+      }
       const isFromBoot = Boolean(opts && opts.fromBoot);
       const prevKbWeight = (typeof gearConfig !== 'undefined' && gearConfig.kb && gearConfig.kb.weight) ? gearConfig.kb.weight : null;
       document.querySelectorAll('.btn-preset').forEach(b => b.classList.remove('active'));
@@ -1862,6 +1953,7 @@ ${list.map((t, idx) => `
       const modal = document.getElementById('equipmentModal');
       if (modal) modal.classList.remove('open');
       updateEquipmentTriggerSummary();
+      if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
       beep(620, 0.04);
     }
 
@@ -1897,6 +1989,10 @@ ${list.map((t, idx) => `
 
       const hasBarbell = gearConfig.barbell && gearConfig.barbell.active;
       const hasKb = gearConfig.kb && gearConfig.kb.active;
+      if (typeof window !== 'undefined') {
+        window._userManualArchetype = false;
+        window._userManualKbSubMode = false;
+      }
       const mappedTodayGear = hasBarbell ? 'gym' : (hasKb ? 'kb' : 'bodyweight');
       try { localStorage.setItem('pulse_today_gear', mappedTodayGear); } catch(e) {}
 
@@ -1909,12 +2005,11 @@ ${list.map((t, idx) => `
         loadDailyArchetype('option_kb');
         showToast(`✓ Generated Heavy Kettlebell Strength workout (${(gearConfig.kb && gearConfig.kb.weight) || '20kg'})!`);
       } else {
-        if (!hasBarbell && hasKb) {
-          try { localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy'); } catch(e) {}
-        } else if (hasBarbell) {
-          try { localStorage.setItem('pulse_tomorrow_gear', 'gym'); } catch(e) {}
-        }
+        try {
+          localStorage.setItem('pulse_tomorrow_gear', (!hasBarbell && hasKb) ? 'kb_heavy' : (hasBarbell ? 'gym' : 'custom'));
+        } catch(e) {}
         currentPreset = 'custom';
+        currentArchetypeKey = hasBarbell ? 'option_a' : 'option_b';
         generateWorkoutFromGearAndGoal();
         showToast(`✓ Generated Custom ${focus.toUpperCase()} workout based on selected equipment!`);
       }
@@ -2626,6 +2721,48 @@ function generateWorkoutFromGearAndGoal() {
       };
     }
 
+    function _getActiveEquipmentFlags(gCfg, tomorrowGear = null) {
+      const g = (gCfg && typeof gCfg === 'object') ? gCfg : {};
+      const hasBarbell = Boolean(g.barbell && g.barbell.active);
+      const hasBench = Boolean(g.bench && g.bench.active);
+      const hasPullup = Boolean(g.pullupbar && g.pullupbar.active);
+      const hasLandmine = Boolean(g.landmine && g.landmine.active);
+      const hasDipbar = Boolean(g.dipbar && g.dipbar.active);
+      const hasDb = Boolean(g.db && g.db.active);
+      const presetName = (typeof currentPreset !== 'undefined' && currentPreset) ? String(currentPreset) : 'gym';
+      const hasKb = Boolean((g.kb && g.kb.active) || (presetName !== 'custom' && tomorrowGear === 'kb_heavy'));
+      const hasSlamball = Boolean(g.slamball && g.slamball.active);
+      const hasSandbag = Boolean(g.sandbag && g.sandbag.active);
+      const hasRopes = Boolean(g.ropes && g.ropes.active);
+      const hasSpeedrope = Boolean(g.speedrope && g.speedrope.active);
+      const lowCeiling = Boolean(g.lowceiling && g.lowceiling.active);
+      return {
+        hasBarbell,
+        hasBench,
+        hasPullup,
+        hasLandmine,
+        hasDipbar,
+        hasDb,
+        hasKb,
+        hasSlamball,
+        hasSandbag,
+        hasRopes,
+        hasSpeedrope,
+        lowCeiling
+      };
+    }
+
+    function _formatBarbellEquipmentLabel(eq) {
+      const parts = [];
+      if (eq && eq.hasBarbell) parts.push('Barbell', 'Squat Rack');
+      if (eq && eq.hasBench) parts.push('Flat Bench');
+      if (eq && eq.hasPullup) parts.push('Pull-Up Bar');
+      if (eq && eq.hasLandmine) parts.push('Landmine');
+      if (parts.length === 0) return 'Bodyweight';
+      if (parts.length === 1) return parts[0];
+      return `${parts.slice(0, -1).join(', ')} & ${parts[parts.length - 1]}`;
+    }
+
     function generateTomorrowRecommendation(completedToday, scenarioOverride = null) {
       const acts = Array.isArray(recentActivitiesData) ? recentActivitiesData.filter(Boolean) : [];
       const scen = scenarioOverride || window.tomorrowSleepScenario || 'good';
@@ -2757,7 +2894,15 @@ function generateWorkoutFromGearAndGoal() {
 
       let tomorrowGear = null;
       try { tomorrowGear = localStorage.getItem('pulse_tomorrow_gear'); } catch(e) {}
+      const eq = _getActiveEquipmentFlags(typeof gearConfig !== 'undefined' ? gearConfig : null, tomorrowGear);
+      const bbEquipLabel = _formatBarbellEquipmentLabel(eq);
       const kbW = escapeHtml((typeof gearConfig !== 'undefined' && gearConfig && gearConfig.kb && gearConfig.kb.weight) || '24kg');
+      const dbW = escapeHtml((typeof gearConfig !== 'undefined' && gearConfig && gearConfig.db && gearConfig.db.weight) || '2×22.5kg');
+      const sbW = escapeHtml((typeof gearConfig !== 'undefined' && gearConfig && gearConfig.slamball && gearConfig.slamball.weight) || '10kg');
+      const pressName = eq.hasBench ? 'Barbell Flat Bench Press' : 'Barbell Floor Press';
+      const pressCue = eq.hasBench
+        ? 'Shoulder blades retracted on bench, leg drive, touch lower sternum.'
+        : 'Pause triceps softly on floor to eliminate bounce; explosive concentric press.';
 
       const rxSquat = (typeof getPrescribedLoad === 'function') ? getPrescribedLoad('barbell_squat', getAllExercises().find(e => e.id === 'barbell_squat')) : { weight: 100, reps: 8 };
       const rxBench = (typeof getPrescribedLoad === 'function') ? getPrescribedLoad('barbell_bench_press', getAllExercises().find(e => e.id === 'barbell_bench_press')) : { weight: 65, reps: 8 };
@@ -2810,11 +2955,23 @@ function generateWorkoutFromGearAndGoal() {
                 title: 'Option C: Extended 30-Min Zone 2 Walk & Core Stability',
                 desc: 'If you feel better than expected, add 10 minutes of Zone 2 walking and gentle hip/thoracic mobility while letting systemic fatigue and upper push/pull finish remodeling.'
               }
-            : {
-                presetKey: 'option_kb',
-                title: 'Option KB: Light Kettlebell Technique (2 Sets Only)',
-                desc: 'If you wake up feeling better than expected, perform 2 light sets of KB Strict Press & Rows at 3–4 RIR.'
-              }
+            : (eq.hasKb
+                ? {
+                    presetKey: 'option_kb',
+                    title: 'Option KB: Light Kettlebell Technique (2 Sets Only)',
+                    desc: 'If you wake up feeling better than expected, perform 2 light sets of KB Strict Press & Rows at 3–4 RIR.'
+                  }
+                : (eq.hasBarbell
+                    ? {
+                        presetKey: 'option_a',
+                        title: 'Option A: Light Barbell Technique (2 Sets Only)',
+                        desc: 'If you wake up feeling better than expected, perform 2 light sets of Barbell Press & Rows at 3–4 RIR.'
+                      }
+                    : {
+                        presetKey: 'option_c',
+                        title: 'Option C: Extended 30-Min Zone 2 Walk & Core Stability',
+                        desc: 'If you feel better than expected, add 10 minutes of Zone 2 walking and controlled bodyweight core work.'
+                      }))
         };
       }
 
@@ -2907,101 +3064,330 @@ function generateWorkoutFromGearAndGoal() {
               { name: '90/90 Hip Capsule & Hamstring Flossing', prescription: '2 × 10 reps/side', cue: 'Slow controlled hip transitions with tall spine.' },
               { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold', cue: 'Lumbar flat to floor, slow 4-second exhales.' }
             ],
-            alternative: {
-              presetKey: 'option_kb',
-              title: `Option KB: Light Lower-Body & Core Technique (No Overhead Press / Rows)`,
-              desc: `If waking up well recovered, perform 2–3 crisp sets of ${kbW} Goblet Squat and Suitcase Carry with zero overhead pressing or heavy rows.`
-            }
+            alternative: eq.hasKb
+              ? {
+                  presetKey: 'option_kb',
+                  title: `Option KB: Light Lower-Body & Core Technique (No Overhead Press / Rows)`,
+                  desc: `If waking up well recovered, perform 2–3 crisp sets of ${kbW} Goblet Squat and Suitcase Carry with zero overhead pressing or heavy rows.`
+                }
+              : (eq.hasBarbell
+                  ? {
+                      presetKey: 'option_a',
+                      title: 'Option A: Light Lower-Body Barbell & Core (No Pressing / Rows)',
+                      desc: 'If waking up well recovered, perform 2–3 crisp sets of light Barbell Squat and Deadbug Core with zero pressing or heavy rows.'
+                    }
+                  : {
+                      presetKey: 'option_c',
+                      title: 'Option C: Extended 35-Min Zone 2 Walk & Core',
+                      desc: 'If waking up well recovered, add 10 minutes of brisk Zone 2 walking and gentle hip mobility.'
+                    })
           };
         }
 
         if (upperFatigued && !lowerFatigued) {
+          if (eq.hasKb && (!eq.hasBarbell || tomorrowGear === 'kb_heavy')) {
+            return {
+              presetKey: 'option_kb',
+              title: 'Option KB: 28-Min Lower-Body & Core Kettlebell Focus (Upper Spared)',
+              subtitle: 'Goblet Squats, Controlled RDLs, Reverse Lunges & Core Bracing (Zero Pressing/Rows)',
+              durationMin: 28,
+              calories: 270,
+              estMorningBattery: estModBattery,
+              estReadiness: estModReadiness,
+              fatigueImpact: 'Upper Spared • Moderate CNS',
+              equipment: `Single Heavy Kettlebell (${kbW})`,
+              badge: 'MODERATE SLEEP (65–79) • UPPER SPARED',
+              summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}) and upper-body fatigue from ${todaySessionDesc}, tomorrow shifts all ${kbW} tension into fresh lower-body and core patterns with zero pressing or rowing.`,
+              reasoning: [
+                {
+                  title: 'Upper Push/Pull Protection',
+                  desc: `Chest, deltoids, triceps, and lats are actively remodeling after ${todaySessionDesc}; all overhead pressing and rowing is omitted tomorrow.`
+                },
+                {
+                  title: 'Fresh Lower-Body Stimulus',
+                  desc: `Quads, glutes, and hamstrings have clear recovery bandwidth for controlled ${kbW} Goblet Squats, RDLs, and Reverse Lunges to protect ${leanMassStr}.`
+                },
+                {
+                  title: 'Controlled Heart Rate Zone',
+                  desc: `75-second rest intervals hold heart rate in the 110–125 bpm strength range without adding systemic glycolytic stress.`
+                },
+                {
+                  title: 'Deficit Runway Alignment',
+                  desc: `Burns ~270 active kcal at ${scaleWtStr} (${bfPctStr} BF) while maintaining anabolic signaling.`
+                }
+              ],
+              blueprint: [
+                { name: 'KB Goblet Squat (Tempo 3-1-1)', prescription: `3 × 10 @ ${kbW} (75s rest)`, cue: 'Elbows tucked, 1s pause in hole, drive evenly through midfoot.' },
+                { name: 'KB Controlled Romanian Deadlift', prescription: `3 × 10 @ ${kbW} (75s rest)`, cue: '3-second eccentric hinge, lats packed, snap hips to lockout.' },
+                { name: 'KB Goblet Reverse Lunge', prescription: `3 × 8/side @ ${kbW} (60s rest)`, cue: 'Vertical shin on front leg, controlled knee kiss, tall torso.' },
+                { name: 'Weighted Glute Bridge', prescription: `3 × 12 @ ${kbW} (60s rest)`, cue: '1s glute squeeze at top without lumbar hyperextension.' },
+                { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold (45s rest)', cue: 'Press lower back flat into floor; zero neck tension.' }
+              ],
+              alternative: {
+                presetKey: 'option_c',
+                title: 'Option C: 20-Min Zone 2 Walk & Mobility',
+                desc: 'If legs feel heavy during warm-up, swap to a relaxed 20-min outdoor walk.'
+              }
+            };
+          }
+          if (eq.hasBarbell) {
+            return {
+              presetKey: 'option_a',
+              title: 'Option A: 30-Min Controlled Lower-Body Barbell & Core (Upper Spared)',
+              subtitle: 'Controlled Back Squat, RDL, Hip Thrust & Core (Zero Pressing/Rows)',
+              durationMin: 30,
+              calories: 275,
+              estMorningBattery: estModBattery,
+              estReadiness: estModReadiness,
+              fatigueImpact: 'Upper Spared • Moderate CNS',
+              equipment: bbEquipLabel,
+              badge: 'MODERATE SLEEP (65–79) • UPPER SPARED',
+              summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}) and upper-body fatigue from ${todaySessionDesc}, tomorrow shifts controlled barbell tension into fresh lower-body and core patterns with zero pressing or rowing.`,
+              reasoning: [
+                {
+                  title: 'Upper Push/Pull Protection',
+                  desc: `Chest, deltoids, triceps, and lats are actively remodeling after ${todaySessionDesc}; all pressing and rowing is omitted tomorrow.`
+                },
+                {
+                  title: 'Fresh Lower-Body Stimulus',
+                  desc: `Quads, glutes, and hamstrings have clear recovery bandwidth for controlled Barbell Squats (${fmtLoad(rxSquat.weight)}) and RDLs (${fmtLoad(rxRdl.weight)}) to protect ${leanMassStr}.`
+                },
+                {
+                  title: 'Controlled Heart Rate Zone',
+                  desc: `90-second rest intervals keep heart rate controlled without adding systemic glycolytic stress.`
+                },
+                {
+                  title: 'Deficit Runway Alignment',
+                  desc: `Burns ~275 active kcal at ${scaleWtStr} (${bfPctStr} BF) while maintaining anabolic signaling.`
+                }
+              ],
+              blueprint: [
+                { name: 'Barbell Back Squat', prescription: `3 × ${rxSquat.reps} @ ${fmtLoad(rxSquat.weight)} (90s rest)`, cue: 'Brace core tight, crisp reps leaving 2–3 reps in reserve.' },
+                { name: 'Barbell Romanian Deadlift (Controlled)', prescription: `3 × ${rxRdl.reps} @ ${fmtLoad(rxRdl.weight)} (90s rest)`, cue: '3-second eccentric hinge, lats packed, snap hips to lockout.' },
+                { name: 'Barbell Hip Thrust', prescription: '3 × 10 (75s rest)', cue: '1s glute squeeze at top without lumbar hyperextension.' },
+                { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold (45s rest)', cue: 'Press lower back flat into floor; zero neck tension.' }
+              ],
+              alternative: {
+                presetKey: 'option_c',
+                title: 'Option C: 20-Min Zone 2 Walk & Mobility',
+                desc: 'If legs feel heavy during warm-up, swap to a relaxed 20-min outdoor walk.'
+              }
+            };
+          }
+          if (eq.hasDb) {
+            return {
+              presetKey: 'option_b',
+              title: 'Option B: 28-Min Dumbbell Lower-Body & Core (Upper Spared)',
+              subtitle: 'Controlled DB Squats, RDLs, Reverse Lunges & Core Bracing',
+              durationMin: 28,
+              calories: 255,
+              estMorningBattery: estModBattery,
+              estReadiness: estModReadiness,
+              fatigueImpact: 'Upper Spared • Moderate CNS',
+              equipment: `Dumbbells (${dbW})`,
+              badge: 'MODERATE SLEEP (65–79) • UPPER SPARED',
+              summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}) and upper-body fatigue from ${todaySessionDesc}, tomorrow uses ${dbW} dumbbells for controlled lower-body and core work with zero pressing or rowing.`,
+              reasoning: [
+                { title: 'Upper Push/Pull Protection', desc: `Chest, shoulders, triceps, and lats recover while lower patterns carry controlled work.` },
+                { title: 'Fresh Lower-Body Stimulus', desc: `DB Squats and RDLs preserve ${leanMassStr} with low spinal compression.` },
+                { title: 'Controlled Heart Rate Zone', desc: `60–75s rest keeps HR controlled under moderate readiness.` },
+                { title: 'Deficit Runway Alignment', desc: `Burns ~255 active kcal at ${scaleWtStr} (${bfPctStr} BF).` }
+              ],
+              blueprint: [
+                { name: 'Dumbbell Romanian Deadlift', prescription: `3 × 10 @ ${dbW} (75s rest)`, cue: 'Hinge hips back, flat spine, squeeze glutes at top.' },
+                { name: 'Dumbbell Split Squat', prescription: `3 × 8/side @ ${dbW} (60s rest)`, cue: 'Controlled descent, drive evenly through front midfoot.' },
+                { name: 'Dumbbell Glute Bridge', prescription: `3 × 12 @ ${dbW} (60s rest)`, cue: '1s peak glute pause without lumbar arch.' },
+                { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold (45s rest)', cue: 'Press lower back flat into floor.' }
+              ],
+              alternative: {
+                presetKey: 'option_c',
+                title: 'Option C: 20-Min Zone 2 Walk & Mobility',
+                desc: 'If legs feel heavy during warm-up, swap to a relaxed 20-min outdoor walk.'
+              }
+            };
+          }
           return {
-            presetKey: 'option_kb',
-            title: 'Option KB: 28-Min Lower-Body & Core Kettlebell Focus (Upper Spared)',
-            subtitle: 'Goblet Squats, Controlled RDLs, Reverse Lunges & Core Bracing (Zero Pressing/Rows)',
-            durationMin: 28,
-            calories: 270,
+            presetKey: 'option_c',
+            title: 'Option C: 25-Min Bodyweight Lower & Core (Upper Spared)',
+            subtitle: 'Split Squats, Glute Bridges, Deadbugs & Zone 2 Walk',
+            durationMin: 25,
+            calories: 175,
             estMorningBattery: estModBattery,
             estReadiness: estModReadiness,
-            fatigueImpact: 'Upper Spared • Moderate CNS',
-            equipment: `Single Heavy Kettlebell (${kbW})`,
+            fatigueImpact: 'Upper Spared • Low CNS',
+            equipment: 'Bodyweight',
             badge: 'MODERATE SLEEP (65–79) • UPPER SPARED',
-            summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}) and upper-body fatigue from ${todaySessionDesc}, tomorrow shifts all ${kbW} tension into fresh lower-body and core patterns with zero pressing or rowing.`,
+            summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}) and upper-body fatigue from ${todaySessionDesc}, tomorrow stays bodyweight-only on lower-body stability and core while upper body recovers.`,
             reasoning: [
-              {
-                title: 'Upper Push/Pull Protection',
-                desc: `Chest, deltoids, triceps, and lats are actively remodeling after ${todaySessionDesc}; all overhead pressing and rowing is omitted tomorrow.`
-              },
-              {
-                title: 'Fresh Lower-Body Stimulus',
-                desc: `Quads, glutes, and hamstrings have clear recovery bandwidth for controlled ${kbW} Goblet Squats, RDLs, and Reverse Lunges to protect ${leanMassStr}.`
-              },
-              {
-                title: 'Controlled Heart Rate Zone',
-                desc: `75-second rest intervals hold heart rate in the 110–125 bpm strength range without adding systemic glycolytic stress.`
-              },
-              {
-                title: 'Deficit Runway Alignment',
-                desc: `Burns ~270 active kcal at ${scaleWtStr} (${bfPctStr} BF) while maintaining anabolic signaling.`
-              }
+              { title: 'Upper Push/Pull Protection', desc: `Spares chest, shoulders, and back while lower muscles get gentle blood flow.` },
+              { title: 'Low Joint & CNS Stress', desc: `Bodyweight tempo work reinforces stability without heavy fatigue.` },
+              { title: 'Controlled Heart Rate Zone', desc: `Keeps HR strictly aerobic under moderate readiness.` },
+              { title: 'Deficit Runway Alignment', desc: `Adds ~175 kcal clean expenditure at ${scaleWtStr} (${bfPctStr} BF).` }
             ],
             blueprint: [
-              { name: 'KB Goblet Squat (Tempo 3-1-1)', prescription: `3 × 10 @ ${kbW} (75s rest)`, cue: 'Elbows tucked, 1s pause in hole, drive evenly through midfoot.' },
-              { name: 'KB Controlled Romanian Deadlift', prescription: `3 × 10 @ ${kbW} (75s rest)`, cue: '3-second eccentric hinge, lats packed, snap hips to lockout.' },
-              { name: 'KB Goblet Reverse Lunge', prescription: `3 × 8/side @ ${kbW} (60s rest)`, cue: 'Vertical shin on front leg, controlled knee kiss, tall torso.' },
-              { name: 'Weighted Glute Bridge', prescription: `3 × 12 @ ${kbW} (60s rest)`, cue: '1s glute squeeze at top without lumbar hyperextension.' },
-              { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold (45s rest)', cue: 'Press lower back flat into floor; zero neck tension.' }
+              { name: 'Bodyweight Reverse Lunge (Tempo 3-1-1)', prescription: '3 × 10/side (45s rest)', cue: 'Tall torso, gentle back knee touch.' },
+              { name: 'Glute Bridge Hold', prescription: '3 × 40s hold (45s rest)', cue: 'Drive through heels, squeeze glutes tight.' },
+              { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold (45s rest)', cue: 'Lumbar flat to floor, steady exhales.' },
+              { name: 'Zone 2 Brisk Walk', prescription: '15 min @ 102–115 bpm', cue: 'Nasal breathing cadence, smooth stride.' }
             ],
             alternative: {
               presetKey: 'option_c',
-              title: 'Option C: 20-Min Zone 2 Walk & Mobility',
-              desc: 'If legs feel heavy during warm-up, swap to a relaxed 20-min outdoor walk.'
+              title: 'Option C: Easy 20-Min Walk Only',
+              desc: 'If legs feel flat on warm-up, keep it strictly to an easy walk.'
             }
           };
         }
 
+        if (eq.hasKb && (!eq.hasBarbell || tomorrowGear === 'kb_heavy')) {
+          return {
+            presetKey: 'option_kb',
+            title: 'Option KB: 28-Min Controlled Upper-Biased Kettlebell Grinds',
+            subtitle: 'Strict Press, Floor Press, Gorilla Rows & Suitcase Carry (No Ballistic Hinging)',
+            durationMin: 28,
+            calories: 280,
+            estMorningBattery: estModBattery,
+            estReadiness: estModReadiness,
+            fatigueImpact: 'Moderate CNS',
+            equipment: `Single Heavy Kettlebell (${kbW})`,
+            badge: 'MODERATE SLEEP FORECAST (65–79)',
+            summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}), skip heavy spinal barbell loading and ballistic swings. Focus on controlled ${kbW} Kettlebell Upper Push/Pull grinds (Strict Press, Floor Press, Rows) alongside your recovery after ${todaySessionDesc}.`,
+            reasoning: [
+              {
+                title: 'Kinetic Chain Rotation (Upper Push/Pull Focus)',
+                desc: `Accounting for ${todaySessionDesc}${didSkipAndSwings || fatigued.hinge ? ', which taxed your calves, Achilles, and posterior chain,' : ','} tomorrow's controlled ${kbW} KB grinds target your chest, shoulders, lats, and core stability.`
+              },
+              {
+                title: 'Zero Spinal Axial Compression',
+                desc: `With moderate readiness (${estModReadiness}), unilateral kettlebell pressing and rowing stimulate high motor-unit recruitment to protect ${leanMassStr} without heavy barbell CNS drain.`
+              },
+              {
+                title: 'Controlled Heart Rate Zone',
+                desc: `75-second rest intervals keep HR in the 110–128 bpm hypertrophy/strength zone rather than adding glycolytic fatigue.`
+              },
+              {
+                title: 'Deficit Runway Alignment',
+                desc: `Burns ~280 active kcal to widen your nutrition runway at ${scaleWtStr} (${bfPctStr} BF) while preserving upper-body muscle fullness.`
+              }
+            ],
+            blueprint: [
+              { name: 'KB Single-Arm Strict Overhead Press', prescription: `4 × 6/side @ ${kbW} (75s rest)`, cue: 'Brace core and glutes tight; press vertically with zero leg drive.' },
+              { name: 'KB Single-Arm Floor Press', prescription: `4 × 10/side @ ${kbW} (75s rest)`, cue: 'Pause triceps on floor for 1s to eliminate elastic bounce; drive hard.' },
+              { name: 'KB Gorilla / Single-Arm Row', prescription: `4 × 10/side @ ${kbW} (75s rest)`, cue: 'Hinge lightly, pull bell to hip pocket, 1s lat squeeze at top.' },
+              { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 15 @ Bodyweight (60s rest)', cue: '3-second eccentric lowering; full scapular protraction at lockout.' },
+              { name: 'KB Suitcase Anti-Rotation Carry', prescription: `3 × 45s/side @ ${kbW} (60s rest)`, cue: 'Walk tall, ribs stacked over pelvis, resist lateral tilt.' }
+            ],
+            alternative: {
+              presetKey: 'option_c',
+              title: 'Option C: 20-Min Zone 2 Walk & Mobility',
+              desc: 'If calves or hamstrings feel stiff on warm-up, pivot to an easy 20-min outdoor walk.'
+            }
+          };
+        }
+        if (eq.hasBarbell) {
+          return {
+            presetKey: 'option_a',
+            title: 'Option A: 30-Min Controlled Upper-Biased Barbell Strength (Moderate Sleep)',
+            subtitle: `${eq.hasBench ? 'Flat Bench' : 'Floor Press'}, Pendlay Rows, Overhead Z-Press & Core (2–3 RIR)`,
+            durationMin: 30,
+            calories: 270,
+            estMorningBattery: estModBattery,
+            estReadiness: estModReadiness,
+            fatigueImpact: 'Moderate CNS • Capped Volume',
+            equipment: bbEquipLabel,
+            badge: 'MODERATE SLEEP FORECAST (65–79)',
+            summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}), keep barbell volume controlled at 3 crisp sets (2–3 RIR) focused on upper-body pressing, rowing, and core stability after ${todaySessionDesc}.`,
+            reasoning: [
+              {
+                title: 'Kinetic Chain Rotation (Upper Push/Pull Focus)',
+                desc: `Accounting for ${todaySessionDesc}, tomorrow's controlled barbell pressing and rowing target chest, shoulders, lats, and trunk stability.`
+              },
+              {
+                title: 'Autoregulated Volume Cap',
+                desc: `Under moderate readiness (${estModReadiness}), capping main lifts at 3 sets preserves ${leanMassStr} without piling on systemic fatigue.`
+              },
+              {
+                title: 'Controlled Heart Rate Zone',
+                desc: `75–90s rest intervals hold HR in the strength zone rather than adding glycolytic stress.`
+              },
+              {
+                title: 'Deficit Runway Alignment',
+                desc: `Burns ~270 active kcal at ${scaleWtStr} (${bfPctStr} BF) while maintaining upper-body muscle fullness.`
+              }
+            ],
+            blueprint: [
+              { name: pressName, prescription: `3 × ${rxBench.reps} @ ${fmtLoad(rxBench.weight)} (90s rest)`, cue: pressCue },
+              { name: 'Barbell Pendlay Row', prescription: `3 × ${rxRow.reps} @ ${fmtLoad(rxRow.weight)} (90s rest)`, cue: 'Dead-stop from floor each rep, brace core, strict torso.' },
+              { name: 'Barbell Overhead / Z-Press', prescription: `3 × ${rxZPress.reps} @ ${fmtLoad(rxZPress.weight)} (75s rest)`, cue: 'Strict vertical press with ribs stacked over pelvis.' },
+              { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 15 @ Bodyweight (60s rest)', cue: '3-second eccentric lowering; crisp lockout.' },
+              { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold (45s rest)', cue: 'Lumbar flat to floor, slow diaphragmatic exhales.' }
+            ],
+            alternative: {
+              presetKey: 'option_c',
+              title: 'Option C: 20-Min Zone 2 Walk & Mobility',
+              desc: 'If energy feels flat on warm-up, pivot to an easy 20-min outdoor walk.'
+            }
+          };
+        }
+        if (eq.hasDb) {
+          return {
+            presetKey: 'option_b',
+            title: 'Option B: 28-Min Controlled Upper-Biased Dumbbell Strength',
+            subtitle: 'Floor Press, Single-Arm Row, Tempo Push-Ups & Core',
+            durationMin: 28,
+            calories: 255,
+            estMorningBattery: estModBattery,
+            estReadiness: estModReadiness,
+            fatigueImpact: 'Moderate CNS',
+            equipment: `Dumbbells (${dbW})`,
+            badge: 'MODERATE SLEEP FORECAST (65–79)',
+            summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}), use controlled ${dbW} dumbbell pressing, rowing, and tempo push-ups alongside your recovery after ${todaySessionDesc}.`,
+            reasoning: [
+              { title: 'Upper Push/Pull Focus', desc: `Targets chest, shoulders, lats, and trunk with low axial load.` },
+              { title: 'Moderate Readiness Cap', desc: `Controlled 3-set dosing protects ${leanMassStr} without CNS overload.` },
+              { title: 'Controlled Heart Rate Zone', desc: `60–75s rest keeps intensity aerobic-strength balanced.` },
+              { title: 'Deficit Runway Alignment', desc: `Burns ~255 active kcal at ${scaleWtStr} (${bfPctStr} BF).` }
+            ],
+            blueprint: [
+              { name: 'Dumbbell Chest Floor Press', prescription: `3 × 10 @ ${dbW} (75s rest)`, cue: 'Pause triceps softly on floor, press straight up.' },
+              { name: 'Single-Arm Dumbbell Row', prescription: `3 × 10/side @ ${dbW} (75s rest)`, cue: 'Flat back, pull elbow toward hip pocket.' },
+              { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 15 @ Bodyweight (60s rest)', cue: '3-second eccentric lowering; clean lockout.' },
+              { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold (45s rest)', cue: 'Lumbar flat to floor, slow exhales.' }
+            ],
+            alternative: {
+              presetKey: 'option_c',
+              title: 'Option C: 20-Min Zone 2 Walk & Mobility',
+              desc: 'If energy feels flat on warm-up, pivot to an easy 20-min outdoor walk.'
+            }
+          };
+        }
         return {
-          presetKey: 'option_kb',
-          title: 'Option KB: 28-Min Controlled Upper-Biased Kettlebell Grinds',
-          subtitle: 'Strict Press, Floor Press, Gorilla Rows & Suitcase Carry (No Ballistic Hinging)',
-          durationMin: 28,
-          calories: 280,
+          presetKey: 'option_b',
+          title: 'Option B: 25-Min Bodyweight Upper Push & Core',
+          subtitle: 'Tempo Push-Ups, Narrow Push-Ups, Plank Taps & Deadbugs',
+          durationMin: 25,
+          calories: 190,
           estMorningBattery: estModBattery,
           estReadiness: estModReadiness,
-          fatigueImpact: 'Moderate CNS',
-          equipment: `Single Heavy Kettlebell (${kbW})`,
+          fatigueImpact: 'Low CNS',
+          equipment: 'Bodyweight',
           badge: 'MODERATE SLEEP FORECAST (65–79)',
-          summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}), skip heavy spinal barbell loading and ballistic swings. Focus on controlled ${kbW} Kettlebell Upper Push/Pull grinds (Strict Press, Floor Press, Rows) alongside your recovery after ${todaySessionDesc}.`,
+          summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}), focus on controlled bodyweight upper pushing and core bracing after ${todaySessionDesc}.`,
           reasoning: [
-            {
-              title: 'Kinetic Chain Rotation (Upper Push/Pull Focus)',
-              desc: `Accounting for ${todaySessionDesc}${didSkipAndSwings || fatigued.hinge ? ', which taxed your calves, Achilles, and posterior chain,' : ','} tomorrow's controlled ${kbW} KB grinds target your chest, shoulders, lats, and core stability.`
-            },
-            {
-              title: 'Zero Spinal Axial Compression',
-              desc: `With moderate readiness (${estModReadiness}), unilateral kettlebell pressing and rowing stimulate high motor-unit recruitment to protect ${leanMassStr} without heavy barbell CNS drain.`
-            },
-            {
-              title: 'Controlled Heart Rate Zone',
-              desc: `75-second rest intervals keep HR in the 110–128 bpm hypertrophy/strength zone rather than adding glycolytic fatigue.`
-            },
-            {
-              title: 'Deficit Runway Alignment',
-              desc: `Burns ~280 active kcal to widen your nutrition runway at ${scaleWtStr} (${bfPctStr} BF) while preserving upper-body muscle fullness.`
-            }
+            { title: 'Upper & Trunk Focus', desc: `Maintains upper-body tension cleanly without external equipment.` },
+            { title: 'Low Joint & CNS Stress', desc: `Tempo control builds density while managing fatigue.` },
+            { title: 'Controlled Heart Rate Zone', desc: `60s rest holds HR steady under moderate readiness.` },
+            { title: 'Deficit Runway Alignment', desc: `Adds ~190 kcal expenditure at ${scaleWtStr} (${bfPctStr} BF).` }
           ],
           blueprint: [
-            { name: 'KB Single-Arm Strict Overhead Press', prescription: `4 × 6/side @ ${kbW} (75s rest)`, cue: 'Brace core and glutes tight; press vertically with zero leg drive.' },
-            { name: 'KB Single-Arm Floor Press', prescription: `4 × 10/side @ ${kbW} (75s rest)`, cue: 'Pause triceps on floor for 1s to eliminate elastic bounce; drive hard.' },
-            { name: 'KB Gorilla / Single-Arm Row', prescription: `4 × 10/side @ ${kbW} (75s rest)`, cue: 'Hinge lightly, pull bell to hip pocket, 1s lat squeeze at top.' },
-            { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 15 @ Bodyweight (60s rest)', cue: '3-second eccentric lowering; full scapular protraction at lockout.' },
-            { name: 'KB Suitcase Anti-Rotation Carry', prescription: `3 × 45s/side @ ${kbW} (60s rest)`, cue: 'Walk tall, ribs stacked over pelvis, resist lateral tilt.' }
+            { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 15 @ Bodyweight (60s rest)', cue: '3-second lowering, full scapular protraction at top.' },
+            { name: 'Narrow / Diamond Push-ups', prescription: '3 × 10 @ Bodyweight (60s rest)', cue: 'Elbows tucked tight to ribs, rigid plank line.' },
+            { name: 'Hollow Plank Shoulder Taps', prescription: '3 × 40s (45s rest)', cue: 'Zero hip sway, breathe smoothly through nose.' },
+            { name: 'Deadbug Isometric Core Reset', prescription: '3 × 35s hold (45s rest)', cue: 'Press lower back flat into floor.' }
           ],
           alternative: {
             presetKey: 'option_c',
             title: 'Option C: 20-Min Zone 2 Walk & Mobility',
-            desc: 'If calves or hamstrings feel stiff on warm-up, pivot to an easy 20-min outdoor walk.'
+            desc: 'If energy feels flat on warm-up, swap to a relaxed outdoor walk.'
           }
         };
       }
@@ -3051,15 +3437,23 @@ function generateWorkoutFromGearAndGoal() {
             { name: '90/90 Hip Switch & Ankle Dorsiflexion', prescription: '2 × 10/side', cue: 'Restore hip capsule internal/external rotation and calf compliance.' },
             { name: 'Deadbug / Bird-Dog Core Stability', prescription: '3 × 35s/drill', cue: 'Braced ribcage, zero lumbar arch, controlled breath.' }
           ],
-          alternative: {
-            presetKey: tomorrowGear === 'kb_heavy' ? 'option_kb' : 'option_a',
-            title: 'Optional Lower-Body & Core Only (If Waking Up 85+)',
-            desc: 'If soreness is zero tomorrow morning, do 2–3 crisp sets of Goblet Squats + Carries only — avoid overhead pressing and heavy rows.'
-          }
+          alternative: (!eq.hasKb && eq.hasBarbell)
+            ? {
+                presetKey: 'option_a',
+                title: 'Optional Lower-Body Only (2–3 Sets Squat + Core)',
+                desc: 'If soreness is zero tomorrow morning, do 2–3 crisp sets of Barbell Squats + Deadbug Core only — avoid overhead pressing and heavy rows.'
+              }
+            : {
+                presetKey: (eq.hasKb && tomorrowGear === 'kb_heavy') ? 'option_kb' : 'option_a',
+                title: 'Optional Lower-Body & Core Only (If Waking Up 85+)',
+                desc: eq.hasKb
+                  ? 'If soreness is zero tomorrow morning, do 2–3 crisp sets of Goblet Squats + Carries only — avoid overhead pressing and heavy rows.'
+                  : 'If soreness is zero tomorrow morning, do 2–3 crisp sets of Bodyweight Split Squats + Deadbug Core only.'
+              }
         };
       }
 
-      if (tomorrowGear === 'kb_heavy') {
+      if (eq.hasKb && (tomorrowGear === 'kb_heavy' || !eq.hasBarbell)) {
         if (bothChainsFatigued || didKbFlowToday) {
           return {
             presetKey: 'option_c',
@@ -3254,7 +3648,7 @@ function generateWorkoutFromGearAndGoal() {
           estMorningBattery: estGoodBattery,
           estReadiness: estGoodReadiness,
           fatigueImpact: 'Lower Prime • Upper Spared',
-          equipment: 'Barbell, Squat Rack & Bench',
+          equipment: bbEquipLabel,
           badge: 'ASSUMING GOOD SLEEP (80+) • LOWER PRIORITY',
           summary: `Assuming a restorative night's sleep (Sleep ~82+, Morning Battery ${estGoodBattery}, Readiness ${estGoodReadiness}), ${todaySessionDesc} fatigued your Upper Push & Pull musculature while leaving your lower body fresh. Tomorrow focuses on heavy Squat, RDL, and Core while completely sparing Bench, Rows, and Z-Press.`,
           reasoning: [
@@ -3278,9 +3672,9 @@ function generateWorkoutFromGearAndGoal() {
           blueprint: [
             { name: 'Barbell Back Squat', prescription: `${highDailyLoad ? 3 : 4} × ${rxSquat.reps} @ ${fmtLoad(rxSquat.weight)} (120s rest)`, cue: 'Brace core tight, chest proud, drive hard through midfoot.' },
             { name: 'Barbell Romanian Deadlift (RDL)', prescription: `${highDailyLoad ? 3 : 4} × ${rxRdl.reps} @ ${fmtLoad(rxRdl.weight)} (90s rest)`, cue: 'Push hips back, bar close to legs, crisp glute lockout.' },
-            { name: 'Goblet / Barbell Split Squat', prescription: '3 × 8/side (75s rest)', cue: 'Controlled eccentric, front knee tracks over midfoot.' },
+            { name: (eq.hasKb || eq.hasDb) ? 'Goblet / Barbell Split Squat' : 'Barbell Split Squat', prescription: '3 × 8/side (75s rest)', cue: 'Controlled eccentric, front knee tracks over midfoot.' },
             { name: 'Weighted Hip Thrust', prescription: '3 × 10 (75s rest)', cue: '1s peak glute squeeze at top, ribs down.' },
-            { name: 'Deadbug / Suitcase Carry', prescription: '3 × 45s (60s rest)', cue: 'Anti-extension and anti-lateral flexion trunk stability.' }
+            { name: (eq.hasKb || eq.hasDb) ? 'Deadbug / Suitcase Carry' : 'Deadbug Isometric Core Reset', prescription: '3 × 45s (60s rest)', cue: 'Anti-extension and anti-lateral flexion trunk stability.' }
           ],
           alternative: {
             presetKey: 'option_c',
@@ -3300,9 +3694,9 @@ function generateWorkoutFromGearAndGoal() {
           estMorningBattery: estGoodBattery,
           estReadiness: estGoodReadiness,
           fatigueImpact: 'Upper Prime • Hinge Spared',
-          equipment: 'Barbell, Squat Rack & Bench',
+          equipment: bbEquipLabel,
           badge: 'ASSUMING GOOD SLEEP (80+) • OPTIMAL PAIRING',
-          summary: `Assuming a restorative night's sleep (Sleep ~82+, Morning Battery recharged to ${estGoodBattery}), your CNS will be fresh tomorrow. Because ${todaySessionDesc} loaded your calves, Achilles, and ballistic hip hinge while leaving your <strong>Upper Body Push & Pull 100% fresh</strong>, tomorrow is ideal for <strong>Heavy Barbell Bench Press (${fmtLoad(rxBench.weight)} × ${rxBench.reps}) & Pendlay Rows (${fmtLoad(rxRow.weight)} × ${rxRow.reps})</strong>, plus controlled squats or reduced RDL volume.`,
+          summary: `Assuming a restorative night's sleep (Sleep ~82+, Morning Battery recharged to ${estGoodBattery}), your CNS will be fresh tomorrow. Because ${todaySessionDesc} loaded your calves, Achilles, and ballistic hip hinge while leaving your <strong>Upper Body Push & Pull 100% fresh</strong>, tomorrow is ideal for <strong>${pressName} (${fmtLoad(rxBench.weight)} × ${rxBench.reps}) & Pendlay Rows (${fmtLoad(rxRow.weight)} × ${rxRow.reps})</strong>, plus controlled squats or reduced RDL volume.`,
           reasoning: [
             {
               title: '100% Fresh Upper Push & Pull Kinetic Chains',
@@ -3310,7 +3704,7 @@ function generateWorkoutFromGearAndGoal() {
             },
             {
               title: 'Autoregulated Lower-Body Volume Adjustment',
-              desc: `Since ballistic hinging already delivered potent posterior stimulus, tomorrow places <strong>Flat Bench Press (${fmtLoad(rxBench.weight)})</strong> and <strong>Pendlay Rows (${fmtLoad(rxRow.weight)})</strong> first, keeps Back Squats controlled, and trims RDL volume to 2 controlled sets so hamstrings don't overreach.`
+              desc: `Since ballistic hinging already delivered potent posterior stimulus, tomorrow places <strong>${pressName} (${fmtLoad(rxBench.weight)})</strong> and <strong>Pendlay Rows (${fmtLoad(rxRow.weight)})</strong> first, keeps Back Squats controlled, and trims RDL volume to 2 controlled sets so hamstrings don't overreach.`
             },
             {
               title: 'Sleep & CNS Rebound Projection',
@@ -3322,79 +3716,257 @@ function generateWorkoutFromGearAndGoal() {
             }
           ],
           blueprint: [
-            { name: 'Barbell Flat Bench Press (Primary Push)', prescription: `4 × ${rxBench.reps} @ ${fmtLoad(rxBench.weight)} (90s rest)`, cue: '100% fresh chest/triceps — retract scapulae, drive feet into floor, explosive press.' },
+            { name: `${pressName} (Primary Push)`, prescription: `4 × ${rxBench.reps} @ ${fmtLoad(rxBench.weight)} (90s rest)`, cue: pressCue },
             { name: 'Barbell Pendlay Row (Primary Pull)', prescription: `4 × ${rxRow.reps} @ ${fmtLoad(rxRow.weight)} (90s rest)`, cue: 'Dead-stop from floor each rep, brace core to protect posterior chain.' },
             { name: 'Barbell Overhead / Z-Press', prescription: `3 × ${rxZPress.reps} @ ${fmtLoad(rxZPress.weight)} (75s rest)`, cue: 'Strict vertical deltoid & triceps press; zero lower-back arch.' },
             { name: 'Barbell Back Squat (Calf/Ankle Check)', prescription: `3 × ${rxSquat.reps} @ ${fmtLoad(rxSquat.weight)} (120s rest)`, cue: 'Perform 3 crisp sets if calves feel bouncy after plyometric work; stop at 2 RIR.' },
             { name: 'Barbell RDL (Reduced Hinge Volume)', prescription: `2 × ${rxRdl.reps} @ ${fmtLoad(rxRdl.weight)} (90s rest)`, cue: 'Capped at 2 sets since ballistic hinging already stimulated hamstrings.' }
           ],
-          alternative: {
-            presetKey: 'option_kb',
-            title: `Option KB: Heavy ${kbW} Kettlebell Upper Session`,
-            desc: `If training away from the barbell rack tomorrow, tap Moderate or Change Gear for ${kbW} KB Strict Press & Rows.`
-          }
+          alternative: eq.hasKb
+            ? {
+                presetKey: 'option_kb',
+                title: `Option KB: Heavy ${kbW} Kettlebell Upper Session`,
+                desc: `If training away from the barbell rack tomorrow, tap Moderate or Change Gear for ${kbW} KB Strict Press & Rows.`
+              }
+            : {
+                presetKey: 'option_c',
+                title: 'Option C: 25-Min Zone 2 Walk & Mobility',
+                desc: 'If readiness or sleep dips below 75, swap to Zone 2 walking & gentle upper/lower mobility.'
+              }
         };
       }
 
       if (isLowerHeavy || lowerFatigued) {
+        if (eq.hasBarbell && !eq.hasKb && !eq.hasDb) {
+          const upperSetCount = highDailyLoad ? 3 : 4;
+          return {
+            presetKey: 'option_a',
+            title: 'Option A: Upper-Body Barbell Strength & Core (Lower Spared)',
+            subtitle: `${eq.hasBench ? 'Flat Bench' : 'Floor Press'}, Pendlay Rows, Overhead Z-Press & Core`,
+            durationMin: 36,
+            calories: 325,
+            estMorningBattery: estGoodBattery,
+            estReadiness: estGoodReadiness,
+            fatigueImpact: 'Upper Prime • Lower Spared',
+            equipment: bbEquipLabel,
+            badge: 'ASSUMING GOOD SLEEP (80+) • AUTOREGULATED',
+            summary: `Rotates mechanical stress away from lower prime movers fatigued after ${todaySessionDesc} into crisp upper-body barbell pressing, rowing, and core stability — built strictly from your active gear (${bbEquipLabel}).`,
+            reasoning: [
+              {
+                title: 'Musculoskeletal & Biomechanical Shield',
+                desc: `${completedToday ? 'Today delivered' : 'Recent training delivered'} peak mechanical tension to your lower body. These motor units require <strong>24–48 hours for myofibrillar remodeling</strong>. Option A rotates load cleanly into fresh upper push/pull barbell work.`
+              },
+              {
+                title: 'Heart Rate & Cardiovascular Conditioning',
+                desc: `Your recent workout telemetry logged controlled average HR (${latestAvgHr} bpm). Tomorrow's 75–90s strength rests preserve output while sparing lower-body tendons.`
+              },
+              {
+                title: 'Projected Morning Recovery',
+                desc: `Assuming Sleep Score <strong>80+</strong> and Morning Battery <strong>${estGoodBattery}</strong> (Readiness ${estGoodReadiness}), your autonomic nervous system is cleared for heavy upper-body tension tomorrow.`
+              },
+              {
+                title: 'Deficit Runway Alignment',
+                desc: `At <strong>${scaleWtStr}</strong> and <strong>${bfPctStr} body fat</strong>, you are <strong>${fatToLoseStr}</strong> away from 15.0% (${targetWtStr} target).`
+              }
+            ],
+            blueprint: [
+              { name: pressName, prescription: `${upperSetCount} × ${rxBench.reps} @ ${fmtLoad(rxBench.weight)} (90s rest)`, cue: pressCue },
+              { name: 'Barbell Pendlay Row', prescription: `${upperSetCount} × ${rxRow.reps} @ ${fmtLoad(rxRow.weight)} (90s rest)`, cue: 'Dead-stop from floor each rep, brace core, strict horizontal torso.' },
+              { name: 'Barbell Overhead / Z-Press', prescription: `3 × ${rxZPress.reps} @ ${fmtLoad(rxZPress.weight)} (75s rest)`, cue: 'Strict vertical deltoid & triceps press; zero lower-back arch.' },
+              { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 15 @ Bodyweight (60s rest)', cue: '3-second lowering tempo, screw hands into floor.' },
+              { name: 'Deadbug / Hollow Plank Core', prescription: '3 × 40s (45s rest)', cue: 'Ribs stacked over pelvis, steady diaphragmatic breathing.' }
+            ],
+            alternative: {
+              presetKey: 'option_c',
+              title: 'Option C: Incline Cadence Flush & Prehab',
+              desc: 'If morning readiness or sleep drops below 75, pivot to Zone 2 walking & mobility (0h CNS debt).'
+            }
+          };
+        }
+        if (eq.hasKb || eq.hasDb || eq.hasSlamball || eq.hasSpeedrope) {
+          const bEquipParts = [];
+          if (eq.hasBarbell) bEquipParts.push(bbEquipLabel);
+          if (eq.hasKb) bEquipParts.push(`Kettlebell (${kbW})`);
+          if (eq.hasDb) bEquipParts.push(`Dumbbells (${dbW})`);
+          if (eq.hasSlamball) bEquipParts.push(`Slam Ball (${sbW})`);
+          if (eq.hasSpeedrope) bEquipParts.push('Speed Rope');
+          const bEquipLabel = bEquipParts.join(', ');
+          const bBp = [];
+          if (eq.hasDb) {
+            bBp.push({ name: 'Dumbbell Chest Floor Press', prescription: `4 × 10 @ ${dbW} (75s rest)`, cue: 'Pause briefly on floor to eliminate momentum; explosive concentric press.' });
+          } else if (eq.hasBarbell) {
+            bBp.push({ name: pressName, prescription: `4 × ${rxBench.reps} @ ${fmtLoad(rxBench.weight)} (90s rest)`, cue: pressCue });
+          }
+          if (eq.hasKb) {
+            bBp.push({ name: 'Kettlebell Single-Arm Gorilla Row', prescription: `4 × 10/side @ ${kbW} (60s rest)`, cue: 'Brace core, drive elbow to hip.' });
+          } else if (eq.hasBarbell) {
+            bBp.push({ name: 'Barbell Pendlay Row', prescription: `4 × ${rxRow.reps} @ ${fmtLoad(rxRow.weight)} (75s rest)`, cue: 'Dead-stop from floor each rep, brace core tight.' });
+          }
+          if (eq.hasSlamball) {
+            bBp.push({ name: 'Rotational Slam Ball Slams', prescription: `4 × 12 @ ${sbW} (45s rest)`, cue: 'Full overhead extension, drive ball into floor with core torque.' });
+          }
+          bBp.push({ name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 18 @ Bodyweight (60s rest)', cue: '3-second lowering tempo, screw hands into floor.' });
+          if (eq.hasKb) {
+            bBp.push({ name: 'Kettlebell Suitcase Carry', prescription: `3 × 45s/side @ ${kbW} (60s rest)`, cue: 'Tall posture, anti-rotation oblique brace.' });
+          } else if (eq.hasSpeedrope) {
+            bBp.push({ name: 'Speed Rope Crisp Finisher', prescription: '4 × 45s (15s rest)', cue: 'Relaxed shoulders, light bounce on midfoot.' });
+          } else {
+            bBp.push({ name: 'Deadbug Isometric Core Reset', prescription: '3 × 40s (45s rest)', cue: 'Lumbar flat to floor, steady exhales.' });
+          }
+          const bSubParts = ['Upper Push/Pull & Core'];
+          if (eq.hasKb) bSubParts.push('Kettlebell Dynamics');
+          if (eq.hasDb) bSubParts.push('Dumbbell Floor Density');
+          if (eq.hasSlamball) bSubParts.push('Rotational Torque');
+          return {
+            presetKey: 'option_b',
+            title: 'Option B: Hybrid Work Capacity & Upper Core Circuit',
+            subtitle: bSubParts.join(', '),
+            durationMin: 32,
+            calories: 385,
+            estMorningBattery: estGoodBattery,
+            estReadiness: estGoodReadiness,
+            fatigueImpact: 'Low CNS Debt (0h)',
+            equipment: bEquipLabel,
+            badge: 'ASSUMING GOOD SLEEP (80+) • AUTOREGULATED',
+            summary: `Rotates mechanical stress away from lower prime movers fatigued after ${todaySessionDesc} into dynamic core torque and upper-body pushing, sustaining your 350 kcal daily deficit without joint strain.`,
+            reasoning: [
+              {
+                title: 'Musculoskeletal & Biomechanical Shield',
+                desc: `${completedToday ? 'Today delivered' : 'Recent training delivered'} peak mechanical tension to your lower body. These motor units require <strong>24–48 hours for myofibrillar remodeling</strong>. Option B rotates load to rotational core and upper body pushing.`
+              },
+              {
+                title: 'Heart Rate & Cardiovascular Conditioning',
+                desc: `Your recent workout telemetry logged controlled average HR (${latestAvgHr} bpm). Tomorrow's interval circuit will tap Zone 2–3 conditioning (target 125–138 bpm).`
+              },
+              {
+                title: 'Projected Morning Recovery',
+                desc: `Assuming Sleep Score <strong>80+</strong> and Morning Battery <strong>${estGoodBattery}</strong> (Readiness ${estGoodReadiness}), your autonomic nervous system is cleared to handle dynamic work capacity tomorrow.`
+              },
+              {
+                title: 'Deficit Runway Alignment',
+                desc: `At <strong>${scaleWtStr}</strong> and <strong>${bfPctStr} body fat</strong>, you are <strong>${fatToLoseStr}</strong> away from 15.0% (${targetWtStr} target).`
+              }
+            ],
+            blueprint: bBp,
+            alternative: {
+              presetKey: 'option_c',
+              title: 'Option C: Incline Cadence Flush & Prehab',
+              desc: 'If morning readiness or sleep drops below 75, pivot to Zone 2 walking & knee prehab (0h CNS debt).'
+            }
+          };
+        }
         return {
           presetKey: 'option_b',
-          title: 'Option B: Hybrid Work Capacity & Upper Core Circuit',
-          subtitle: 'Rotational Torso, Kettlebell Dynamics & Dumbbell Floor Density',
-          durationMin: 32,
-          calories: 385,
+          title: 'Option B: Bodyweight Upper Push & Core Capacity',
+          subtitle: 'Tempo Push-Ups, Plank Taps, Core Bracing & Zone 2 Walk',
+          durationMin: 28,
+          calories: 225,
           estMorningBattery: estGoodBattery,
           estReadiness: estGoodReadiness,
           fatigueImpact: 'Low CNS Debt (0h)',
-          equipment: 'Kettlebells (24–32kg), Dumbbells & Speed Rope',
+          equipment: 'Bodyweight',
           badge: 'ASSUMING GOOD SLEEP (80+) • AUTOREGULATED',
-          summary: `Rotates mechanical stress away from lower prime movers fatigued after ${todaySessionDesc} into dynamic core torque and upper-body pushing, sustaining your 350 kcal daily deficit without joint strain.`,
+          summary: `Rotates stress away from fatigued lower-body muscles after ${todaySessionDesc} into bodyweight upper pushing, core stability, and Zone 2 aerobic flushing.`,
           reasoning: [
-            {
-              title: 'Musculoskeletal & Biomechanical Shield',
-              desc: `${completedToday ? 'Today delivered' : 'Recent training delivered'} peak mechanical tension to your lower body. These motor units require <strong>24–48 hours for myofibrillar remodeling</strong>. Option B rotates load to rotational core and upper body pushing.`
-            },
-            {
-              title: 'Heart Rate & Cardiovascular Conditioning',
-              desc: `Your recent workout telemetry logged controlled average HR (${latestAvgHr} bpm). Tomorrow's interval circuit will tap Zone 2–3 conditioning (target 125–138 bpm).`
-            },
-            {
-              title: 'Projected Morning Recovery',
-              desc: `Assuming Sleep Score <strong>80+</strong> and Morning Battery <strong>${estGoodBattery}</strong> (Readiness ${estGoodReadiness}), your autonomic nervous system is cleared to handle dynamic work capacity tomorrow.`
-            },
-            {
-              title: 'Deficit Runway Alignment',
-              desc: `At <strong>${scaleWtStr}</strong> and <strong>${bfPctStr} body fat</strong>, you are <strong>${fatToLoseStr}</strong> away from 15.0% (${targetWtStr} target).`
-            }
+            { title: 'Musculoskeletal Shield', desc: `Spares lower-body muscles for 24–48h remodeling using upper/core bodyweight density.` },
+            { title: 'Heart Rate & Conditioning', desc: `Maintains controlled aerobic conditioning with zero extra equipment.` },
+            { title: 'Projected Morning Recovery', desc: `Assuming Sleep Score <strong>80+</strong> and Morning Battery <strong>${estGoodBattery}</strong>, ready for crisp bodyweight sets.` },
+            { title: 'Deficit Runway Alignment', desc: `At <strong>${scaleWtStr}</strong> (${bfPctStr} BF), adds clean expenditure toward ${targetWtStr}.` }
           ],
           blueprint: [
-            { name: 'Dumbbell Chest Floor Press', prescription: '4 × 10 @ 2×22kg (75s rest)', cue: 'Pause briefly on floor to eliminate momentum; explosive concentric press.' },
-            { name: 'Kettlebell Single-Arm Gorilla Row', prescription: '4 × 10/side @ 24kg (60s rest)', cue: 'Brace core, drive elbow to hip.' },
-            { name: 'Rotational Slam Ball Slams', prescription: '4 × 12 @ 10–15kg (45s rest)', cue: 'Full overhead extension, drive ball into floor with core torque.' },
-            { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 18 @ Bodyweight (60s rest)', cue: '3-second lowering tempo, screw hands into floor.' },
-            { name: 'Kettlebell Suitcase Carry', prescription: '3 × 45s/side @ 24kg (60s rest)', cue: 'Tall posture, anti-rotation oblique brace.' }
+            { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '4 × 15 @ Bodyweight (60s rest)', cue: '3-second eccentric lowering; screw hands into floor.' },
+            { name: 'Narrow / Diamond Push-ups', prescription: '3 × 10 @ Bodyweight (60s rest)', cue: 'Elbows tucked, rigid plank bodyline.' },
+            { name: 'Hollow Plank Shoulder Taps', prescription: '3 × 40s (45s rest)', cue: 'Anti-rotation trunk control, zero hip sway.' },
+            { name: 'Deadbug Isometric Core Reset', prescription: '3 × 40s (45s rest)', cue: 'Press lumbar flat into floor.' },
+            { name: 'Zone 2 Brisk Walk', prescription: '15 min @ 105–118 bpm', cue: 'Nasal breathing cadence to flush lower legs.' }
           ],
           alternative: {
             presetKey: 'option_c',
             title: 'Option C: Incline Cadence Flush & Prehab',
-            desc: 'If morning readiness or sleep drops below 75, pivot to Zone 2 walking & knee prehab (0h CNS debt).'
+            desc: 'If morning readiness or sleep drops below 75, pivot to Zone 2 walking & mobility (0h CNS debt).'
           }
         };
       }
 
       const mainSetCount = highDailyLoad ? 3 : 4;
+      if (!eq.hasBarbell && eq.hasDb) {
+        return {
+          presetKey: 'option_b',
+          title: 'Option B: Full-Body Dumbbell Strength & Core',
+          subtitle: 'Floor Press, Single-Arm Row, DB RDL & Split Squat',
+          durationMin: 38,
+          calories: 310,
+          estMorningBattery: estGoodBattery,
+          estReadiness: estGoodReadiness,
+          fatigueImpact: 'Moderate CNS',
+          equipment: `Dumbbells (${dbW})`,
+          badge: highDailyLoad ? 'ASSUMING GOOD SLEEP (80+) • VOLUME CAPPED' : 'ASSUMING GOOD SLEEP (80+) • TARGET',
+          summary: `Assuming good sleep tonight (Sleep ~82+, Morning Battery ${estGoodBattery}), tomorrow delivers full-body mechanical tension built strictly from your ${dbW} dumbbells to anchor ${leanMassStr}.`,
+          reasoning: [
+            { title: 'Full-Body Mechanical Tension', desc: `Covers push, pull, hinge, and squat patterns using ${dbW} dumbbells.` },
+            { title: 'Heart Rate & Cardiac EPOC', desc: `75s rest periods sustain muscular tension with controlled cardiovascular demand.` },
+            { title: 'Projected Sleep & CNS Priming', desc: `Assuming an <strong>80+ Sleep Score</strong> and <strong>${estGoodBattery} Morning Battery</strong> (Readiness ${estGoodReadiness}).` },
+            { title: 'Deficit Runway Alignment', desc: `Anchors ${leanMassStr} while driving the ${fatToLoseStr} fat loss toward 15.0%.` }
+          ],
+          blueprint: [
+            { name: 'Dumbbell Chest Floor Press', prescription: `${mainSetCount} × 10 @ ${dbW} (75s rest)`, cue: 'Pause triceps softly on floor, press explosively.' },
+            { name: 'Single-Arm Dumbbell Row', prescription: `${mainSetCount} × 10/side @ ${dbW} (75s rest)`, cue: 'Flat spine, drive elbow to hip pocket.' },
+            { name: 'Dumbbell Romanian Deadlift', prescription: `${mainSetCount} × 10 @ ${dbW} (75s rest)`, cue: 'Push hips back, crisp glute lockout.' },
+            { name: 'Dumbbell Split Squat', prescription: `3 × 8/side @ ${dbW} (75s rest)`, cue: 'Controlled descent, drive through front midfoot.' },
+            { name: 'Deadbug Isometric Core Reset', prescription: '3 × 40s (45s rest)', cue: 'Lumbar flat, slow steady exhales.' }
+          ],
+          alternative: {
+            presetKey: 'option_c',
+            title: 'Option C: Active Recovery & Synovial Restoration',
+            desc: 'Light 25-min outdoor recovery walk + banded joint restoration if joints require deload.'
+          }
+        };
+      }
+      if (!eq.hasBarbell && !eq.hasDb) {
+        return {
+          presetKey: 'option_b',
+          title: 'Option B: Bodyweight Full-Body Strength & Conditioning',
+          subtitle: 'Push-Ups, Split Squats, Glute Bridges, Core & Zone 2 Walk',
+          durationMin: 32,
+          calories: 240,
+          estMorningBattery: estGoodBattery,
+          estReadiness: estGoodReadiness,
+          fatigueImpact: 'Low-Moderate CNS',
+          equipment: 'Bodyweight',
+          badge: highDailyLoad ? 'ASSUMING GOOD SLEEP (80+) • VOLUME CAPPED' : 'ASSUMING GOOD SLEEP (80+) • TARGET',
+          summary: `Assuming good sleep tonight (Sleep ~82+, Morning Battery ${estGoodBattery}), tomorrow delivers full-body bodyweight tension and aerobic conditioning with no extra gear needed.`,
+          reasoning: [
+            { title: 'Zero-Gear Tension & Control', desc: `Uses tempo bodyweight push, lunge, bridge, and plank patterns to anchor ${leanMassStr}.` },
+            { title: 'Heart Rate & Conditioning', desc: `Steady pacing delivers clean expenditure with minimal joint strain.` },
+            { title: 'Projected Sleep & CNS Priming', desc: `Assuming an <strong>80+ Sleep Score</strong> and <strong>${estGoodBattery} Morning Battery</strong> (Readiness ${estGoodReadiness}).` },
+            { title: 'Deficit Runway Alignment', desc: `Sustains momentum toward 15.0% body fat (${targetWtStr}).` }
+          ],
+          blueprint: [
+            { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: `${mainSetCount} × 15 @ Bodyweight (60s rest)`, cue: '3-second eccentric, rigid plank bodyline.' },
+            { name: 'Bodyweight Split Squat', prescription: '3 × 10/side (60s rest)', cue: 'Tall torso, controlled knee touch.' },
+            { name: 'Glute Bridge Hold', prescription: '3 × 45s (45s rest)', cue: 'Drive through heels, strong glute squeeze.' },
+            { name: 'Hollow Plank Shoulder Taps', prescription: '3 × 40s (45s rest)', cue: 'Zero hip sway, smooth nasal breathing.' },
+            { name: 'Zone 2 Brisk Walk', prescription: '15 min @ 105–118 bpm', cue: 'Relaxed stride, nasal breathing.' }
+          ],
+          alternative: {
+            presetKey: 'option_c',
+            title: 'Option C: Active Recovery & Synovial Restoration',
+            desc: 'Light 25-min outdoor recovery walk + mobility if joints feel stiff.'
+          }
+        };
+      }
       return {
         presetKey: 'option_a',
-        title: 'Option A: Heavy Barbell Squat, Bench & Hinge',
-        subtitle: 'Full-Body Compound Mechanical Tension (Squat Rack & Bench)',
+        title: `Option A: Heavy Barbell Squat, ${eq.hasBench ? 'Bench' : 'Floor Press'} & Hinge`,
+        subtitle: `Full-Body Compound Mechanical Tension (${bbEquipLabel})`,
         durationMin: 45,
         calories: 340,
         estMorningBattery: estGoodBattery,
         estReadiness: estGoodReadiness,
         fatigueImpact: 'High Mechanical Tension',
-        equipment: 'Barbell, Squat Rack & Bench',
+        equipment: bbEquipLabel,
         badge: highDailyLoad ? 'ASSUMING GOOD SLEEP (80+) • VOLUME CAPPED' : 'ASSUMING GOOD SLEEP (80+) • TARGET',
-        summary: `Assuming good sleep tonight (Sleep ~82+, Morning Battery ${estGoodBattery}), tomorrow delivers heavy compound mechanical tension across Squat, Bench Press, RDL, and Row${highDailyLoad ? ` (capped at 3 sets to respect today's ${todayCalories} kcal load)` : ''}, anchoring ${leanMassStr}.`,
+        summary: `Assuming good sleep tonight (Sleep ~82+, Morning Battery ${estGoodBattery}), tomorrow delivers heavy compound mechanical tension across Squat, ${eq.hasBench ? 'Bench Press' : 'Floor Press'}, RDL, and Row${highDailyLoad ? ` (capped at 3 sets to respect today's ${todayCalories} kcal load)` : ''}, anchoring ${leanMassStr}.`,
         reasoning: [
           {
             title: 'High Mechanical Tension Required',
@@ -3415,7 +3987,7 @@ function generateWorkoutFromGearAndGoal() {
         ],
         blueprint: [
           { name: 'Barbell Back Squat', prescription: `${mainSetCount} × ${rxSquat.reps} @ ${fmtLoad(rxSquat.weight)} (120s rest)`, cue: 'Unrack from squat rack, chest up, knees track over toes, drive through midfoot.' },
-          { name: 'Barbell Flat Bench Press', prescription: `${mainSetCount} × ${rxBench.reps} @ ${fmtLoad(rxBench.weight)} (90s rest)`, cue: 'Shoulder blades retracted on bench, leg drive, touch lower sternum.' },
+          { name: pressName, prescription: `${mainSetCount} × ${rxBench.reps} @ ${fmtLoad(rxBench.weight)} (90s rest)`, cue: pressCue },
           { name: 'Barbell Romanian Deadlift (RDL)', prescription: `${mainSetCount} × ${rxRdl.reps} @ ${fmtLoad(rxRdl.weight)} (90s rest)`, cue: 'Hips back, neutral spine, explosive glute lockout.' },
           { name: 'Barbell Pendlay Row', prescription: `${mainSetCount} × ${rxRow.reps} @ ${fmtLoad(rxRow.weight)} (90s rest)`, cue: 'Dead-stop from floor each rep, strict horizontal torso.' },
           { name: 'Barbell Overhead / Z-Press', prescription: `3 × ${rxZPress.reps} @ ${fmtLoad(rxZPress.weight)} (60s rest)`, cue: 'Strict overhead deltoid press; core braced tight.' }
@@ -3766,7 +4338,8 @@ ${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px soli
           type = 'strength';
           strLeft--;
         } else if (condLeft > 0) {
-          plan = 'Skipping / Conditioning';
+          const _hasSpeedrope = !(typeof gearConfig !== 'undefined' && gearConfig && gearConfig.speedrope && !gearConfig.speedrope.active);
+          plan = _hasSpeedrope ? 'Skipping / Conditioning' : 'Conditioning / Work Capacity';
           type = 'cond';
           condLeft--;
         }
@@ -4046,8 +4619,13 @@ ${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px soli
       let ctaText = 'Start Workout ➔';
       let optionId = 'bb_upper_hinge';
 
+      const _gc = (typeof gearConfig !== 'undefined' && gearConfig) ? gearConfig : {};
+      const _hasLandmine = !(_gc.landmine && !_gc.landmine.active);
+      const _hasBench = !(_gc.bench && !_gc.bench.active);
+      const _hasSpeedrope = !(_gc.speedrope && !_gc.speedrope.active);
+      const _hasKb = !(_gc.kb && !_gc.kb.active);
       const gearTitleMap = {
-        gym: 'Home Gym Barbell & Landmine',
+        gym: _hasLandmine ? 'Home Gym Barbell & Landmine' : (_hasBench ? 'Home Gym Barbell & Bench' : 'Home Gym Barbell'),
         kb: 'Heavy Kettlebell Grinds',
         bodyweight: 'Work Capacity & Bodyweight'
       };
@@ -4136,18 +4714,18 @@ ${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px soli
         optionLabels = {
           option_a: 'Barbell Deload',
           option_kb: 'Light KB Flow',
-          option_b: '⭐ Skipping / Cond',
+          option_b: _hasSpeedrope ? '⭐ Skipping / Cond' : '⭐ Work Capacity',
           option_c: 'Zone 2 Flush'
         };
         badge = domsRoute === 'cond_focus'
           ? '🛡️ SMART PLAN B • CONDITIONING (UPPER SORE)'
           : '⚡ ACTIVE CONDITIONING RECOMMENDED';
         title = domsRoute === 'cond_focus'
-          ? 'Smart Plan B: Lower Conditioning & Skipping (Upper Resting)'
-          : 'Skipping & Conditioning Flush (Muscles Rebuilding)';
+          ? (_hasSpeedrope ? 'Smart Plan B: Lower Conditioning & Skipping (Upper Resting)' : 'Smart Plan B: Lower Conditioning & Work Capacity (Upper Resting)')
+          : (_hasSpeedrope ? 'Skipping & Conditioning Flush (Muscles Rebuilding)' : 'Conditioning & Work Capacity Flush (Muscles Rebuilding)');
         goldfishReason = domsRoute === 'cond_focus'
-          ? 'Upper body soreness noted — pivoting to lower-body conditioning or skipping keeps fat burn high while chest, back, and shoulders recover.'
-          : 'Upper and lower strength patterns were both loaded within 48h. Skipping or light conditioning keeps your engine sharp and flushes DOMS while muscles rebuild — zero junk volume.';
+          ? (_hasSpeedrope ? 'Upper body soreness noted — pivoting to lower-body conditioning or skipping keeps fat burn high while chest, back, and shoulders recover.' : 'Upper body soreness noted — pivoting to lower-body conditioning keeps fat burn high while chest, back, and shoulders recover.')
+          : (_hasSpeedrope ? 'Upper and lower strength patterns were both loaded within 48h. Skipping or light conditioning keeps your engine sharp and flushes DOMS while muscles rebuild — zero junk volume.' : 'Upper and lower strength patterns were both loaded within 48h. Light conditioning keeps your engine sharp and flushes DOMS while muscles rebuild — zero junk volume.');
         ctaText = 'Open Recommended Workouts →';
         isRest = false;
       } else if (mode === 'lower_hinge') {
@@ -4404,7 +4982,7 @@ ${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px soli
         } else {
           secondSession = {
             archetypeKey: 'option_b',
-            title: '20–30m Conditioning / Kettlebell Finisher',
+            title: _hasKb ? '20–30m Conditioning / Kettlebell Finisher' : '20–30m Conditioning Finisher',
             durationMin: 25,
             targetBurn: 260,
             reason: `With ${effectiveBodyBattery}% Body Battery remaining and a light ${completedCheck.calories} kcal morning session, a crisp conditioning finisher widens today's caloric deficit cleanly.`
