@@ -115,29 +115,33 @@ LEGACY_EXERCISE_ALIASES: Set[str] = {"kb_goblet_lunge"}
 JOINT_CONTRAINDICATIONS: Dict[str, Set[str]] = {
     "lumbar": {
         "barbell_squat", "barbell_front_squat", "barbell_rdl", "barbell_zercher_squat", "barbell_z_press", "barbell_pendlay_row",
-        "kb_heavy_rdl", "kb_swings", "kb_front_rack_squat", "slam_ball_slams",
+        "kb_heavy_rdl", "kb_swings", "kb_american_swing", "kb_spiral_clean_press", "kb_hang_power_snatch", "kb_front_rack_squat", "slam_ball_slams",
         "for_time_kb_chipper", "emom_hybrid_10", "amrap_hybrid_10",
     },
     "shoulders": {
         "weighted_dips", "bench_dips", "barbell_z_press", "barbell_bench_press",
         "kb_clean_and_strict_press", "half_kneeling_kb_press", "pike_pushups",
+        "kb_american_swing", "kb_spiral_clean_press", "kb_hang_power_snatch", "bw_side_plank_rotation",
     },
     "knees": {
         "barbell_squat", "barbell_front_squat", "barbell_zercher_squat", "kb_front_rack_squat", "goblet_squat", "split_squat",
+        "kb_bulgarian_split_squat", "kb_cossack_squat",
         "box_step_ups", "speed_rope_intervals", "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
         "kb_goblet_lunge",
     },
     "elbows": {
-        "weighted_dips", "bench_dips", "kb_clean_and_strict_press", "barbell_floor_press",
+        "weighted_dips", "bench_dips", "kb_clean_and_strict_press", "kb_hang_power_snatch", "barbell_floor_press",
         "narrow_pushups", "pushups_renegade", "slam_ball_slams", "pull_ups",
     },
     "wrists": {
         "pushups_renegade", "narrow_pushups", "incline_pushups", "pike_pushups", "plank_shoulder_taps",
-        "weighted_dips", "bench_dips", "kb_clean_and_strict_press", "kb_front_rack_squat",
+        "weighted_dips", "bench_dips", "kb_clean_and_strict_press", "kb_spiral_clean_press", "kb_hang_power_snatch",
+        "bw_side_plank_rotation", "kb_front_rack_squat",
         "barbell_zercher_squat", "barbell_front_squat", "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
     },
     "ankles": {
         "speed_rope_intervals", "box_step_ups", "farmers_walk", "kb_suitcase_carry", "split_squat",
+        "kb_bulgarian_split_squat", "kb_cossack_squat",
         "barbell_squat", "barbell_front_squat", "single_leg_rdl", "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
     },
 }
@@ -182,11 +186,12 @@ MOVEMENT_RESTRICTION_EXERCISES: Dict[str, Set[str]] = {
     },
     "deep_hip_hinge": {
         "barbell_rdl", "kb_heavy_rdl", "db_rdl", "single_leg_rdl",
-        "kb_swings", "slam_ball_slams", "barbell_pendlay_row", "kb_gorilla_row",
+        "kb_swings", "kb_american_swing", "kb_hang_power_snatch", "slam_ball_slams", "barbell_pendlay_row", "kb_gorilla_row",
         "for_time_kb_chipper", "emom_hybrid_10", "amrap_hybrid_10",
     },
     "overhead_pressing": {
-        "barbell_z_press", "kb_clean_and_strict_press", "half_kneeling_kb_press", "pike_pushups",
+        "barbell_z_press", "kb_clean_and_strict_press", "kb_spiral_clean_press", "kb_hang_power_snatch", "kb_american_swing",
+        "half_kneeling_kb_press", "pike_pushups",
     },
     "deep_horizontal_push": {
         "weighted_dips", "bench_dips", "barbell_bench_press",
@@ -194,10 +199,10 @@ MOVEMENT_RESTRICTION_EXERCISES: Dict[str, Set[str]] = {
     },
     "deep_knee_flexion": {
         "barbell_squat", "barbell_front_squat", "barbell_zercher_squat", "kb_front_rack_squat",
-        "goblet_squat", "split_squat", "box_step_ups", "kb_goblet_lunge",
+        "goblet_squat", "split_squat", "kb_bulgarian_split_squat", "kb_cossack_squat", "box_step_ups", "kb_goblet_lunge",
     },
     "ballistic_impact": {
-        "speed_rope_intervals", "tabata_rope_core", "kb_swings", "slam_ball_slams",
+        "speed_rope_intervals", "tabata_rope_core", "kb_swings", "kb_american_swing", "kb_hang_power_snatch", "slam_ball_slams",
         "emom_hybrid_10", "amrap_hybrid_10", "for_time_kb_chipper",
     },
     "terminal_elbow_lockout": {
@@ -208,11 +213,12 @@ MOVEMENT_RESTRICTION_EXERCISES: Dict[str, Set[str]] = {
     "wrist_extension_load": {
         "pushups_renegade", "narrow_pushups", "incline_pushups", "pike_pushups",
         "plank_shoulder_taps", "weighted_dips", "bench_dips",
-        "kb_clean_and_strict_press", "kb_front_rack_squat", "barbell_zercher_squat", "barbell_front_squat",
+        "kb_clean_and_strict_press", "kb_spiral_clean_press", "kb_hang_power_snatch",
+        "kb_front_rack_squat", "barbell_zercher_squat", "barbell_front_squat",
     },
     "heavy_grip_pull": {
         "barbell_rdl", "kb_heavy_rdl", "db_rdl", "barbell_pendlay_row", "barbell_yates_row",
-        "kb_gorilla_row", "db_single_arm_row", "inverted_row", "farmers_walk", "kb_suitcase_carry", "pull_ups",
+        "kb_gorilla_row", "kb_bulgarian_split_squat", "db_single_arm_row", "inverted_row", "farmers_walk", "kb_suitcase_carry", "pull_ups",
     },
     "explosive_calf_achilles": {
         "speed_rope_intervals", "tabata_rope_core", "box_step_ups", "split_squat",
@@ -247,7 +253,7 @@ def _ex(
     }
 
 
-# Complete 57-exercise parity registry matching js/workout-catalog.js:getAllExercises()
+# Complete 72-exercise parity registry matching js/workout-catalog.js:getAllExercises()
 EXERCISE_BIOMECHANICS: Dict[str, Dict[str, Any]] = {item["id"]: item for item in [
     _ex("barbell_rdl", "Barbell Romanian Deadlift (RDL)", "hip_hinge",
         ["hamstrings", "glutes"], ["spinal_erectors", "forearms"], ["lumbar"],
@@ -444,6 +450,27 @@ EXERCISE_BIOMECHANICS: Dict[str, Dict[str, Any]] = {item["id"]: item for item in
     _ex("barbell_front_squat", "Barbell Front Squat (Front-Loaded)", "squat",
         ["quadriceps", "glutes"], ["core", "upper_back"], ["knees", "wrists", "lumbar", "ankles"],
         "anterior_lower", ["axial_spinal_loading", "deep_knee_flexion", "wrist_extension_load"], "low", "high"),
+    _ex("kb_american_swing", "American Kettlebell Swing", "hip_hinge",
+        ["glutes", "hamstrings", "deltoids"], ["core", "spinal_erectors", "upper_traps"], ["lumbar", "shoulders"],
+        "posterior_chain", ["deep_hip_hinge", "overhead_pressing", "ballistic_impact"], "moderate", "low"),
+    _ex("kb_spiral_clean_press", "Spiral Clean and Press", "vertical_push",
+        ["deltoids", "triceps", "glutes"], ["lats", "core", "forearms"], ["shoulders", "wrists", "lumbar"],
+        "rotational_overhead", ["overhead_pressing", "wrist_extension_load", "axial_spinal_loading"], "moderate", "low"),
+    _ex("kb_hang_power_snatch", "Hang Power Snatch", "vertical_push",
+        ["glutes", "hamstrings", "deltoids"], ["upper_traps", "core", "forearms"], ["shoulders", "wrists", "lumbar", "elbows"],
+        "explosive_overhead", ["overhead_pressing", "ballistic_impact", "deep_hip_hinge", "wrist_extension_load"], "moderate", "low"),
+    _ex("kb_bulgarian_split_squat", "Bulgarian Split Squat (Kettlebell)", "squat",
+        ["quadriceps", "glutes"], ["hip_flexors", "core", "forearms"], ["knees", "ankles"],
+        "unilateral_lower", ["deep_knee_flexion", "heavy_grip_pull"], "low", "low"),
+    _ex("kb_cossack_squat", "Cossack Squat (Kettlebell)", "squat",
+        ["adductors", "quadriceps", "glutes"], ["hip_flexors", "core"], ["knees", "ankles"],
+        "lateral_lower_mobility", ["deep_knee_flexion"], "low", "low"),
+    _ex("bw_side_plank_rotation", "Side Plank with Thoracic Rotation", "core_carry",
+        ["obliques", "core"], ["thoracic_rotators", "deltoids"], ["shoulders", "wrists"],
+        "anti_rotation_core", [], "low", "none"),
+    _ex("mob_worlds_greatest_stretch", "World's Greatest Stretch", "mobility",
+        ["hip_flexors", "thoracic_spine"], ["hamstrings", "glutes", "shoulders"], [],
+        "mobility_reset", [], "low", "none"),
 ]}
 
 _SET_SUFFIX_RE = re.compile(r"^(.+)_(\d+)$")

@@ -47,6 +47,7 @@ import resilience_service
 import set_matcher
 import state_store
 import time_utils
+import workout_programs
 from time_utils import uk_now, uk_today_str
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -3671,3 +3672,58 @@ def export_resilience_clinical_summary(
         )
     except resilience_service.ResilienceValidationError as exc:
         return _resilience_error_response(exc)
+
+
+@app.get("/api/programs")
+def list_programs_endpoint():
+    programs = db.list_workout_programs()
+    return JSONResponse(
+        status_code=200,
+        content={"programs": programs},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.get("/api/programs/{program_id}")
+def get_program_endpoint(program_id: str):
+    program = db.get_workout_program(program_id)
+    if program is None:
+        return JSONResponse(
+            status_code=404,
+            content={"detail": f"Program '{program_id}' not found"},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    return JSONResponse(
+        status_code=200,
+        content=program,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.put("/api/programs/{program_id}/config")
+def update_program_config_endpoint(program_id: str, payload: Dict[str, Any]):
+    _reject_non_finite_json(payload, "program_config")
+    existing = db.get_workout_program(program_id)
+    if existing is None:
+        return JSONResponse(
+            status_code=404,
+            content={"detail": f"Program '{program_id}' not found"},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    try:
+        updates = workout_programs.sanitize_program_config_update(
+            payload,
+            duration_weeks=int(existing.get("duration_weeks") or 8),
+        )
+    except ValueError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={"detail": str(exc)},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    updated = db.update_workout_program_config(program_id, updates)
+    return JSONResponse(
+        status_code=200,
+        content=updated,
+        headers={"Cache-Control": "no-store, private"},
+    )

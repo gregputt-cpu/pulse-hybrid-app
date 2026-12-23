@@ -6411,3 +6411,442 @@ body.workout-focus-mode .rest-bar-box.rest-active {
     display: block !important;
   }
 }
+
+/* ==================== WORKOUT PROGRAMS (ZERO HARDCODED HEX) ==================== */
+.wp-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 18px;
+}
+
+.wp-hero-card,
+.wp-panel,
+.wp-day-card {
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.wp-hero-top,
+.wp-panel-head,
+.wp-day-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wp-eyebrow {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--primary);
+}
+
+.wp-title {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.wp-source-link {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: none;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  border-radius: 7px;
+  padding: 5px 9px;
+}
+
+.wp-chip-row,
+.wp-header-badges,
+.wp-block-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wp-chip-row {
+  margin-top: 8px;
+}
+
+.wp-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  border-radius: 6px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+}
+
+.wp-badge-phase {
+  color: var(--resilience-text-on-fill);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.wp-badge-rpe {
+  color: var(--resilience-building);
+}
+
+.wp-badge-rest {
+  color: var(--resilience-steady);
+}
+
+.wp-badge-subtle {
+  color: var(--text-muted);
+}
+
+.wp-guardrail-banner {
+  border-radius: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--resilience-building);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.wp-guardrail-banner strong {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--resilience-building);
+  margin-bottom: 4px;
+}
+
+.wp-guardrail-banner p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.wp-guardrail-sub {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--resilience-high-strain);
+}
+
+.wp-panel-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-primary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.wp-week-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.wp-week-pill,
+.wp-weight-pill,
+.wp-mini-pill {
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+
+.wp-week-pill.active,
+.wp-weight-pill.active,
+.wp-mini-pill.active {
+  background: var(--primary);
+  color: var(--resilience-text-on-fill);
+  border-color: var(--primary);
+}
+
+.wp-active-rule {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+
+.wp-w56-row,
+.wp-weight-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.wp-muted-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.wp-phase-details {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.wp-phase-details summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.wp-phase-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.wp-phase-row {
+  display: grid;
+  grid-template-columns: 58px 115px 1fr;
+  gap: 6px;
+  align-items: baseline;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.wp-phase-row.active {
+  border-color: var(--primary);
+}
+
+.wp-phase-tag {
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.wp-phase-rule {
+  color: var(--text-secondary);
+}
+
+.wp-custom-weight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-left: auto;
+}
+
+.wp-custom-weight input,
+.wp-input-group input {
+  width: 68px;
+  min-height: 36px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 4px 6px;
+  text-align: center;
+}
+
+.wp-reset-btn,
+.wp-mini-btn,
+.wp-done-btn {
+  min-height: 34px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+
+.wp-done-btn.active {
+  background: var(--resilience-steady);
+  color: var(--resilience-text-on-fill);
+  border-color: var(--resilience-steady);
+}
+
+.wp-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wp-day-card.wp-day-done {
+  border-color: var(--resilience-steady);
+}
+
+.wp-rest-card {
+  opacity: 0.9;
+}
+
+.wp-day-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.wp-day-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.wp-session-notes,
+.wp-rest-note {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.wp-parity-bar {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+.wp-parity-ok {
+  border-color: var(--resilience-steady);
+}
+
+.wp-parity-warn {
+  border-color: var(--resilience-building);
+}
+
+.wp-parity-sub {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.wp-blocks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.wp-block-row {
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  padding: 9px;
+}
+
+.wp-block-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.wp-block-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.wp-block-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  text-transform: capitalize;
+}
+
+.wp-block-cue,
+.wp-block-note {
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.38;
+}
+
+.wp-block-note {
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.wp-block-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.wp-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.wp-input-group input {
+  width: 100%;
+}
+
+.wp-launch-btn {
+  margin-top: 10px;
+  width: 100%;
+  min-height: 44px;
+  border-radius: 9px;
+  border: none;
+  background: var(--primary);
+  color: var(--resilience-text-on-fill);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+@media (max-width: 480px) {
+  .wp-phase-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .wp-block-inputs {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

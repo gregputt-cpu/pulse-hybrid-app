@@ -249,6 +249,9 @@
       const repStr = String(ex.targetReps || '');
       const prog = getConditioningProgression(id);
 
+      if (ex.format === 'strength') {
+        return { isTimed: false, format: 'strength' };
+      }
       if (ex.format === 'interval' || id.includes('rope') || id.includes('tabata')) {
         const wSec = (prog && prog.workSec) ? prog.workSec : (ex.workSec || 45);
         const rSec = (prog && prog.restSec !== undefined) ? prog.restSec : (ex.restSec !== undefined ? ex.restSec : 15);
@@ -256,8 +259,11 @@
         return { isTimed: true, format: 'interval', workSec: wSec, restSec: rSec, rounds: rnds, label: `${rnds} Rounds × ${wSec}s Work / ${rSec}s Rest` };
       }
       if (ex.format === 'emom' || id.includes('emom')) {
-        const rnds = (prog && prog.nextRounds) ? prog.nextRounds : (ex.rounds || ex.setsCount || 10);
-        return { isTimed: true, format: 'emom', workSec: 60, restSec: 0, rounds: rnds, label: `${rnds}-Min EMOM (60s Rounds)` };
+        const rnds = ex.fromProgram
+          ? (Number(ex.rounds || ex.setsCount || 10))
+          : ((prog && prog.nextRounds) ? prog.nextRounds : (ex.rounds || ex.setsCount || 10));
+        const intervalSec = ex.fromProgram ? Number(ex.intervalSec || ex.workSec || 60) : 60;
+        return { isTimed: true, format: 'emom', workSec: intervalSec, restSec: 0, rounds: rnds, label: `${rnds}-Min EMOM (${intervalSec}s Rounds)` };
       }
       if (ex.format === 'kb_flow' || id.startsWith('kb_flow_')) {
         const dur = (prog && prog.durationSec) ? prog.durationSec : (ex.durationSec || 1800);

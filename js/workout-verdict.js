@@ -1,29 +1,33 @@
     const JOINT_CONTRAINDICATIONS = {
       lumbar: new Set([
         'barbell_squat', 'barbell_front_squat', 'barbell_rdl', 'barbell_zercher_squat', 'barbell_z_press', 'barbell_pendlay_row',
-        'kb_heavy_rdl', 'kb_swings', 'kb_front_rack_squat', 'slam_ball_slams',
+        'kb_heavy_rdl', 'kb_swings', 'kb_american_swing', 'kb_spiral_clean_press', 'kb_hang_power_snatch', 'kb_front_rack_squat', 'slam_ball_slams',
         'for_time_kb_chipper', 'emom_hybrid_10', 'amrap_hybrid_10'
       ]),
       shoulders: new Set([
         'weighted_dips', 'bench_dips', 'barbell_z_press', 'barbell_bench_press',
-        'kb_clean_and_strict_press', 'half_kneeling_kb_press', 'pike_pushups'
+        'kb_clean_and_strict_press', 'half_kneeling_kb_press', 'pike_pushups',
+        'kb_american_swing', 'kb_spiral_clean_press', 'kb_hang_power_snatch', 'bw_side_plank_rotation'
       ]),
       knees: new Set([
         'barbell_squat', 'barbell_front_squat', 'barbell_zercher_squat', 'kb_front_rack_squat', 'goblet_squat', 'split_squat',
+        'kb_bulgarian_split_squat', 'kb_cossack_squat',
         'box_step_ups', 'speed_rope_intervals', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper',
         'kb_goblet_lunge'
       ]),
       elbows: new Set([
-        'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'barbell_floor_press',
+        'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_hang_power_snatch', 'barbell_floor_press',
         'narrow_pushups', 'pushups_renegade', 'slam_ball_slams', 'pull_ups'
       ]),
       wrists: new Set([
         'pushups_renegade', 'narrow_pushups', 'incline_pushups', 'pike_pushups', 'plank_shoulder_taps',
-        'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_front_rack_squat',
+        'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_spiral_clean_press', 'kb_hang_power_snatch',
+        'bw_side_plank_rotation', 'kb_front_rack_squat',
         'barbell_zercher_squat', 'barbell_front_squat', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'
       ]),
       ankles: new Set([
         'speed_rope_intervals', 'box_step_ups', 'farmers_walk', 'kb_suitcase_carry', 'split_squat',
+        'kb_bulgarian_split_squat', 'kb_cossack_squat',
         'barbell_squat', 'barbell_front_squat', 'single_leg_rdl', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'
       ])
     };
@@ -72,15 +76,15 @@
     const JOINT_MOBILITY_FALLBACKS = ['deadbug_hold', 'glute_bridge_hold', 'zone2_flush', 'thoracic_openers'];
 
     const MOVEMENT_RESTRICTION_EXERCISES = {
-      axial_spinal_loading: new Set(['barbell_squat', 'barbell_front_squat', 'barbell_zercher_squat', 'barbell_z_press', 'barbell_pendlay_row', 'kb_front_rack_squat', 'farmers_walk', 'kb_suitcase_carry']),
-      deep_hip_hinge: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'single_leg_rdl', 'kb_swings', 'slam_ball_slams', 'barbell_pendlay_row', 'kb_gorilla_row', 'for_time_kb_chipper', 'emom_hybrid_10', 'amrap_hybrid_10']),
-      overhead_pressing: new Set(['barbell_z_press', 'kb_clean_and_strict_press', 'half_kneeling_kb_press', 'pike_pushups']),
+      axial_spinal_loading: new Set(['barbell_squat', 'barbell_front_squat', 'barbell_zercher_squat', 'barbell_z_press', 'barbell_pendlay_row', 'kb_front_rack_squat', 'kb_spiral_clean_press', 'farmers_walk', 'kb_suitcase_carry']),
+      deep_hip_hinge: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'single_leg_rdl', 'kb_swings', 'kb_american_swing', 'kb_hang_power_snatch', 'slam_ball_slams', 'barbell_pendlay_row', 'kb_gorilla_row', 'for_time_kb_chipper', 'emom_hybrid_10', 'amrap_hybrid_10']),
+      overhead_pressing: new Set(['barbell_z_press', 'kb_clean_and_strict_press', 'kb_spiral_clean_press', 'kb_hang_power_snatch', 'kb_american_swing', 'half_kneeling_kb_press', 'pike_pushups']),
       deep_horizontal_push: new Set(['weighted_dips', 'bench_dips', 'barbell_bench_press', 'pushups_renegade', 'narrow_pushups', 'incline_pushups']),
-      deep_knee_flexion: new Set(['barbell_squat', 'barbell_front_squat', 'barbell_zercher_squat', 'kb_front_rack_squat', 'goblet_squat', 'split_squat', 'box_step_ups', 'kb_goblet_lunge']),
-      ballistic_impact: new Set(['speed_rope_intervals', 'tabata_rope_core', 'kb_swings', 'slam_ball_slams', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper']),
+      deep_knee_flexion: new Set(['barbell_squat', 'barbell_front_squat', 'barbell_zercher_squat', 'kb_front_rack_squat', 'goblet_squat', 'split_squat', 'kb_bulgarian_split_squat', 'kb_cossack_squat', 'box_step_ups', 'kb_goblet_lunge']),
+      ballistic_impact: new Set(['speed_rope_intervals', 'tabata_rope_core', 'kb_swings', 'kb_american_swing', 'kb_hang_power_snatch', 'slam_ball_slams', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper']),
       terminal_elbow_lockout: new Set(['weighted_dips', 'bench_dips', 'barbell_bench_press', 'barbell_floor_press', 'kb_clean_and_strict_press', 'half_kneeling_kb_press', 'narrow_pushups', 'pushups_renegade', 'pike_pushups']),
-      wrist_extension_load: new Set(['pushups_renegade', 'narrow_pushups', 'incline_pushups', 'pike_pushups', 'plank_shoulder_taps', 'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_front_rack_squat', 'barbell_zercher_squat', 'barbell_front_squat']),
-      heavy_grip_pull: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'barbell_pendlay_row', 'barbell_yates_row', 'kb_gorilla_row', 'db_single_arm_row', 'inverted_row', 'farmers_walk', 'kb_suitcase_carry', 'landmine_row', 'pull_ups']),
+      wrist_extension_load: new Set(['pushups_renegade', 'narrow_pushups', 'incline_pushups', 'pike_pushups', 'plank_shoulder_taps', 'weighted_dips', 'bench_dips', 'kb_clean_and_strict_press', 'kb_spiral_clean_press', 'kb_hang_power_snatch', 'kb_front_rack_squat', 'barbell_zercher_squat', 'barbell_front_squat']),
+      heavy_grip_pull: new Set(['barbell_rdl', 'kb_heavy_rdl', 'db_rdl', 'barbell_pendlay_row', 'barbell_yates_row', 'kb_gorilla_row', 'kb_bulgarian_split_squat', 'db_single_arm_row', 'inverted_row', 'farmers_walk', 'kb_suitcase_carry', 'landmine_row', 'pull_ups']),
       explosive_calf_achilles: new Set(['speed_rope_intervals', 'tabata_rope_core', 'box_step_ups', 'split_squat', 'emom_hybrid_10', 'amrap_hybrid_10', 'for_time_kb_chipper'])
     };
 
@@ -2299,7 +2303,7 @@ function generateWorkoutFromGearAndGoal() {
     }
     window.renderWeeklyPatternBalance = renderWeeklyPatternBalance;
 
-    // WORKOUT TAB SUBVIEW SWITCHER (Prescribed vs Conditioning Timer vs Completed History)
+    // WORKOUT TAB SUBVIEW SWITCHER (Prescribed vs Programs vs Conditioning Timer vs Completed History)
     function switchTrainView(viewKey) {
       currentTrainView = viewKey;
       if (viewKey !== 'prescribed' && typeof _exitWorkoutFocusMode === 'function') {
@@ -2308,9 +2312,11 @@ function generateWorkoutFromGearAndGoal() {
       document.querySelectorAll('.train-subview-nav .btn-subview').forEach(b => b.classList.remove('active'));
       const balEl = document.getElementById('weeklyPatternBalance');
       const bp = document.getElementById('btnTrainPrescribed');
+      const bpr = document.getElementById('btnTrainPrograms');
       const bt = document.getElementById('btnTrainTimer');
       const bh = document.getElementById('btnTrainHistory');
       const vp = document.getElementById('trainViewPrescribed');
+      const vpr = document.getElementById('trainViewPrograms');
       const vt = document.getElementById('trainViewTimer');
       const vh = document.getElementById('trainViewHistory');
       const tb = document.getElementById('trainHistoryToolbar');
@@ -2318,14 +2324,25 @@ function generateWorkoutFromGearAndGoal() {
       if (viewKey === 'prescribed') {
         if (bp) bp.classList.add('active');
         if (vp) vp.style.display = 'flex';
+        if (vpr) vpr.style.display = 'none';
         if (vt) vt.style.display = 'none';
         if (vh) vh.style.display = 'none';
         if (balEl) balEl.style.display = 'none';
         if (tb) tb.style.display = 'none';
         renderCurrentExercise();
+      } else if (viewKey === 'programs') {
+        if (bpr) bpr.classList.add('active');
+        if (vp) vp.style.display = 'none';
+        if (vpr) vpr.style.display = 'flex';
+        if (vt) vt.style.display = 'none';
+        if (vh) vh.style.display = 'none';
+        if (balEl) balEl.style.display = 'none';
+        if (tb) tb.style.display = 'none';
+        if (typeof renderWorkoutProgramsView === 'function') renderWorkoutProgramsView();
       } else if (viewKey === 'timer') {
         if (bt) bt.classList.add('active');
         if (vp) vp.style.display = 'none';
+        if (vpr) vpr.style.display = 'none';
         if (vt) vt.style.display = 'flex';
         if (vh) vh.style.display = 'none';
         if (balEl) balEl.style.display = 'none';
@@ -2333,6 +2350,7 @@ function generateWorkoutFromGearAndGoal() {
       } else {
         if (bh) bh.classList.add('active');
         if (vp) vp.style.display = 'none';
+        if (vpr) vpr.style.display = 'none';
         if (vt) vt.style.display = 'none';
         if (vh) vh.style.display = 'flex';
         if (balEl) {

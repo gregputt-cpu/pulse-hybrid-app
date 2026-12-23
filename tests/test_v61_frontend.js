@@ -16,6 +16,7 @@ const SCRIPT_ORDER = [
   'js/workout-verdict.js',
   'js/workout-player.js',
   'js/workout-timers.js',
+  'js/workout-programs.js',
   'js/charts.js',
   'js/fuel-engine.js',
   'js/telemetry.js',
@@ -412,8 +413,9 @@ function createAppHarness(opts = {}) {
 
   // Train subview buttons + an unrelated .btn-subview outside .train-subview-nav
   const btnTrainPrescribed = elementsById.get('btnTrainPrescribed');
+  const btnTrainPrograms = elementsById.get('btnTrainPrograms');
   const btnTrainHistory = elementsById.get('btnTrainHistory');
-  const trainSubviewBtns = [btnTrainPrescribed, btnTrainHistory].filter(Boolean);
+  const trainSubviewBtns = [btnTrainPrescribed, btnTrainPrograms, btnTrainHistory].filter(Boolean);
   for (const b of trainSubviewBtns) b.classList.add('btn-subview');
   const unrelatedSubviewBtn = createMockElement('button', 'unrelatedSubviewBtn', elementsById);
   unrelatedSubviewBtn.classList.add('btn-subview', 'active');
@@ -1796,11 +1798,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.43`), `index.html missing ./${s}?v=6.43`);
+        assert(indexHtml.includes(`./${s}?v=6.44`), `index.html missing ./${s}?v=6.44`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.43'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.43'), 'index.html boot splash must display v6.43');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.43'), 'index.html Settings modal must display v6.43');
+      assert(indexHtml.includes('./css/styles.css?v=6.44'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.44'), 'index.html boot splash must display v6.44');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.44'), 'index.html Settings modal must display v6.44');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1966,7 +1968,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.43-20261222');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.44-20261223');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1995,7 +1997,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.43-20261222');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.44-20261223');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -4064,9 +4066,9 @@ async function runAllTests() {
       const app = createAppHarness();
       app.localStorage.clear();
 
-      // 1. Native Yates Row & Front Squat exist in catalog (65 total), swap search & plate math
+      // 1. Native Yates Row & Front Squat exist in catalog (72 total incl. v6.44 Commando KB), swap search & plate math
       const allEx = app.ctx.getAllExercises();
-      assert.strictEqual(allEx.length, 65, `Expected 65 catalog exercises, got ${allEx.length}`);
+      assert.strictEqual(allEx.length, 72, `Expected 72 catalog exercises, got ${allEx.length}`);
       const yatesEx = allEx.find(e => e.id === 'barbell_yates_row');
       const frontSqEx = allEx.find(e => e.id === 'barbell_front_squat');
       assert(yatesEx && yatesEx.family === 'pull', 'barbell_yates_row must exist in pull family');
@@ -5879,6 +5881,104 @@ async function runAllTests() {
         app43.cleanupTimers();
       }
       console.log('PASS [58] v6.43 Equipment-Aware Tomorrow Forecast, Archetype Filtering & Custom Gear Sync');
+    }
+
+    // [59] v6.44 Commando 4-Move Kettlebell Protocol
+    {
+      const app44 = createAppHarness();
+      try {
+        app44.localStorage.clear();
+        const progCode = fs.readFileSync(path.join(ROOT_DIR, 'js', 'workout-programs.js'), 'utf8');
+        const hexRx = /#[0-9a-fA-F]{3,8}\b/;
+        assert.strictEqual(hexRx.test(progCode), false, 'js/workout-programs.js must contain 0 hardcoded hex colors');
+        const cssBanner = '/* ==================== WORKOUT PROGRAMS (ZERO HARDCODED HEX) ==================== */';
+        const cssIdx = stylesCss.indexOf(cssBanner);
+        assert(cssIdx > 0, 'Expected Workout Programs CSS section in styles.css');
+        assert.strictEqual(hexRx.test(stylesCss.slice(cssIdx)), false, 'Workout Programs CSS must contain 0 hardcoded hex colors');
+
+        // 1. Seed schema integrity & guardrail banner
+        const prog = app44.ctx.COMMANDO_4_MOVE_KB_PROGRAM;
+        assert.strictEqual(prog.id, 'commando-4-move-kb-protocol');
+        assert.strictEqual(prog.duration_weeks, 8);
+        assert.strictEqual(prog.default_weight_kg, 20);
+        assert.deepStrictEqual(Array.from(prog.recommended_weight_range_kg), [16, 24]);
+        assert.strictEqual(prog.progression_plan.length, 5);
+        assert.strictEqual(prog.weekly_schedule.filter((s) => s.type !== 'rest').length, 4);
+        assert.strictEqual(prog.weekly_schedule.filter((s) => s.type === 'rest').length, 3);
+
+        app44.ctx.switchTrainView('programs');
+        assert.strictEqual(app44.document.getElementById('btnTrainPrograms').classList.contains('active'), true);
+        const programsHtml = app44.document.getElementById('trainViewPrograms').innerHTML;
+        assert(programsHtml.includes('Spread the 4 sessions across the week with 3 rest days.'), 'Guardrail banner must render overuse_warning verbatim');
+        assert(programsHtml.includes('Week 1 • Baseline'), 'Default phase badge must show Week 1 • Baseline');
+
+        // 2. Volume-matched Strength A vs Strength B parity (Week 1–2)
+        const parityW1 = app44.ctx.computeCommandoVolumeMatch();
+        assert.strictEqual(parityW1.volumeMatched, true, `Week 1 Strength A/B must be volume-matched: ${JSON.stringify(parityW1)}`);
+        assert.strictEqual(parityW1.sameWeight, true);
+        assert.strictEqual(parityW1.strengthATotal, 108, 'Strength A Week 1 total reps = 24+24+24+36 = 108');
+        assert.strictEqual(parityW1.strengthBTotal, 108, 'Strength B Week 1 total reps = 24+24+24+36 = 108');
+        assert(parityW1.rows.every((r) => r.bSets === r.aSets + 1 && r.bReps < r.aReps && r.aTotal === r.bTotal));
+
+        // 3. Progression rules: Week 3–4 (+1 rep A/B, +2 EMOM rounds), Week 8 Deload (-1 set)
+        app44.ctx.setCommandoProgramWeek(3);
+        const condW3 = app44.ctx.resolveCommandoSessionPlan('conditioning');
+        assert.strictEqual(condW3[0].id, 'kb_swings');
+        assert.strictEqual(condW3[0].format, 'emom');
+        assert.strictEqual(condW3[0].rounds, 12, 'Week 3–4 EMOM must add +2 rounds (10 -> 12)');
+        const saW3 = app44.ctx.resolveCommandoSessionPlan('strength_a');
+        assert.strictEqual(saW3[0].targetReps, 9, 'Week 3–4 Strength A must add +1 rep (8 -> 9)');
+        const sbW3 = app44.ctx.resolveCommandoSessionPlan('strength_b');
+        assert.strictEqual(sbW3[0].targetReps, 7, 'Week 3–4 Strength B must add +1 rep (6 -> 7)');
+
+        app44.ctx.setCommandoProgramWeek(8);
+        const saW8 = app44.ctx.resolveCommandoSessionPlan('strength_a');
+        assert.strictEqual(saW8[0].setsCount, 2, 'Week 8 Deload must drop 1 set (3 -> 2)');
+        const coreW8 = app44.ctx.resolveCommandoSessionPlan('core_mobility');
+        assert.strictEqual(coreW8[3].setsCount, 1, 'Week 8 Deload must drop 1 set on mobility (2 -> 1)');
+
+        // 4. Editable weight, overrides, syncStrengthBVolumeFromA & reset defaults
+        app44.ctx.setCommandoProgramWeek(1);
+        app44.ctx.setCommandoProgramWeight(24);
+        assert.strictEqual(app44.ctx.getCommandoProgramState().user_weight_kg, 24);
+        app44.ctx.updateCommandoBlockField('strength_a', 0, 'sets', 3);
+        app44.ctx.updateCommandoBlockField('strength_a', 0, 'reps', 12);
+        app44.ctx.updateCommandoBlockField('strength_a', 0, 'weight_kg', 16);
+        assert.strictEqual(app44.ctx.computeCommandoVolumeMatch().volumeMatched, false);
+        app44.ctx.syncStrengthBVolumeFromA();
+        const syncedParity = app44.ctx.computeCommandoVolumeMatch();
+        assert.strictEqual(syncedParity.volumeMatched, true, `Expected synced parity after syncStrengthBVolumeFromA: ${JSON.stringify(syncedParity)}`);
+        const sbSynced = syncedParity.rows.find((r) => r.exercise_id === 'kb_spiral_clean_press');
+        assert.strictEqual(sbSynced.bSets, 4);
+        assert.strictEqual(sbSynced.bReps, 9);
+        assert.strictEqual(sbSynced.bWeightKg, 16);
+
+        app44.ctx.resetCommandoProgramDefaults();
+        const resetSt = app44.ctx.getCommandoProgramState();
+        assert.strictEqual(resetSt.active_week, 1);
+        assert.strictEqual(resetSt.user_weight_kg, 20);
+        assert.strictEqual(Object.keys(resetSt.block_overrides).length, 0);
+
+        // 5. Launch Conditioning EMOM & Saturday rep-based strength overrides
+        app44.ctx.launchCommandoSession('conditioning');
+        const condFmt = app44.ctx.getExerciseFormatConfig(app44.eval('activeWorkoutPlan[0]'));
+        assert.strictEqual(condFmt.format, 'emom');
+        assert.strictEqual(condFmt.rounds, 10);
+        assert.strictEqual(condFmt.workSec, 60);
+
+        app44.ctx.launchCommandoSession('core_mobility');
+        const satPlan = app44.eval('activeWorkoutPlan');
+        const deadBugFmt = app44.ctx.getExerciseFormatConfig(satPlan[1]);
+        const wgsFmt = app44.ctx.getExerciseFormatConfig(satPlan[3]);
+        assert.strictEqual(satPlan[1].id, 'deadbug_hold');
+        assert.strictEqual(deadBugFmt.isTimed, false, 'Commando Saturday deadbug_hold must render editable rep sets (not hold timer)');
+        assert.strictEqual(satPlan[3].id, 'mob_worlds_greatest_stretch');
+        assert.strictEqual(wgsFmt.isTimed, false, 'mob_worlds_greatest_stretch must render editable rep sets (not steady stretch timer)');
+      } finally {
+        app44.localStorage.clear();
+        app44.cleanupTimers();
+      }
+      console.log('PASS [59] v6.44 Commando 4-Move Kettlebell Protocol');
     }
   } finally {
     app.cleanupTimers();

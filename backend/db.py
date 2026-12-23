@@ -284,6 +284,29 @@ def _init_db_unlocked() -> None:
                 UNIQUE (user_id, workout_date)
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS workout_programs (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                source_url TEXT,
+                equipment_json TEXT NOT NULL DEFAULT '[]',
+                default_weight_kg REAL NOT NULL DEFAULT 20,
+                recommended_min_kg REAL NOT NULL DEFAULT 16,
+                recommended_max_kg REAL NOT NULL DEFAULT 24,
+                duration_weeks INTEGER NOT NULL DEFAULT 8,
+                sessions_per_week INTEGER NOT NULL DEFAULT 4,
+                rest_days_per_week INTEGER NOT NULL DEFAULT 3,
+                overuse_warning TEXT NOT NULL,
+                progression_plan_json TEXT NOT NULL DEFAULT '[]',
+                weekly_schedule_json TEXT NOT NULL DEFAULT '[]',
+                active_week INTEGER NOT NULL DEFAULT 1 CHECK (active_week BETWEEN 1 AND 8),
+                user_weight_kg REAL NOT NULL DEFAULT 20,
+                block_overrides_json TEXT NOT NULL DEFAULT '{}',
+                completed_sessions_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_renpho_timestamp ON renpho_history(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_strength_timestamp ON strength_logs(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_strength_exercise ON strength_logs(exercise_id)")
@@ -321,6 +344,7 @@ def _init_db_unlocked() -> None:
                 WHERE id = NEW.id;
             END
         """)
+        seed_default_workout_programs(conn)
 
         cursor.execute("SELECT value FROM kv_store WHERE key = 'migrated_renpho_muscle_kg_v1'")
         if cursor.fetchone() is None:
@@ -2182,3 +2206,130 @@ def get_paroxysmal_episodes_between(
             (str(from_date)[:10], str(to_date)[:10]),
         ).fetchall()
     return [_row_to_paroxysmal_episode(r) for r in rows]
+
+
+def seed_default_workout_programs(conn: sqlite3.Connection) -> None:
+    """Idempotently seed built-in structured workout programs (preserves user edits)."""
+    import workout_programs
+
+    now_iso = uk_now().isoformat()
+    for prog in workout_programs.DEFAULT_WORKOUT_PROGRAMS:
+        rec_range = prog.get("recommended_weight_range_kg") or [16, 24]
+        rec_min = float(rec_range[0]) if len(rec_range) >= 1 else 16.0
+        rec_max = float(rec_range[1]) if len(rec_range) >= 2 else 24.0
+        default_w = float(prog.get("default_weight_kg") or 20.0)
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO workout_programs (
+                id, name, source_url, equipment_json,
+                default_weight_kg, recommended_min_kg, recommended_max_kg,
+                duration_weeks, sessions_per_week, rest_days_per_week,
+                overuse_warning, progression_plan_json, weekly_schedule_json,
+                active_week, user_weight_kg, block_overrides_json, completed_sessions_json,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, '{}', '{}', ?, ?)
+            """,
+            (
+                str(prog["id"]),
+                str(prog["name"]),
+                str(prog.get("source_url") or ""),
+                json.dumps(prog.get("equipment") or []),
+                default_w,
+                rec_min,
+                rec_max,
+                int(prog.get("duration_weeks") or 8),
+                int(prog.get("sessions_per_week") or 4),
+                int(prog.get("rest_days_per_week") or 3),
+                str(prog.get("overuse_warning") or ""),
+                json.dumps(prog.get("progression_plan") or []),
+                json.dumps(prog.get("weekly_schedule") or []),
+                default_w,
+                now_iso,
+                now_iso,
+            ),
+        )
+
+
+def list_workout_programs(conn: Optional[sqlite3.Connection] = None) -> List[Dict[str, Any]]:
+    import workout_programs
+
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute(
+            "SELECT * FROM workout_programs ORDER BY created_at ASC, id ASC"
+        ).fetchall()
+    return [workout_programs.build_program_response(dict(r)) for r in rows]
+
+
+def get_workout_program(
+    program_id: str,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict[str, Any]]:
+    import workout_programs
+
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        row = active_conn.execute(
+            "SELECT * FROM workout_programs WHERE id = ?",
+            (str(program_id),),
+        ).fetchone()
+    if row is None:
+        return None
+    return workout_programs.build_program_response(dict(row))
+
+
+def update_workout_program_config(
+    program_id: str,
+    updates: Dict[str, Any],
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict[str, Any]]:
+    import workout_programs
+
+    _ensure_initialized()
+    now_iso = uk_now().isoformat()
+    with _managed_conn(conn) as active_conn:
+        row = active_conn.execute(
+            "SELECT * FROM workout_programs WHERE id = ?",
+            (str(program_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        current = dict(row)
+        active_week = int(updates["active_week"]) if "active_week" in updates else int(current["active_week"])
+        user_weight_kg = float(updates["user_weight_kg"]) if "user_weight_kg" in updates else float(current["user_weight_kg"])
+        block_overrides_json = (
+            json.dumps(updates["block_overrides"])
+            if "block_overrides" in updates
+            else str(current["block_overrides_json"] or "{}")
+        )
+        completed_sessions_json = (
+            json.dumps(updates["completed_sessions"])
+            if "completed_sessions" in updates
+            else str(current["completed_sessions_json"] or "{}")
+        )
+        active_conn.execute(
+            """
+            UPDATE workout_programs
+            SET active_week = ?,
+                user_weight_kg = ?,
+                block_overrides_json = ?,
+                completed_sessions_json = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                active_week,
+                user_weight_kg,
+                block_overrides_json,
+                completed_sessions_json,
+                now_iso,
+                str(program_id),
+            ),
+        )
+        if conn is None:
+            active_conn.commit()
+        updated_row = active_conn.execute(
+            "SELECT * FROM workout_programs WHERE id = ?",
+            (str(program_id),),
+        ).fetchone()
+    return workout_programs.build_program_response(dict(updated_row)) if updated_row else None
