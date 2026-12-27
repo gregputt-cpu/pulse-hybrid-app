@@ -243,8 +243,9 @@
       const state = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
       const n = state.nutrition || {};
       const illnessToday = Boolean(n.illness_active === true && (!state.date || state.date === todayIso));
+      const holidayToday = Boolean(typeof getHolidayModeState === 'function' && getHolidayModeState(todayIso).active_today);
       const scheduledFuture = Boolean(active && trimKcal > 0 && effFrom && todayIso && todayIso < effFrom);
-      const appliedToday = Boolean(active && trimKcal > 0 && !scheduledFuture && !illnessToday);
+      const appliedToday = Boolean(active && trimKcal > 0 && !scheduledFuture && !illnessToday && !holidayToday);
       return {
         active: Boolean(active && trimKcal > 0),
         trim_kcal: trimKcal,
@@ -535,12 +536,243 @@ ${removalHtml}
       `;
     }
 
+    // ==================== HOLIDAY / PAUSE TRACKING MODE ====================
+    function _shiftIsoDays(isoStr, deltaDays) {
+      const base = isoStr && /^\d{4}-\d{2}-\d{2}$/.test(isoStr) ? isoStr : ((typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10));
+      const dt = new Date(`${base}T12:00:00Z`);
+      dt.setUTCDate(dt.getUTCDate() + Math.round(Number(deltaDays || 0)));
+      return dt.toISOString().slice(0, 10);
+    }
+
+    function _isoDayDiff(fromIso, toIso) {
+      if (!fromIso || !toIso) return 0;
+      const a = new Date(`${fromIso}T12:00:00Z`).getTime();
+      const b = new Date(`${toIso}T12:00:00Z`).getTime();
+      return Math.round((b - a) / 86400000);
+    }
+
+    function getHolidayModeState(todayIsoOpt = null) {
+      const todayIso = String(todayIsoOpt || ((typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10))).slice(0, 10);
+      let pref = null;
+      try {
+        const raw = localStorage.getItem('pulse_holiday_mode');
+        if (raw) pref = JSON.parse(raw);
+      } catch (e) {}
+      if (!pref || typeof pref !== 'object') {
+        const st = (typeof window !== 'undefined' && window.BAKED_LIVE_STATE) ? window.BAKED_LIVE_STATE : {};
+        const sum = (typeof window !== 'undefined' && window.PULSE_ANALYTICS_SUMMARY) ? window.PULSE_ANALYTICS_SUMMARY : {};
+        pref = (st.nutrition && st.nutrition.holiday_mode) || sum.holiday_mode || null;
+      }
+      if (!pref || typeof pref !== 'object' || pref.active !== true) {
+        return {
+          active: false,
+          active_today: false,
+          post_holiday_shield: false,
+          scale_shield_active: false,
+          shield_hours_remaining: 0,
+          days_remaining: 0,
+          start_date: '',
+          end_date: '',
+          label: ''
+        };
+      }
+      const startDate = pref.start_date ? String(pref.start_date).slice(0, 10) : '';
+      let endDate = pref.end_date ? String(pref.end_date).slice(0, 10) : '';
+      if (startDate && endDate && endDate < startDate) endDate = startDate;
+      const label = String(pref.label || '').trim().slice(0, 40) || 'Holiday Break';
+      const activeToday = Boolean((!startDate || todayIso >= startDate) && (!endDate || todayIso <= endDate));
+      let postHolidayShield = false;
+      let shieldHoursRemaining = 0;
+      if (!activeToday && endDate) {
+        const daysAfter = _isoDayDiff(endDate, todayIso);
+        if (daysAfter >= 1 && daysAfter <= 2) {
+          postHolidayShield = true;
+          shieldHoursRemaining = Math.max(24, (3 - daysAfter) * 24);
+        }
+      } else if (activeToday) {
+        shieldHoursRemaining = 48;
+      }
+      const daysRemaining = (activeToday && endDate) ? Math.max(0, _isoDayDiff(todayIso, endDate) + 1) : 0;
+      return {
+        active: true,
+        active_today: activeToday,
+        post_holiday_shield: postHolidayShield,
+        scale_shield_active: Boolean(activeToday || postHolidayShield),
+        shield_hours_remaining: shieldHoursRemaining,
+        days_remaining: daysRemaining,
+        start_date: startDate,
+        end_date: endDate,
+        label
+      };
+    }
+
+    function setHolidayModeState(nextObj, opts = {}) {
+      const normalized = (nextObj && typeof nextObj === 'object' && nextObj.active === true)
+        ? {
+            active: true,
+            start_date: nextObj.start_date ? String(nextObj.start_date).slice(0, 10) : '',
+            end_date: nextObj.end_date ? String(nextObj.end_date).slice(0, 10) : '',
+            label: String(nextObj.label || 'Holiday Break').trim().slice(0, 40) || 'Holiday Break'
+          }
+        : {
+            active: false,
+            start_date: '',
+            end_date: '',
+            label: ''
+          };
+      if (normalized.active && normalized.start_date && normalized.end_date && normalized.end_date < normalized.start_date) {
+        normalized.end_date = normalized.start_date;
+      }
+      try {
+        localStorage.setItem('pulse_holiday_mode', JSON.stringify(normalized));
+      } catch (e) {}
+      const computed = getHolidayModeState();
+      if (typeof window !== 'undefined') {
+        if (!window.BAKED_LIVE_STATE) window.BAKED_LIVE_STATE = {};
+        if (!window.BAKED_LIVE_STATE.nutrition) window.BAKED_LIVE_STATE.nutrition = {};
+        window.BAKED_LIVE_STATE.nutrition.holiday_mode = computed;
+      }
+      if (!(opts && opts.fromBoot) && typeof syncClientPreferencesToCloud === 'function') {
+        syncClientPreferencesToCloud('holiday_mode', true);
+      }
+      renderFuelPlanHolidayCard();
+      renderFuelPlateauTrimBanner();
+      if (typeof _updateFuelTodayFlexBanner === 'function') {
+        _updateFuelTodayFlexBanner((typeof window !== 'undefined' && window._lastFlexRefeedStatus) || null);
+      }
+      if (typeof renderMyNetDiaryEngine === 'function') {
+        try { renderMyNetDiaryEngine(); } catch (e) {}
+      }
+      if (typeof renderTodayTrainingRecommendations === 'function') {
+        try { renderTodayTrainingRecommendations(); } catch (e) {}
+      }
+      return computed;
+    }
+
+    function activateHolidayMode(daysCount = 4, labelOpt = 'Holiday Break') {
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const span = Math.max(1, Math.min(30, Math.round(Number(daysCount || 4))));
+      const endIso = _shiftIsoDays(todayIso, span - 1);
+      const lbl = String(labelOpt || 'Holiday Break').trim().slice(0, 40) || 'Holiday Break';
+      const st = setHolidayModeState({ active: true, start_date: todayIso, end_date: endIso, label: lbl });
+      if (typeof beep === 'function') beep(720, 0.06);
+      if (typeof showToast === 'function') showToast(`🎄 Holiday Mode on through ${endIso} — food tracking paused & Scale Shield active`);
+      return st;
+    }
+
+    function applyCustomHolidayModeDates() {
+      const startEl = typeof document !== 'undefined' ? document.getElementById('holidayStartInput') : null;
+      const endEl = typeof document !== 'undefined' ? document.getElementById('holidayEndInput') : null;
+      const labelEl = typeof document !== 'undefined' ? document.getElementById('holidayLabelInput') : null;
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const sVal = (startEl && startEl.value) ? String(startEl.value).slice(0, 10) : todayIso;
+      const eVal = (endEl && endEl.value) ? String(endEl.value).slice(0, 10) : _shiftIsoDays(sVal, 3);
+      if (eVal < sVal) {
+        if (typeof showToast === 'function') showToast('End date must be on or after start date');
+        return null;
+      }
+      const lbl = (labelEl && labelEl.value) ? String(labelEl.value).trim().slice(0, 40) : 'Holiday Break';
+      const st = setHolidayModeState({ active: true, start_date: sVal, end_date: eVal, label: lbl || 'Holiday Break' });
+      if (typeof showToast === 'function') showToast(`🎄 ${st.label} saved (${sVal} → ${eVal})`);
+      return st;
+    }
+
+    function endHolidayMode(keepShield = true) {
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      if (keepShield) {
+        const cur = getHolidayModeState(todayIso);
+        const yestIso = _shiftIsoDays(todayIso, -1);
+        const startIso = (cur.start_date && cur.start_date <= yestIso) ? cur.start_date : yestIso;
+        const st = setHolidayModeState({
+          active: true,
+          start_date: startIso,
+          end_date: yestIso,
+          label: cur.label || 'Holiday Break'
+        });
+        if (typeof showToast === 'function') showToast('✓ Resumed normal tracking — 48h Post-Holiday Scale Shield stays on');
+        return st;
+      }
+      const st = setHolidayModeState({ active: false, start_date: '', end_date: '', label: '' });
+      if (typeof showToast === 'function') showToast('✓ Holiday Mode cleared');
+      return st;
+    }
+
+    function renderFuelPlanHolidayCard() {
+      const card = typeof document !== 'undefined' ? document.getElementById('fuelPlanHolidayModeCard') : null;
+      if (!card) return;
+      const h = getHolidayModeState();
+      const todayIso = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const defEnd = _shiftIsoDays(todayIso, 3);
+
+      if (h.active_today) {
+        const untilText = h.end_date ? `through ${_escFlex(h.end_date)}` : 'until you resume';
+        card.innerHTML = `
+<div class="holiday-card holiday-card-active">
+  <div class="holiday-card-head">
+    <div class="holiday-card-title">🎄 ${_escFlex(h.label)}</div>
+    <span class="holiday-pill holiday-pill-active">Paused ${untilText}</span>
+  </div>
+  <div class="holiday-card-copy">
+    No need to log food. Macro/deficit nudges, <strong>-250 kcal cuts</strong>, and Flex Bank deductions are paused, and the <strong>Scale Shield</strong> stays active through the break + 48h afterward. Keep protein loosely anchored at meals, hydrate, and enjoy easy walks.
+  </div>
+  <div class="holiday-btn-row">
+    <button type="button" class="holiday-btn holiday-btn-primary" onclick="endHolidayMode(true)">Resume Tracking (Keep 48h Shield)</button>
+    <button type="button" class="holiday-btn" onclick="endHolidayMode(false)">Clear</button>
+  </div>
+</div>`;
+        return;
+      }
+
+      if (h.post_holiday_shield) {
+        card.innerHTML = `
+<div class="holiday-card holiday-card-shield">
+  <div class="holiday-card-head">
+    <div class="holiday-card-title">🛡️ 48h Post-Holiday Scale Shield</div>
+    <span class="holiday-pill holiday-pill-shield">~${h.shield_hours_remaining}h left</span>
+  </div>
+  <div class="holiday-card-copy">
+    Normal tracking is back on. Temporary post-holiday water &amp; glycogen weight won't trigger plateau or extra-cardio alerts — just resume your regular targets with no payback restriction.
+  </div>
+  <div class="holiday-btn-row">
+    <button type="button" class="holiday-btn" onclick="endHolidayMode(false)">Clear Shield</button>
+  </div>
+</div>`;
+        return;
+      }
+
+      card.innerHTML = `
+<div class="holiday-card">
+  <div class="holiday-card-head">
+    <div class="holiday-card-title">🎄 Holiday / Pause Tracking Mode</div>
+    <span class="holiday-pill">Off</span>
+  </div>
+  <div class="holiday-card-copy">
+    Pause food tracking for holidays or trips without skewing Adaptive TDEE, Flex Bank, or plateau alerts — includes a 48h post-break Scale Shield.
+  </div>
+  <div class="holiday-btn-row">
+    <button type="button" class="holiday-btn holiday-btn-primary" onclick="activateHolidayMode(4, 'Christmas Break')">Pause 4 Days (Christmas)</button>
+    <button type="button" class="holiday-btn" onclick="activateHolidayMode(7, 'Holiday Break')">Pause 7 Days</button>
+  </div>
+  <details class="holiday-dates-details">
+    <summary>Choose custom dates</summary>
+    <div class="holiday-dates-grid">
+      <label class="holiday-input-group"><span>Start</span><input type="date" id="holidayStartInput" value="${_escFlex(todayIso)}"></label>
+      <label class="holiday-input-group"><span>End</span><input type="date" id="holidayEndInput" value="${_escFlex(defEnd)}"></label>
+      <label class="holiday-input-group holiday-input-wide"><span>Label</span><input type="text" id="holidayLabelInput" maxlength="40" placeholder="Christmas Break" value="Holiday Break"></label>
+    </div>
+    <button type="button" class="holiday-btn" style="width:100%; margin-top:6px;" onclick="applyCustomHolidayModeDates()">Pause Selected Dates</button>
+  </details>
+</div>`;
+    }
+
     function renderFuelPlateauTrimBanner() {
+      renderFuelPlanHolidayCard();
       renderFuelPlanPlateauCutCard();
       const el = typeof document !== 'undefined' ? document.getElementById('fuelPlateauTrimBanner') : null;
       if (!el) return;
       const trim = getPlateauKcalTrimState();
-      if (!trim.active) {
+      const hol = getHolidayModeState();
+      if (!trim.active || hol.active_today) {
         el.style.display = 'none';
         el.innerHTML = '';
         return;
@@ -651,6 +883,12 @@ ${removalHtml}
       window.clearPlateauEatLessLever = clearPlateauEatLessLever;
       window.renderFuelPlateauTrimBanner = renderFuelPlateauTrimBanner;
       window.renderFuelPlanPlateauCutCard = renderFuelPlanPlateauCutCard;
+      window.getHolidayModeState = getHolidayModeState;
+      window.setHolidayModeState = setHolidayModeState;
+      window.activateHolidayMode = activateHolidayMode;
+      window.applyCustomHolidayModeDates = applyCustomHolidayModeDates;
+      window.endHolidayMode = endHolidayMode;
+      window.renderFuelPlanHolidayCard = renderFuelPlanHolidayCard;
       window.evaluateCanIEatThisMeal = evaluateCanIEatThisMeal;
       window.renderFuelMealCheckerCard = renderFuelMealCheckerCard;
       window.selectStapleForMealCheck = selectStapleForMealCheck;
@@ -1406,6 +1644,12 @@ ${removalHtml}
       const sugar = Math.round(Number((myNetDiaryData && myNetDiaryData.totals && (myNetDiaryData.totals.sugar_g ?? myNetDiaryData.totals.sugar)) || 0));
       const pTarget = (myNetDiaryData.targets && myNetDiaryData.targets.protein) || athleteProteinAnchor || 200;
       let advice = '';
+
+      const holidayNow = (typeof getHolidayModeState === 'function') ? getHolidayModeState() : null;
+      if (holidayNow && holidayNow.active_today) {
+        el.innerHTML = `<strong>🎄 ${_escFlex(holidayNow.label || 'Holiday Mode')} active</strong> — no need to log food today. Anchor protein at meals, hydrate, enjoy easy walks, and resume normal tracking whenever you're back.`;
+        return;
+      }
 
       if (cals > totalBudget) {
         const overKcal = Math.round(cals - totalBudget);
@@ -4032,7 +4276,19 @@ ${days.map(d => {
         banner.innerHTML = `<div class="fuel-today-flex-banner tone-claimed" onclick="if(typeof openAutonomicModal==='function') openAutonomicModal('illness')"><span>🤒 Illness Maintenance Active (Protein Locked · Bank Paused)</span><span class="fuel-today-flex-cta">Manage →</span></div>`;
         return;
       }
+      const holState = (typeof getHolidayModeState === 'function') ? getHolidayModeState(todayIso) : null;
+      if (holState && holState.active_today) {
+        const untilTxt = holState.end_date ? ` (through ${_escFlex(holState.end_date)})` : '';
+        banner.style.display = 'block';
+        banner.innerHTML = `<div class="fuel-today-flex-banner tone-claimed" onclick="switchFuelView('plan')"><span>🎄 ${_escFlex(holState.label || 'Holiday Mode')}${untilTxt} • Tracking Paused · Scale Shield On</span><span class="fuel-today-flex-cta">Manage →</span></div>`;
+        return;
+      }
       if (!flex) {
+        if (holState && holState.post_holiday_shield) {
+          banner.style.display = 'block';
+          banner.innerHTML = `<div class="fuel-today-flex-banner tone-banking" onclick="switchFuelView('plan')"><span>🛡️ 48h Post-Holiday Scale Shield Active (~${holState.shield_hours_remaining}h left)</span><span class="fuel-today-flex-cta">Manage →</span></div>`;
+          return;
+        }
         banner.style.display = 'none';
         banner.innerHTML = '';
         return;
@@ -4081,6 +4337,9 @@ ${days.map(d => {
       if (html) {
         banner.style.display = 'block';
         banner.innerHTML = html;
+      } else if (holState && holState.post_holiday_shield) {
+        banner.style.display = 'block';
+        banner.innerHTML = `<div class="fuel-today-flex-banner tone-banking" onclick="switchFuelView('plan')"><span>🛡️ 48h Post-Holiday Scale Shield Active (~${holState.shield_hours_remaining}h left)</span><span class="fuel-today-flex-cta">Manage →</span></div>`;
       } else {
         banner.style.display = 'none';
         banner.innerHTML = '';

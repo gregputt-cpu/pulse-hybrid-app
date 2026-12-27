@@ -28,6 +28,7 @@ ALLOWED_PREF_KEYS = (
     "saved_workout_templates",
     "daily_habits",
     "plateau_kcal_trim",
+    "holiday_mode",
 )
 
 SCALAR_ENUM_PREF_KEYS = {
@@ -237,6 +238,130 @@ def compute_sync_freshness(
     }
 
 
+def compute_holiday_mode_status(
+    prefs_or_state: Optional[Dict[str, Any]] = None,
+    today_str: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Evaluate Holiday / Pause Tracking Mode and return active flags + excluded dates."""
+    target_str = str(today_str or uk_today_str())[:10]
+    try:
+        today_d = datetime.strptime(target_str, "%Y-%m-%d").date()
+    except ValueError:
+        today_d = uk_now().date()
+        target_str = today_d.isoformat()
+
+    raw_cfg: Optional[Dict[str, Any]] = None
+    if isinstance(prefs_or_state, dict):
+        if "active" in prefs_or_state and isinstance(prefs_or_state.get("active"), bool):
+            raw_cfg = prefs_or_state
+        elif isinstance(prefs_or_state.get("fields"), dict):
+            ent = prefs_or_state["fields"].get("holiday_mode")
+            if isinstance(ent, dict) and isinstance(ent.get("value"), dict):
+                raw_cfg = ent["value"]
+        elif isinstance(prefs_or_state.get("holiday_mode"), dict):
+            hm_ent = prefs_or_state["holiday_mode"]
+            if "value" in hm_ent and isinstance(hm_ent["value"], dict):
+                raw_cfg = hm_ent["value"]
+            else:
+                raw_cfg = hm_ent
+        elif isinstance(prefs_or_state.get("nutrition"), dict) and isinstance(prefs_or_state["nutrition"].get("holiday_mode"), dict):
+            raw_cfg = prefs_or_state["nutrition"]["holiday_mode"]
+
+    if raw_cfg is None:
+        try:
+            raw_kv = db.get_kv("client_preferences_v1")
+            if raw_kv:
+                parsed = json.loads(raw_kv)
+                if isinstance(parsed, dict) and isinstance(parsed.get("fields"), dict):
+                    ent = parsed["fields"].get("holiday_mode")
+                    if isinstance(ent, dict) and isinstance(ent.get("value"), dict):
+                        raw_cfg = ent["value"]
+        except Exception:
+            raw_cfg = None
+
+    if not isinstance(raw_cfg, dict) or raw_cfg.get("active") is not True:
+        return {
+            "active": False,
+            "active_today": False,
+            "post_holiday_shield": False,
+            "scale_shield_active": False,
+            "shield_hours_remaining": 0,
+            "days_remaining": 0,
+            "start_date": "",
+            "end_date": "",
+            "label": "",
+            "excluded_food_dates": [],
+            "excluded_tdee_dates": [],
+        }
+
+    start_str = str(raw_cfg.get("start_date") or "").strip()[:10]
+    end_str = str(raw_cfg.get("end_date") or "").strip()[:10]
+    label = str(raw_cfg.get("label") or "").strip()[:40] or "Holiday Break"
+
+    start_d: Optional[date] = None
+    end_d: Optional[date] = None
+    if start_str:
+        try:
+            start_d = datetime.strptime(start_str, "%Y-%m-%d").date()
+        except ValueError:
+            start_str = ""
+    if end_str:
+        try:
+            end_d = datetime.strptime(end_str, "%Y-%m-%d").date()
+        except ValueError:
+            end_str = ""
+
+    if start_d and end_d and end_d < start_d:
+        end_d = start_d
+        end_str = start_str
+
+    active_today = bool((start_d is None or today_d >= start_d) and (end_d is None or today_d <= end_d))
+    post_holiday_shield = False
+    shield_hours_remaining = 0
+    if not active_today and end_d is not None:
+        days_after = (today_d - end_d).days
+        if 1 <= days_after <= 2:
+            post_holiday_shield = True
+            shield_hours_remaining = max(24, (3 - days_after) * 24)
+    elif active_today:
+        shield_hours_remaining = 48
+
+    days_remaining = max(0, (end_d - today_d).days + 1) if (active_today and end_d is not None) else 0
+
+    excluded_food_dates: List[str] = []
+    excluded_tdee_dates: List[str] = []
+    if start_d is not None:
+        food_end = min(end_d, today_d) if end_d is not None else today_d
+        if food_end >= start_d:
+            cur = max(start_d, food_end - timedelta(days=29))
+            while cur <= food_end:
+                excluded_food_dates.append(cur.isoformat())
+                cur += timedelta(days=1)
+        tdee_end = min((end_d + timedelta(days=2)), today_d) if end_d is not None else today_d
+        if tdee_end >= start_d:
+            cur = max(start_d, tdee_end - timedelta(days=31))
+            while cur <= tdee_end:
+                excluded_tdee_dates.append(cur.isoformat())
+                cur += timedelta(days=1)
+    elif active_today:
+        excluded_food_dates = [target_str]
+        excluded_tdee_dates = [target_str]
+
+    return {
+        "active": True,
+        "active_today": active_today,
+        "post_holiday_shield": post_holiday_shield,
+        "scale_shield_active": bool(active_today or post_holiday_shield),
+        "shield_hours_remaining": int(shield_hours_remaining),
+        "days_remaining": int(days_remaining),
+        "start_date": start_str,
+        "end_date": end_str,
+        "label": label,
+        "excluded_food_dates": excluded_food_dates,
+        "excluded_tdee_dates": excluded_tdee_dates,
+    }
+
+
 def compute_adaptive_tdee(
     state: Dict[str, Any],
     renpho_rows: List[Dict[str, Any]],
@@ -262,6 +387,15 @@ def compute_adaptive_tdee(
                     pass
         except Exception:
             excluded_dates = set()
+    try:
+        hol_info = compute_holiday_mode_status(state, today_str)
+        for ds in hol_info.get("excluded_tdee_dates") or []:
+            try:
+                excluded_dates.add(datetime.strptime(str(ds)[:10], "%Y-%m-%d").date())
+            except ValueError:
+                pass
+    except Exception:
+        pass
 
     daily_weight_lists: Dict[date, List[float]] = {}
     for row in renpho_rows or []:
@@ -795,7 +929,11 @@ def compute_mesocycle_status(
         deload_active = False
 
     or_status = str((overreaching or {}).get("status") or "").lower()
-    fatigued_markers = int((overreaching or {}).get("fatigued_markers") or 0)
+    raw_fatigued_markers = (overreaching or {}).get("fatigued_markers")
+    if isinstance(raw_fatigued_markers, (list, tuple, set)):
+        fatigued_markers = len(raw_fatigued_markers)
+    else:
+        fatigued_markers = int(raw_fatigued_markers or 0)
 
     deload_recommended = bool(
         not deload_active
@@ -907,6 +1045,7 @@ def build_analytics_summary(state: Dict[str, Any]) -> Dict[str, Any]:
         "frequent_mnd_foods": frequent_mnd_foods,
         "adherence_14d": adherence_14d,
         "mesocycle": mesocycle,
+        "holiday_mode": compute_holiday_mode_status(safe_state, today_str),
     }
 
 
@@ -978,6 +1117,8 @@ def recalculate_nutrition(
         except Exception:
             illness_status = None
     illness_active = bool(illness_status and illness_status.get("active_today"))
+    holiday_status = compute_holiday_mode_status(pref_fields if pref_fields else state, target_date_str)
+    holiday_active_today = bool(holiday_status.get("active_today"))
 
     plateau_pref = _pref_val("plateau_kcal_trim")
     plateau_trim_meta: Optional[Dict[str, Any]] = None
@@ -988,7 +1129,7 @@ def recalculate_nutrition(
         eff_from = str(plateau_pref.get("effective_from") or "").strip()[:10]
         if trim_kcal > 0:
             scheduled_future = bool(eff_from and target_date_str < eff_from)
-            applied_today = bool(not scheduled_future and not illness_active)
+            applied_today = bool(not scheduled_future and not illness_active and not holiday_active_today)
             raw_bw = _finite_float(plateau_pref.get("baseline_weight_kg"))
             raw_bl = _finite_float(plateau_pref.get("baseline_lean_kg"))
             plateau_trim_meta = {
@@ -1017,6 +1158,7 @@ def recalculate_nutrition(
     nutrition["base_calorie_target"] = base_cals
     nutrition["base_protein_target_g"] = base_prot
     nutrition["plateau_trim"] = plateau_trim_meta
+    nutrition["holiday_mode"] = holiday_status
     nutrition["calorie_target"] = targets["calorie_target"]
     nutrition["protein_target_g"] = targets["protein_target_g"]
     nutrition["carbs_target_g"] = targets["carbs_target_g"]
@@ -1045,6 +1187,18 @@ def recalculate_nutrition(
         nutrition["illness_active"] = True
         nutrition["illness_severity"] = (illness_status.get("today_log") or {}).get("severity", "moderate")
         nutrition["illness_maintenance_kcal"] = maint_cals
+    elif holiday_active_today:
+        # Pause Planned Bank deductions during Holiday Mode while keeping protein anchor intact
+        if flex_delta is not None and flex_delta.get("type") == "bank_deduction":
+            flex_delta = None
+        if flex_delta is not None:
+            nutrition["calorie_target"] = max(1200, targets["calorie_target"] + int(flex_delta["adjustment_kcal"]))
+            nutrition["carbs_target_g"] = max(20, targets["carbs_target_g"] + int(flex_delta["carb_delta_g"]))
+            nutrition["fat_target_g"] = max(20, targets["fat_target_g"] + int(flex_delta["fat_delta_g"]))
+        nutrition["flex_active"] = flex_delta
+        nutrition["illness_active"] = False
+        nutrition.pop("illness_severity", None)
+        nutrition.pop("illness_maintenance_kcal", None)
     elif flex_delta is not None:
         nutrition["calorie_target"] = max(1200, targets["calorie_target"] + int(flex_delta["adjustment_kcal"]))
         nutrition["carbs_target_g"] = max(20, targets["carbs_target_g"] + int(flex_delta["carb_delta_g"]))
@@ -1671,6 +1825,9 @@ def compute_flex_refeed_status(
         workout_burn_map.get(today_date - timedelta(days=o), 0) for o in range(1, 15)
     ) / 14.0
 
+    holiday_status = compute_holiday_mode_status(state, today_iso)
+    holiday_food_dates = set(holiday_status.get("excluded_food_dates") or [])
+
     for offset in range(14, 0, -1):
         d = today_date - timedelta(days=offset)
         w_burn_all_d = int(workout_burn_map.get(d, 0))
@@ -1689,7 +1846,11 @@ def compute_flex_refeed_status(
             "flex_kcal": int(flex_all_d),
         }
         rec = by_date.get(d)
-        if rec is None:
+        if d.isoformat() in holiday_food_dates:
+            day_state = "holiday"
+            cals_d = rec["calories"] if rec is not None else 0
+            prot_d = rec["protein_g"] if rec is not None else 0
+        elif rec is None:
             day_state = "unlogged"
             cals_d = 0
             prot_d = 0
@@ -1767,6 +1928,19 @@ def compute_flex_refeed_status(
                     }
         except Exception:
             pass
+    if holiday_status.get("scale_shield_active"):
+        hol_hrs = int(holiday_status.get("shield_hours_remaining") or 48)
+        cur_hrs = int(scale_shield.get("hours_remaining") or 0) if scale_shield.get("active") else 0
+        if not scale_shield.get("active") or hol_hrs >= cur_hrs:
+            scale_shield = {
+                "active": True,
+                "hours_remaining": hol_hrs,
+                "claim_mode": "holiday_mode",
+                "note": (
+                    "Holiday Scale Shield active — festive carbs, sodium, and travel hold temporary "
+                    "water weight. Resume normal tracking when ready; no compensation needed."
+                ),
+            }
     planned_bank = _evaluate_planned_bank(
         flex_plan,
         by_date=by_date,

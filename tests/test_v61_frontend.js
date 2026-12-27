@@ -1798,11 +1798,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.44`), `index.html missing ./${s}?v=6.44`);
+        assert(indexHtml.includes(`./${s}?v=6.45`), `index.html missing ./${s}?v=6.45`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.44'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.44'), 'index.html boot splash must display v6.44');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.44'), 'index.html Settings modal must display v6.44');
+      assert(indexHtml.includes('./css/styles.css?v=6.45'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.45'), 'index.html boot splash must display v6.45');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.45'), 'index.html Settings modal must display v6.45');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1968,7 +1968,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.44-20261223');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.45-20261224');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1997,7 +1997,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.44-20261223');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.45-20261224');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -5979,6 +5979,71 @@ async function runAllTests() {
         app44.cleanupTimers();
       }
       console.log('PASS [59] v6.44 Commando 4-Move Kettlebell Protocol');
+    }
+
+    // [60] v6.45 Holiday / Pause Tracking Mode
+    {
+      const app45 = createAppHarness();
+      try {
+        app45.localStorage.clear();
+        const hexRx = /#[0-9a-fA-F]{3,8}\b/;
+        const holBanner = '/* ==================== HOLIDAY / PAUSE TRACKING MODE (ZERO HARDCODED HEX) ==================== */';
+        const holIdx = stylesCss.indexOf(holBanner);
+        assert(holIdx > 0, 'Expected Holiday Mode CSS section in styles.css');
+        assert.strictEqual(hexRx.test(stylesCss.slice(holIdx)), false, 'Holiday Mode CSS must contain 0 hardcoded hex colors');
+
+        // Seed an active -250 plateau cut and 14d flat weigh-ins so we can verify suppression
+        const nowSec = Math.floor(Date.now() / 1000);
+        app45.eval(`
+          window.PULSE_RENPHO_HISTORY = [
+            { timestamp: ${nowSec - 12 * 86400}, weight_kg: 97.0, body_fat_pct: 17.0 },
+            { timestamp: ${nowSec - 8 * 86400}, weight_kg: 97.0, body_fat_pct: 17.0 },
+            { timestamp: ${nowSec - 4 * 86400}, weight_kg: 97.0, body_fat_pct: 17.0 },
+            { timestamp: ${nowSec - 1 * 86400}, weight_kg: 97.0, body_fat_pct: 17.0 }
+          ];
+          window.PULSE_ANALYTICS_SUMMARY = {};
+        `);
+        app45.ctx.setPlateauKcalTrim({ active: true, trim_kcal: 250, effective_from: '' }, { fromBoot: true });
+        assert.strictEqual(app45.ctx.getPlateauKcalTrimState().applied_today, true);
+
+        // Activate Holiday Mode for 4 days
+        const hol = app45.ctx.activateHolidayMode(4, 'Christmas Break');
+        assert.strictEqual(hol.active_today, true);
+        assert.strictEqual(hol.scale_shield_active, true);
+        assert.strictEqual(hol.days_remaining, 4);
+        assert.strictEqual(JSON.parse(app45.localStorage.getItem('pulse_holiday_mode')).label, 'Christmas Break');
+
+        // Pauses -250 kcal cut, hides plateau trim banner, shows Fuel banner & calm coach copy, suppresses isPlateaued
+        assert.strictEqual(app45.ctx.getPlateauKcalTrimState().applied_today, false, 'Holiday Mode must pause active -250 cut');
+        assert.strictEqual(app45.document.getElementById('fuelPlateauTrimBanner').style.display, 'none');
+        assert(app45.document.getElementById('fuelPlanHolidayModeCard').innerHTML.includes('Christmas Break'));
+        assert(app45.document.getElementById('fuelTodayFlexBanner').innerHTML.includes('Tracking Paused'));
+
+        app45.ctx.updateMndCoachAdvice(2000, 180, 200, 60, 2092);
+        const adviceHtml = app45.document.getElementById('mndCoachAdvice').innerHTML;
+        assert(adviceHtml.includes('no need to log food today'), `Expected calm holiday coach copy, got: ${adviceHtml}`);
+
+        const verdictHol = app45.ctx.computeTodayWorkoutVerdict();
+        assert.strictEqual(verdictHol.isPlateaued, false, 'Holiday Mode Scale Shield must suppress isPlateaued');
+        assert.strictEqual(verdictHol.plateauSuppressedBySpike, true);
+
+        // Resume tracking keeping 48h post-holiday Scale Shield
+        const afterResume = app45.ctx.endHolidayMode(true);
+        assert.strictEqual(afterResume.active_today, false);
+        assert.strictEqual(afterResume.post_holiday_shield, true);
+        assert.strictEqual(afterResume.scale_shield_active, true);
+        assert.strictEqual(app45.ctx.computeTodayWorkoutVerdict().isPlateaued, false, '48h post-holiday shield must still suppress isPlateaued');
+        assert(app45.document.getElementById('fuelTodayFlexBanner').innerHTML.includes('48h Post-Holiday Scale Shield'));
+
+        // Clear shield completely
+        const cleared = app45.ctx.endHolidayMode(false);
+        assert.strictEqual(cleared.active, false);
+        assert.strictEqual(cleared.scale_shield_active, false);
+      } finally {
+        app45.localStorage.clear();
+        app45.cleanupTimers();
+      }
+      console.log('PASS [60] v6.45 Holiday / Pause Tracking Mode');
     }
   } finally {
     app.cleanupTimers();

@@ -4834,11 +4834,12 @@ ${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px soli
         trendDays = Math.round(tsDiffDays);
 
         const scaleShieldActive = Boolean(
-          typeof window !== 'undefined' &&
+          (typeof window !== 'undefined' &&
           window.PULSE_ANALYTICS_SUMMARY &&
           window.PULSE_ANALYTICS_SUMMARY.flex_refeed &&
           window.PULSE_ANALYTICS_SUMMARY.flex_refeed.scale_shield &&
-          window.PULSE_ANALYTICS_SUMMARY.flex_refeed.scale_shield.active
+          window.PULSE_ANALYTICS_SUMMARY.flex_refeed.scale_shield.active) ||
+          (typeof getHolidayModeState === 'function' && getHolidayModeState().scale_shield_active)
         );
         const cachedCoach7 = (typeof _readCachedWeeklyCoachReview === 'function') ? _readCachedWeeklyCoachReview(7) : null;
         const coachSpikeActive = Boolean(cachedCoach7 && cachedCoach7.scale_context && cachedCoach7.scale_context.is_spike);
@@ -5254,8 +5255,14 @@ ${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px soli
       const pillActiveStyle = "background:var(--primary); color:#000; font-weight:800; border-color:var(--primary);";
       const pillInactiveStyle = "background:rgba(255,255,255,0.05); color:var(--text-secondary); border-color:rgba(255,255,255,0.12);";
 
+      const _holidayTodayState = (typeof getHolidayModeState === 'function') ? getHolidayModeState() : null;
+      const _holidayPillHtml = (_holidayTodayState && _holidayTodayState.active_today)
+        ? `<button type="button" class="holiday-today-pill" onclick="switchTab('fuel'); if(typeof switchFuelView==='function') switchFuelView('plan');">🎄 ${typeof escapeHtml === 'function' ? escapeHtml(_holidayTodayState.label || 'Holiday Mode') : 'Holiday Mode'} • Food Tracking Paused →</button>`
+        : '';
+
       const contextPillsHtml = `
 <div style="margin-bottom:10px; display:flex; flex-direction:column; gap:6px;">
+${_holidayPillHtml}
           
 <div style="display:flex; gap:6px; overflow-x:auto; padding-bottom:2px;">
 <button type="button" class="header-pill-btn" onclick="setTodayContext('feeling', 'fresh')" style="flex:1; min-height:30px; font-size:11px; padding:4px 8px; border-radius:6px; cursor:pointer; white-space:nowrap; ${f === 'fresh' ? pillActiveStyle : pillInactiveStyle}">

@@ -2831,6 +2831,35 @@ class ClientPreferencesPayload(BaseModel):
                 bl = val.get("baseline_lean_kg")
                 if bl is not None and (isinstance(bl, bool) or not isinstance(bl, (int, float)) or not math.isfinite(float(bl)) or not (20 < float(bl) < 200)):
                     raise ValueError("plateau_kcal_trim.baseline_lean_kg must be in (20, 200)")
+            if key == "holiday_mode":
+                val = entry.value
+                if not isinstance(val, dict):
+                    raise ValueError("holiday_mode must be an object")
+                if not isinstance(val.get("active"), bool):
+                    raise ValueError("holiday_mode.active must be a boolean")
+                start_s = val.get("start_date", "")
+                end_s = val.get("end_date", "")
+                parsed_start = None
+                parsed_end = None
+                if start_s is not None and start_s != "":
+                    if not isinstance(start_s, str) or len(start_s) > 12:
+                        raise ValueError("holiday_mode.start_date must be a YYYY-MM-DD string")
+                    try:
+                        parsed_start = datetime.strptime(start_s, "%Y-%m-%d").date()
+                    except ValueError:
+                        raise ValueError("holiday_mode.start_date must be a valid YYYY-MM-DD date")
+                if end_s is not None and end_s != "":
+                    if not isinstance(end_s, str) or len(end_s) > 12:
+                        raise ValueError("holiday_mode.end_date must be a YYYY-MM-DD string")
+                    try:
+                        parsed_end = datetime.strptime(end_s, "%Y-%m-%d").date()
+                    except ValueError:
+                        raise ValueError("holiday_mode.end_date must be a valid YYYY-MM-DD date")
+                if parsed_start is not None and parsed_end is not None and parsed_end < parsed_start:
+                    raise ValueError("holiday_mode.end_date must be on or after start_date")
+                lbl = val.get("label", "")
+                if lbl is not None and (not isinstance(lbl, str) or len(lbl) > 40):
+                    raise ValueError("holiday_mode.label must be a string <= 40 chars")
         return v
 
 
@@ -2868,6 +2897,7 @@ _NUTRITION_PREF_TRIGGERS = (
     "carb_cycle_level",
     "pro_dial_macros",
     "plateau_kcal_trim",
+    "holiday_mode",
 )
 
 

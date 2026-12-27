@@ -190,7 +190,8 @@
       deload_week_active: { lsKey: 'pulse_deload_week_active', json: true },
       saved_workout_templates: { lsKey: 'pulse_saved_workout_templates', json: true },
       daily_habits: { lsKey: 'pulse_daily_habits', json: true },
-      plateau_kcal_trim: { lsKey: 'pulse_plateau_kcal_trim', json: true }
+      plateau_kcal_trim: { lsKey: 'pulse_plateau_kcal_trim', json: true },
+      holiday_mode: { lsKey: 'pulse_holiday_mode', json: true }
     };
     const PULSE_PREF_TIMESTAMPS_KEY = 'pulse_pref_timestamps_v1';
 
@@ -286,6 +287,8 @@
           if (typeof renderTodayTrainingRecommendations === 'function') renderTodayTrainingRecommendations();
         } else if (key === 'plateau_kcal_trim') {
           if (typeof setPlateauKcalTrim === 'function') setPlateauKcalTrim(val, callOpts);
+        } else if (key === 'holiday_mode') {
+          if (typeof setHolidayModeState === 'function') setHolidayModeState(val, callOpts);
         }
       } catch (e) {}
     }
