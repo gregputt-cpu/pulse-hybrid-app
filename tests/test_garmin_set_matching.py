@@ -563,6 +563,75 @@ def test_edit_session_set_and_explicit_warmup_matching() -> None:
     assert "weight_mismatch" not in plate_active[1]
     print("PASS [6] Barbell +20kg plate-only offset matching")
 
+    # 7. Custom exercise name resolution & BARBELL_SHOULDER_PRESS category matching
+    act_custom_ohp = {
+        "id": 999003,
+        "name": "Strength_training",
+        "date": f"{today_str} 06:34:15",
+        "duration_min": 12.0,
+        "source": "garmin_oauth",
+        "exercise_sets": [
+            {
+                "set_type": "ACTIVE",
+                "reps": 8,
+                "weight": None,
+                "duration": 28.0,
+                "exercise_category": "SHOULDER_PRESS",
+                "garmin_exercise_name": "BARBELL_SHOULDER_PRESS",
+                "start_time": f"{today_str}T06:34:15.0",
+            },
+            {"set_type": "REST", "reps": None, "weight": None, "duration": 64.0},
+        ] * 7
+        + [
+            {
+                "set_type": "ACTIVE",
+                "reps": 8,
+                "weight": None,
+                "duration": 28.0,
+                "exercise_category": "SHOULDER_PRESS",
+                "garmin_exercise_name": "BARBELL_SHOULDER_PRESS",
+                "start_time": f"{today_str}T06:44:51.0",
+            }
+        ],
+    }
+    # Give distinct chronological timestamps for each active set
+    _ohp_times = ["06:34:15", "06:35:47", "06:37:11", "06:38:38", "06:40:23", "06:41:52", "06:43:27", "06:44:51"]
+    _ai = 0
+    for _s in act_custom_ohp["exercise_sets"]:
+        if _s.get("set_type") == "ACTIVE":
+            _s["start_time"] = f"{today_str}T{_ohp_times[_ai]}.0"
+            _ai += 1
+    sess_custom_ohp = {
+        "id": "sess_custom_ohp_1",
+        "date": f"{today_str}T06:45:18+00:00",
+        "details": {
+            f"custom_1797834143116_{idx}": {
+                "exercise_id": "custom_1797834143116",
+                "set_num": idx,
+                "weight": 20,
+                "reps": 8,
+                "logged": True,
+                "time": _ohp_times[idx - 1][:5],
+            }
+            for idx in range(1, 9)
+        },
+    }
+    custom_map = set_matcher.extract_custom_exercise_names(
+        {"exercise_preferences": {"custom_exercises": [{"id": "custom_1797834143116", "name": "Seated Barbell Overhead Press"}]}}
+    )
+    assert set_matcher.enrich_garmin_activity_with_pulse_sets(
+        act_custom_ohp,
+        [sess_custom_ohp],
+        barbell_plate_only_offset_kg=20.0,
+        custom_exercise_names=custom_map,
+    ) is True
+    assert set_matcher._is_barbell_exercise_id("custom_1797834143116", "Seated Barbell Overhead Press") is True
+    assert set_matcher._garmin_category_matches_pulse_ex("SHOULDER_PRESS BARBELL_SHOULDER_PRESS", "custom_1797834143116", "Seated Barbell Overhead Press") == 1
+    ohp_active = [s for s in act_custom_ohp["exercise_sets"] if s.get("set_type") == "ACTIVE"]
+    assert all(s.get("role") == "working" and s.get("exercise_name") == "Seated Barbell Overhead Press" for s in ohp_active), ohp_active
+    assert act_custom_ohp["matched_exercises_summary"] == "Seated Barbell Overhead Press: 8×20kg (8,8,8,8,8,8,8,8r)", act_custom_ohp["matched_exercises_summary"]
+    print("PASS [7] Custom exercise name resolution & BARBELL_SHOULDER_PRESS matching")
+
 
 if __name__ == "__main__":
     test_backend_set_matcher_and_benefits_and_migration()

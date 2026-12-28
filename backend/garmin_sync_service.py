@@ -1469,6 +1469,7 @@ class GarminSyncService:
                         act,
                         candidate_pulse_sessions,
                         barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
+                        custom_exercise_names=set_matcher.extract_custom_exercise_names(state),
                     )
                     is_nat_strength = 'strength' in str(act.get('name') or '').lower()
                     cur_bio = str(((act.get('benefits') or {}).get('biomechanics')) or '').lower()

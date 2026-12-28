@@ -23,11 +23,35 @@ _BARBELL_FULL_BAR_IDS = {
 }
 
 
-def _is_barbell_exercise_id(ex_id: Any) -> bool:
+def extract_custom_exercise_names(state: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """Return {custom_exercise_id: display_name} from state['exercise_preferences']['custom_exercises']."""
+    if not isinstance(state, dict):
+        return {}
+    prefs = state.get("exercise_preferences")
+    customs = prefs.get("custom_exercises") if isinstance(prefs, dict) else None
+    if not isinstance(customs, list):
+        return {}
+    out: Dict[str, str] = {}
+    for ex in customs:
+        if not isinstance(ex, dict):
+            continue
+        ex_id = str(ex.get("id") or "").strip()
+        ex_name = str(ex.get("name") or "").strip()
+        if ex_id and ex_name:
+            out[ex_id] = ex_name
+    return out
+
+
+def _is_barbell_exercise_id(ex_id: Any, ex_name: Any = "") -> bool:
     s = str(ex_id or "").strip().lower()
-    if not s or s.startswith(("landmine_", "kb_", "db_")):
-        return False
-    return s in _BARBELL_FULL_BAR_IDS
+    if s and not s.startswith(("landmine_", "kb_", "db_")) and s in _BARBELL_FULL_BAR_IDS:
+        return True
+    name_s = str(ex_name or "").strip().lower()
+    if name_s and re.search(r"\b(barbell|bb)\b", name_s) and not re.search(
+        r"\b(dumbbell|db|kettlebell|kb|bodyweight|band|landmine)\b", name_s
+    ):
+        return True
+    return False
 
 
 def get_garmin_barbell_offset_kg(db_module: Any = None) -> float:
@@ -79,7 +103,17 @@ def _garmin_weight_kg(raw_wt: Any) -> float:
     return round(w * 10.0) / 10.0
 
 
-def _friendly_exercise_name(ex_id: str) -> str:
+def _friendly_exercise_name(
+    ex_id: str,
+    custom_name_map: Optional[Dict[str, str]] = None,
+    fallback_name: Optional[str] = None,
+) -> str:
+    if isinstance(custom_name_map, dict):
+        mapped = custom_name_map.get(ex_id)
+        if isinstance(mapped, str) and mapped.strip():
+            return mapped.strip()
+    if isinstance(fallback_name, str) and fallback_name.strip():
+        return fallback_name.strip()
     meta = exercise_biomechanics.EXERCISE_BIOMECHANICS.get(ex_id)
     if isinstance(meta, dict) and meta.get("name"):
         return str(meta["name"])
@@ -112,9 +146,9 @@ def _parse_pulse_log_window_ms(
     return 0, 0
 
 
-def _garmin_category_matches_pulse_ex(garmin_label: str, pulse_ex_id: str) -> int:
+def _garmin_category_matches_pulse_ex(garmin_label: str, pulse_ex_id: str, pulse_ex_name: str = "") -> int:
     g = str(garmin_label or "").lower()
-    p = str(pulse_ex_id or "").lower()
+    p = f"{pulse_ex_id or ''} {pulse_ex_name or ''}".lower().strip()
     if not g or not p:
         return 0
     patterns = (
@@ -122,7 +156,7 @@ def _garmin_category_matches_pulse_ex(garmin_label: str, pulse_ex_id: str) -> in
         (r"bench|chest_press|floor_press|push_up|pushup|dip", r"bench|floor_press|pushup|dip|chest"),
         (r"deadlift|rdl|good_morning|hip_hinge|swing", r"rdl|deadlift|swing|hinge"),
         (r"row|pull_up|pullup|chin_up|lat_pull|curl", r"row|pullup|chin|curl"),
-        (r"shoulder_press|overhead_press|military_press|z_press", r"press|z_press|ohp"),
+        (r"shoulder_press|overhead_press|military_press|z_press", r"press|z_press|ohp|overhead|shoulder"),
     )
     g_hit = -1
     p_hit = -1
@@ -240,8 +274,9 @@ def _effective_garmin_weight_kg(
     ex_id: Any,
     offset_kg: float,
     pulse_weight_kg: Optional[float] = None,
+    ex_name: Any = "",
 ) -> float:
-    if offset_kg > 0 and raw_gw > 0 and _is_barbell_exercise_id(ex_id):
+    if offset_kg > 0 and raw_gw > 0 and _is_barbell_exercise_id(ex_id, ex_name=ex_name):
         if pulse_weight_kg is None or pulse_weight_kg >= offset_kg:
             return round((raw_gw + offset_kg) * 10.0) / 10.0
     return raw_gw
@@ -251,6 +286,7 @@ def enrich_garmin_activity_with_pulse_sets(
     act: Dict[str, Any],
     sessions: List[Dict[str, Any]],
     barbell_plate_only_offset_kg: float = 0.0,
+    custom_exercise_names: Optional[Dict[str, str]] = None,
 ) -> bool:
     if not isinstance(act, dict):
         return False
@@ -332,10 +368,21 @@ def enrich_garmin_activity_with_pulse_sets(
         if ex_id not in sets_by_ex:
             sets_by_ex[ex_id] = {
                 "ex_id": ex_id,
-                "ex_name": _friendly_exercise_name(ex_id),
+                "ex_name": _friendly_exercise_name(
+                    ex_id,
+                    custom_name_map=custom_exercise_names,
+                    fallback_name=item.get("exercise_name"),
+                ),
                 "items": [],
             }
             ex_order.append(ex_id)
+        elif (
+            isinstance(item.get("exercise_name"), str)
+            and item["exercise_name"].strip()
+            and not (isinstance(custom_exercise_names, dict) and custom_exercise_names.get(ex_id))
+            and sets_by_ex[ex_id]["ex_name"] == ex_id.replace("_", " ").strip().title()
+        ):
+            sets_by_ex[ex_id]["ex_name"] = item["exercise_name"].strip()
         wu_m = re.search(r"_wu(\d+)$", k_str)
         is_explicit_wu = bool(item.get("explicit_warmup")) or bool(wu_m)
         num_m = re.search(r"_(\d+)$", k_str)
@@ -419,6 +466,7 @@ def enrich_garmin_activity_with_pulse_sets(
             p["exercise_id"],
             barbell_plate_only_offset_kg,
             p["weight_kg"],
+            ex_name=p["exercise_name"],
         )
         pw = p["weight_kg"]
         if gw == 0.0 and pw == 0.0:
@@ -450,7 +498,11 @@ def enrich_garmin_activity_with_pulse_sets(
             elif rep_diff >= 5:
                 score -= 6.0
 
-        cat_hint = _garmin_category_matches_pulse_ex(f"{g['garmin_category']} {g['garmin_name']}", p["exercise_id"])
+        cat_hint = _garmin_category_matches_pulse_ex(
+            f"{g['garmin_category']} {g['garmin_name']}",
+            p["exercise_id"],
+            p["exercise_name"],
+        )
         if cat_hint > 0:
             score += 12.0
         elif cat_hint < 0:
@@ -531,7 +583,13 @@ def enrich_garmin_activity_with_pulse_sets(
 
     for grp in ordered_groups:
         pos_w = sorted(
-            _effective_garmin_weight_kg(g["weight_kg"], grp["exercise_id"], barbell_plate_only_offset_kg, p["weight_kg"])
+            _effective_garmin_weight_kg(
+                g["weight_kg"],
+                grp["exercise_id"],
+                barbell_plate_only_offset_kg,
+                p["weight_kg"],
+                ex_name=grp["exercise_name"],
+            )
             for _, g, p in grp["working_sets"]
             if g["weight_kg"] > 0
         )
@@ -551,7 +609,13 @@ def enrich_garmin_activity_with_pulse_sets(
                 and (
                     grp["working_weight_kg"] == 0.0
                     or abs(
-                        _effective_garmin_weight_kg(g["weight_kg"], grp["exercise_id"], barbell_plate_only_offset_kg, grp["working_weight_kg"])
+                        _effective_garmin_weight_kg(
+                            g["weight_kg"],
+                            grp["exercise_id"],
+                            barbell_plate_only_offset_kg,
+                            grp["working_weight_kg"],
+                            ex_name=grp["exercise_name"],
+                        )
                         - grp["working_weight_kg"]
                     ) <= 2.5
                 )
@@ -574,6 +638,7 @@ def enrich_garmin_activity_with_pulse_sets(
                 next_grp["exercise_id"],
                 barbell_plate_only_offset_kg,
                 wk_kg,
+                ex_name=next_grp["exercise_name"],
             )
             is_lighter = (g["weight_kg"] > 0 and wk_kg > 0 and eff_unmatched_gw <= 0.78 * wk_kg) or (g["weight_kg"] == 0 and wk_kg > 0)
             if not has_intervening and is_lighter:
@@ -602,6 +667,7 @@ def enrich_garmin_activity_with_pulse_sets(
                 p["exercise_id"],
                 barbell_plate_only_offset_kg,
                 p["weight_kg"],
+                ex_name=p["exercise_name"],
             )
             applied_offset = barbell_plate_only_offset_kg if (eff_gw != g["weight_kg"]) else 0.0
             s["exercise_id"] = p["exercise_id"]

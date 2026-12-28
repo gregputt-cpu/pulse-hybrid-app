@@ -1577,10 +1577,11 @@ def sync_session(payload: Dict[str, Any]):
                 seen_act_objs.add(id(act))
                 if str(act.get("date") or "").startswith(date_str_day) and isinstance(act.get("exercise_sets"), list):
                     if set_matcher.enrich_garmin_activity_with_pulse_sets(
-                    act,
-                    [entry],
-                    barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
-                ) and "strength" in str(act.get("name") or "").lower():
+                        act,
+                        [entry],
+                        barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
+                        custom_exercise_names=set_matcher.extract_custom_exercise_names(state),
+                    ) and "strength" in str(act.get("name") or "").lower():
                         bio_title = f"{act.get('sub_title') or ''} {act.get('matched_exercises_summary') or ''}".strip()
                         act["benefits"] = benefits_engine.generate_benefits(
                             act.get("name") or "Strength_training",
@@ -1826,6 +1827,7 @@ def _refresh_garmin_enriched_activities(
                 act,
                 candidate_sessions,
                 barbell_plate_only_offset_kg=set_matcher.get_garmin_barbell_offset_kg(db),
+                custom_exercise_names=set_matcher.extract_custom_exercise_names(state),
             ) and "strength" in str(act.get("name") or "").lower():
                 bio_title = f"{act.get('sub_title') or ''} {act.get('matched_exercises_summary') or ''}".strip()
                 act["benefits"] = benefits_engine.generate_benefits(
@@ -2951,6 +2953,7 @@ def update_preferences_state(payload: ClientPreferencesPayload):
                         act,
                         candidate_sessions,
                         barbell_plate_only_offset_kg=offset_kg,
+                        custom_exercise_names=set_matcher.extract_custom_exercise_names(state),
                     ) and "strength" in str(act.get("name") or "").lower():
                         bio_title = f"{act.get('sub_title') or ''} {act.get('matched_exercises_summary') or ''}".strip()
                         act["benefits"] = benefits_engine.generate_benefits(
