@@ -25,6 +25,8 @@ class PhysiologicalBenefitsEngine:
          "Two-Hand Swings, Goblet Thrusters, Overhead Lockout Walk, Bent-Over Gorilla Rows, Crush-Grip Push Press, Overhead Reverse Lunges"),
         (re.compile(r"\bskyline\b|kb_flow_2h_skyline_ladder", re.I),
          "Two-Hand Swings, Crush-Grip Overhead Press, Goblet Squats, Overhead Tricep Extensions, Overhead Lockout Hold"),
+        (re.compile(r"swing.*skip\s*gauntlet|rotational\s*press.*skip|kb_flow_2h_swing_skip_gauntlet", re.I),
+         "Russian KB Swings, American KB Swings, Skipping, Rotational 1H Clean and Press, Center/Left/Right Reachovers"),
         (re.compile(r"armor\s*(?:&|and)\s*athletic|armor\s*chain|kb_flow_1h_armor_chain", re.I),
          "1H Rows, 1H Cleans, 1H Swings, Racked Squats, Strict Push Press, Overhead Reverse Lunges"),
         (re.compile(r"viking|kb_flow_1h_viking_warrior", re.I),

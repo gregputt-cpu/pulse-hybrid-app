@@ -40,6 +40,7 @@
       kb_flow_2h_overhead_atlas: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_2h_thruster_engine: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_2h_skyline_ladder: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
+      kb_flow_2h_swing_skip_gauntlet: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_1h_armor_chain: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_1h_viking_warrior: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
       kb_flow_1h_dan_john_grind: new Set(['lumbar', 'shoulders', 'knees', 'elbows', 'wrists', 'ankles']),
@@ -577,7 +578,8 @@
             'kb_flow_2h_pyramid_1_5',
             'kb_flow_2h_overhead_atlas',
             'kb_flow_2h_thruster_engine',
-            'kb_flow_2h_skyline_ladder'
+            'kb_flow_2h_skyline_ladder',
+            'kb_flow_2h_swing_skip_gauntlet'
           ];
           isKbFlowRequest = true;
         } else if (kbSubMode === 'flow_1h') {

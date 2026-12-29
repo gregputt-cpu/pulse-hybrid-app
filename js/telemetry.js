@@ -1277,6 +1277,7 @@
       { id: 'kb_flow_2h_overhead_atlas', rx: /\batlas\b|kb_flow_2h_overhead_atlas/i },
       { id: 'kb_flow_2h_thruster_engine', rx: /thruster.*(?:carry|engine|flow)|kb_flow_2h_thruster_engine/i },
       { id: 'kb_flow_2h_skyline_ladder', rx: /\bskyline\b|kb_flow_2h_skyline_ladder/i },
+      { id: 'kb_flow_2h_swing_skip_gauntlet', rx: /swing.*skip\s*gauntlet|rotational\s*press.*skip|kb_flow_2h_swing_skip_gauntlet/i },
       { id: 'kb_flow_1h_armor_chain', rx: /armor\s*(?:&|and)\s*athletic|armor\s*chain|kb_flow_1h_armor_chain/i },
       { id: 'kb_flow_1h_viking_warrior', rx: /viking|kb_flow_1h_viking_warrior/i },
       { id: 'kb_flow_1h_dan_john_grind', rx: /dan\s*john|kb_flow_1h_dan_john_grind/i },

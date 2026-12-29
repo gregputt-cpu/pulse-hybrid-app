@@ -1798,11 +1798,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.45`), `index.html missing ./${s}?v=6.45`);
+        assert(indexHtml.includes(`./${s}?v=6.47`), `index.html missing ./${s}?v=6.47`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.45'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.45'), 'index.html boot splash must display v6.45');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.45'), 'index.html Settings modal must display v6.45');
+      assert(indexHtml.includes('./css/styles.css?v=6.47'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.47'), 'index.html boot splash must display v6.47');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.47'), 'index.html Settings modal must display v6.47');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1968,7 +1968,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.45-20261224');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.47-20261229');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1997,7 +1997,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.45-20261224');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.47-20261229');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -3443,15 +3443,15 @@ async function runAllTests() {
       app.eval(`athleteInjuries = normalizeAthleteInjuries({});`);
       app.ctx.applyEquipmentProfile('kb_only');
 
-      // 2H KB Flow mode includes all 7 flows (including 3 new overhead flows) and shows Pick 1 header
+      // 2H KB Flow mode includes all 8 flows (including Swing & Skip Gauntlet) and shows Pick 1 header
       app.ctx.setKbSubMode('flow_2h');
       const plan2hIds = Array.from(app.eval('activeWorkoutPlan.map(x => x.id)'));
-      assert.strictEqual(plan2hIds.length, 7, `Expected 7 2H KB flows, got ${JSON.stringify(plan2hIds)}`);
-      assert(plan2hIds.includes('kb_flow_2h_overhead_atlas') && plan2hIds.includes('kb_flow_2h_thruster_engine') && plan2hIds.includes('kb_flow_2h_skyline_ladder'));
+      assert.strictEqual(plan2hIds.length, 8, `Expected 8 2H KB flows, got ${JSON.stringify(plan2hIds)}`);
+      assert(plan2hIds.includes('kb_flow_2h_overhead_atlas') && plan2hIds.includes('kb_flow_2h_thruster_engine') && plan2hIds.includes('kb_flow_2h_skyline_ladder') && plan2hIds.includes('kb_flow_2h_swing_skip_gauntlet'));
       const hdr2h = app.document.getElementById('exerciseStepperHeader');
       assert.strictEqual(hdr2h.style.display, 'flex');
       const hdr2hTxt = hdr2h.innerHTML || hdr2h.innerText;
-      assert(hdr2hTxt.includes('7 Options') && hdr2hTxt.includes('2H KB Flow'), `Unexpected 2H stepper header: ${hdr2hTxt}`);
+      assert(hdr2hTxt.includes('8 Options') && hdr2hTxt.includes('2H KB Flow'), `Unexpected 2H stepper header: ${hdr2hTxt}`);
 
       // 1H KB Flow mode includes all 7 flows (including 3 new single-arm overhead flows)
       app.ctx.setKbSubMode('flow_1h');
@@ -3498,7 +3498,7 @@ async function runAllTests() {
       assert(app.document.getElementById('exJointSwapBanner').innerHTML.includes('Show All 7 Flows'));
 
       app.ctx.toggleAllowAllKbFlows(true);
-      assert.strictEqual(app.eval('activeWorkoutPlan.length'), 7, 'Show All 7 Flows must unlock all 7 2H KB flows');
+      assert.strictEqual(app.eval('activeWorkoutPlan.length'), 8, 'Show All Flows must unlock all 8 2H KB flows');
       assert(app.document.getElementById('exJointSwapBanner').innerHTML.includes('Re-Enable Filter'));
 
       app.ctx.setKbSubMode('flow_1h');
@@ -4066,9 +4066,9 @@ async function runAllTests() {
       const app = createAppHarness();
       app.localStorage.clear();
 
-      // 1. Native Yates Row & Front Squat exist in catalog (72 total incl. v6.44 Commando KB), swap search & plate math
+      // 1. Native Yates Row & Front Squat exist in catalog (73 total incl. v6.44 Commando KB & v6.47 Swing/Skip Gauntlet), swap search & plate math
       const allEx = app.ctx.getAllExercises();
-      assert.strictEqual(allEx.length, 72, `Expected 72 catalog exercises, got ${allEx.length}`);
+      assert.strictEqual(allEx.length, 73, `Expected 73 catalog exercises, got ${allEx.length}`);
       const yatesEx = allEx.find(e => e.id === 'barbell_yates_row');
       const frontSqEx = allEx.find(e => e.id === 'barbell_front_squat');
       assert(yatesEx && yatesEx.family === 'pull', 'barbell_yates_row must exist in pull family');

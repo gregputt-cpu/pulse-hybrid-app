@@ -1265,6 +1265,33 @@
         goals: ["kb_strength", "pushups", "recomp"]
       },
       {
+        id: "kb_flow_2h_swing_skip_gauntlet",
+        name: "Swing, Rotational Press & Skip Gauntlet (30m)",
+        family: "cardio",
+        format: "kb_flow",
+        handMode: "2h",
+        durationSec: 1800,
+        defaultWeight: "20kg",
+        requiredGear: ["kb"],
+        getBaseWeight: () => "20kg",
+        getBaseReps: () => "30m Gauntlet",
+        rest: "60s",
+        repsPerRound: 154,
+        kbRepsPerRound: 100,
+        flowSteps: [
+          "3 × (10 Russian Swings + 10 American Swings) • ~1m rest",
+          "2 min Skipping",
+          "2 × (10 Rotational Clean & Press L + 10 R) • 1m rest between sides",
+          "2 min Skipping",
+          "3 × (6 Center + 6 Left + 6 Right Reachovers) • ~1m rest",
+          "2 min Skipping (Finisher)"
+        ],
+        cue: "Hybrid interval gauntlet with ~1-minute rests: drive crisp hip-snap on swings, rotate smoothly through clean-and-press, control ribs/obliques on reachovers, and push pace on each 2-minute skip block.",
+        rationale: "Tri-planar metabolic conditioning pairing hinge power (60 swings), rotational unilateral overhead strength (40 presses), oblique control (54 reachovers), and 6 minutes of plyometric skipping (~2,000 kg KB tonnage @ 20kg).",
+        setsCount: 1,
+        goals: ["work_capacity", "recomp", "kb_strength"]
+      },
+      {
         id: "kb_flow_1h_armor_chain",
         name: "1H Armor & Athletic Chain (5L → 5R)",
         family: "cardio",

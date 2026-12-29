@@ -2610,6 +2610,7 @@ ${opts.map(o => {
         kb_flow_2h_overhead_atlas: '🏛️ Atlas OH Hold',
         kb_flow_2h_thruster_engine: '🚀 OH Thruster',
         kb_flow_2h_skyline_ladder: '⛰️ Skyline OH 2-4-6',
+        kb_flow_2h_swing_skip_gauntlet: '🪢 Swing & Skip Gauntlet',
         kb_flow_1h_armor_chain: '⚡ Armor Chain',
         kb_flow_1h_viking_warrior: '⚔️ Viking Warrior',
         kb_flow_1h_dan_john_grind: '🏋️ Dan John Grind',
