@@ -23,7 +23,8 @@ const SCRIPT_ORDER = [
   'js/diagnostics.js',
   'js/autonomic-tracker.js',
   'js/resilience-constants.js',
-  'js/resilience.js'
+  'js/resilience.js',
+  'js/coach-chat.js'
 ];
 
 const indexHtml = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
@@ -1798,11 +1799,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.48`), `index.html missing ./${s}?v=6.48`);
+        assert(indexHtml.includes(`./${s}?v=6.49`), `index.html missing ./${s}?v=6.49`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.48'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.48'), 'index.html boot splash must display v6.48');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.48'), 'index.html Settings modal must display v6.48');
+      assert(indexHtml.includes('./css/styles.css?v=6.49'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.49'), 'index.html boot splash must display v6.49');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.49'), 'index.html Settings modal must display v6.49');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1968,7 +1969,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.48-20261231');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.49-20261231');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1997,7 +1998,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.48-20261231');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.49-20261231');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -6046,6 +6047,80 @@ async function runAllTests() {
         app45.cleanupTimers();
       }
       console.log('PASS [60] v6.45 Holiday / Pause Tracking Mode');
+    }
+
+    // [61] v6.49 In-App Performance Coach Chat (Phase 1 + Phase 2 Action Cards)
+    {
+      const app49 = createAppHarness();
+      try {
+        const origAuthFetch = app49.ctx.authFetch;
+        const calls = [];
+        const sampleMsg = {
+          id: 'cmsg_a_test1',
+          created_at: '2026-12-31T09:30:00+00:00',
+          role: 'assistant',
+          content: '**Solid workout.** <script>alert(1)</script> Tap **Apply** to protect your elbow.',
+          has_image: false,
+          engine: 'ai',
+          proposed_actions: [
+            {
+              id: 'act_elbow1',
+              action_type: 'set_injuries',
+              title: 'Enable Elbows Guardrail',
+              summary: 'Turns on elbows injury protection.',
+              payload: { elbows: true }
+            }
+          ],
+          applied_actions: {}
+        };
+
+        app49.ctx.authFetch = async (url, opts) => {
+          calls.push({ url, opts });
+          if (url.startsWith('/api/coach/chat/history')) {
+            return { ok: true, json: async () => ({ success: true, ai_configured: true, model_id: 'gemini-3.8-flash', messages: [sampleMsg] }) };
+          }
+          if (url === '/api/coach/chat/apply-action') {
+            const updatedMsg = {
+              ...sampleMsg,
+              applied_actions: { act_elbow1: { applied_at: '2026-12-31T09:31:00+00:00', summary: 'Updated injuries: elbows=ON' } }
+            };
+            return {
+              ok: true,
+              json: async () => ({
+                success: true,
+                already_applied: false,
+                action_id: 'act_elbow1',
+                summary: 'Updated injuries: elbows=ON',
+                message: updatedMsg,
+                state: { ...app49.ctx.BAKED_LIVE_STATE, injuries: { lumbar: false, shoulders: false, knees: false, elbows: true, wrists: false, ankles: false, notes: '' } }
+              })
+            };
+          }
+          return origAuthFetch ? origAuthFetch(url, opts) : { ok: true, json: async () => ({}) };
+        };
+
+        assert.strictEqual(typeof app49.ctx.initCoachChatUi, 'function');
+        app49.ctx.initCoachChatUi();
+        await new Promise((r) => setTimeout(r, 20));
+
+        const threadHtml = app49.document.getElementById('coachChatMessages').innerHTML;
+        assert(threadHtml.includes('<strong>Solid workout.</strong>'), 'Expected bold formatting');
+        assert(!threadHtml.includes('<script>'), 'Must escape raw script tags for XSS safety');
+        assert(threadHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'Escaped script text must remain safe');
+        assert(threadHtml.includes('Enable Elbows Guardrail'), 'Action card title must render');
+        assert(threadHtml.includes('Apply'), 'Apply button must render');
+
+        const appliedRes = await app49.ctx.applyCoachChatAction('cmsg_a_test1', 'act_elbow1');
+        assert(appliedRes && appliedRes.success === true);
+        const afterHtml = app49.document.getElementById('coachChatMessages').innerHTML;
+        assert(afterHtml.includes('✓ Applied'), 'Action card must flip to Applied badge');
+        assert.strictEqual(app49.ctx.BAKED_LIVE_STATE.injuries.elbows, true, 'Live state must reflect applied injury guardrail');
+        assert(calls.some((c) => c.url === '/api/coach/chat/apply-action'), 'apply-action endpoint must be called');
+      } finally {
+        app49.localStorage.clear();
+        app49.cleanupTimers();
+      }
+      console.log('PASS [61] v6.49 In-App Performance Coach Chat (Phase 1 + Phase 2)');
     }
   } finally {
     app.cleanupTimers();

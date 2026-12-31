@@ -3664,6 +3664,9 @@ ${sugarNudgeHtml}
         }
         if (panel) panel.classList.toggle('active', isActive);
       });
+      if (resolved === 'coach' && typeof initCoachChatUi === 'function') {
+        try { initCoachChatUi(); } catch (e) {}
+      }
       if (scrollTargetId) {
         const doScroll = () => {
           const targetEl = document.getElementById(scrollTargetId);

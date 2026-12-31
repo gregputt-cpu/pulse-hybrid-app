@@ -307,6 +307,22 @@ def _init_db_unlocked() -> None:
                 updated_at TEXT NOT NULL
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS coach_chat_messages (
+                id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                date_str TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                has_image INTEGER NOT NULL DEFAULT 0,
+                image_mime TEXT,
+                engine TEXT,
+                model_id TEXT,
+                proposed_actions_json TEXT NOT NULL DEFAULT '[]',
+                applied_actions_json TEXT NOT NULL DEFAULT '{}'
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_coach_chat_created ON coach_chat_messages(created_at)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_renpho_timestamp ON renpho_history(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_strength_timestamp ON strength_logs(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_strength_exercise ON strength_logs(exercise_id)")
@@ -2333,3 +2349,174 @@ def update_workout_program_config(
             (str(program_id),),
         ).fetchone()
     return workout_programs.build_program_response(dict(updated_row)) if updated_row else None
+
+
+def _row_to_coach_chat_message(row: sqlite3.Row) -> Dict[str, Any]:
+    proposed: List[Dict[str, Any]] = []
+    applied: Dict[str, Any] = {}
+    if row["proposed_actions_json"]:
+        try:
+            parsed_p = json.loads(row["proposed_actions_json"])
+            if isinstance(parsed_p, list):
+                proposed = parsed_p
+        except Exception:
+            proposed = []
+    if row["applied_actions_json"]:
+        try:
+            parsed_a = json.loads(row["applied_actions_json"])
+            if isinstance(parsed_a, dict):
+                applied = parsed_a
+        except Exception:
+            applied = {}
+    return {
+        "id": str(row["id"]),
+        "created_at": str(row["created_at"]),
+        "date_str": str(row["date_str"]),
+        "role": str(row["role"]),
+        "content": str(row["content"]),
+        "has_image": bool(row["has_image"]),
+        "image_mime": str(row["image_mime"]) if row["image_mime"] else None,
+        "engine": str(row["engine"]) if row["engine"] else None,
+        "model_id": str(row["model_id"]) if row["model_id"] else None,
+        "proposed_actions": proposed,
+        "applied_actions": applied,
+    }
+
+
+def save_coach_chat_message(record: Dict[str, Any], conn: Optional[sqlite3.Connection] = None) -> Dict[str, Any]:
+    """Persist a coach chat message, prune beyond 200 latest rows, and return parsed dict."""
+    if not isinstance(record, dict) or not record.get("id"):
+        raise ValueError("coach_chat_messages record requires an id")
+    role = str(record.get("role") or "").strip().lower()
+    if role not in ("user", "assistant"):
+        raise ValueError("coach_chat_messages role must be 'user' or 'assistant'")
+    _ensure_initialized()
+    created_at = str(record.get("created_at") or uk_now().isoformat())
+    date_str = str(record.get("date_str") or created_at[:10])[:10]
+    content = str(record.get("content") or "")
+    has_image = 1 if record.get("has_image") else 0
+    image_mime = str(record.get("image_mime")).strip()[:64] if record.get("image_mime") else None
+    engine = str(record.get("engine")).strip()[:48] if record.get("engine") else None
+    model_id = str(record.get("model_id")).strip()[:80] if record.get("model_id") else None
+    proposed_json = json.dumps(list(record.get("proposed_actions") or []), allow_nan=False)
+    applied_json = json.dumps(dict(record.get("applied_actions") or {}), allow_nan=False)
+    with _managed_conn(conn) as active_conn:
+        active_conn.execute(
+            """
+            INSERT INTO coach_chat_messages (
+                id, created_at, date_str, role, content, has_image,
+                image_mime, engine, model_id, proposed_actions_json, applied_actions_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                content = excluded.content,
+                engine = excluded.engine,
+                model_id = excluded.model_id,
+                proposed_actions_json = excluded.proposed_actions_json,
+                applied_actions_json = excluded.applied_actions_json
+            """,
+            (
+                str(record["id"]),
+                created_at,
+                date_str,
+                role,
+                content,
+                has_image,
+                image_mime,
+                engine,
+                model_id,
+                proposed_json,
+                applied_json,
+            ),
+        )
+        active_conn.execute(
+            """
+            DELETE FROM coach_chat_messages
+            WHERE id NOT IN (
+                SELECT id FROM coach_chat_messages
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT 200
+            )
+            """
+        )
+        row = active_conn.execute(
+            "SELECT * FROM coach_chat_messages WHERE id = ?",
+            (str(record["id"]),),
+        ).fetchone()
+    return _row_to_coach_chat_message(row)
+
+
+def get_coach_chat_messages(limit: int = 40, conn: Optional[sqlite3.Connection] = None) -> List[Dict[str, Any]]:
+    """Return latest limit coach chat messages sorted chronologically oldest -> newest."""
+    _ensure_initialized()
+    capped = max(1, min(200, int(limit or 40)))
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute(
+            """
+            SELECT * FROM coach_chat_messages
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+            """,
+            (capped,),
+        ).fetchall()
+    parsed = [_row_to_coach_chat_message(r) for r in rows]
+    parsed.reverse()
+    return parsed
+
+
+def get_coach_chat_message_by_id(message_id: str, conn: Optional[sqlite3.Connection] = None) -> Optional[Dict[str, Any]]:
+    if not message_id:
+        return None
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        row = active_conn.execute(
+            "SELECT * FROM coach_chat_messages WHERE id = ?",
+            (str(message_id),),
+        ).fetchone()
+    return _row_to_coach_chat_message(row) if row is not None else None
+
+
+def mark_coach_chat_action_applied(
+    message_id: str,
+    action_id: str,
+    summary: str,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict[str, Any]]:
+    if not message_id or not action_id:
+        return None
+    _ensure_initialized()
+    now_iso = uk_now().isoformat()
+    with _managed_conn(conn) as active_conn:
+        row = active_conn.execute(
+            "SELECT * FROM coach_chat_messages WHERE id = ?",
+            (str(message_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        applied: Dict[str, Any] = {}
+        if row["applied_actions_json"]:
+            try:
+                parsed_a = json.loads(row["applied_actions_json"])
+                if isinstance(parsed_a, dict):
+                    applied = parsed_a
+            except Exception:
+                applied = {}
+        applied[str(action_id)] = {
+            "applied_at": now_iso,
+            "summary": str(summary or "")[:240],
+        }
+        active_conn.execute(
+            "UPDATE coach_chat_messages SET applied_actions_json = ? WHERE id = ?",
+            (json.dumps(applied, allow_nan=False), str(message_id)),
+        )
+        updated = active_conn.execute(
+            "SELECT * FROM coach_chat_messages WHERE id = ?",
+            (str(message_id),),
+        ).fetchone()
+    return _row_to_coach_chat_message(updated) if updated is not None else None
+
+
+def clear_coach_chat_messages(conn: Optional[sqlite3.Connection] = None) -> int:
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        cur = active_conn.execute("DELETE FROM coach_chat_messages")
+        return int(cur.rowcount or 0)

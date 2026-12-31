@@ -22,7 +22,8 @@ const SCRIPT_ORDER = [
   'js/diagnostics.js',
   'js/autonomic-tracker.js',
   'js/resilience-constants.js',
-  'js/resilience.js'
+  'js/resilience.js',
+  'js/coach-chat.js'
 ];
 
 const indexHtml = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
@@ -1007,7 +1008,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.48-20261231');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.49-20261231');
 
       // Run install event
       const installPromises = [];
@@ -1029,23 +1030,24 @@ async function runAllTests() {
       await Promise.all(activatePromises);
       assert.strictEqual(clientsClaimCalled, true);
 
-      const cacheMap = swCaches._stores.get('pulse-hybrid-v6.48-20261231');
+      const cacheMap = swCaches._stores.get('pulse-hybrid-v6.49-20261231');
       assert(cacheMap, 'Cache bucket must exist after install');
       for (const asset of [
-        '/js/workout-catalog.js?v=6.48',
-        '/js/workout-verdict.js?v=6.48',
-        '/js/workout-player.js?v=6.48',
-        '/js/workout-timers.js?v=6.48',
-        '/js/workout-programs.js?v=6.48',
-        '/js/diagnostics.js?v=6.48',
-        '/js/autonomic-tracker.js?v=6.48',
-        '/js/resilience-constants.js?v=6.48',
-        '/js/resilience.js?v=6.48'
+        '/js/workout-catalog.js?v=6.49',
+        '/js/workout-verdict.js?v=6.49',
+        '/js/workout-player.js?v=6.49',
+        '/js/workout-timers.js?v=6.49',
+        '/js/workout-programs.js?v=6.49',
+        '/js/diagnostics.js?v=6.49',
+        '/js/autonomic-tracker.js?v=6.49',
+        '/js/resilience-constants.js?v=6.49',
+        '/js/resilience.js?v=6.49',
+        '/js/coach-chat.js?v=6.49'
       ]) {
         assert(cacheMap.has(`https://pulse.local${asset}`), `STATIC_ASSETS missing ${asset}`);
       }
 
-      // Cache-First check for /js/state.js?v=6.48
+      // Cache-First check for /js/state.js?v=6.49
       let swNetworkHits = 0;
       swFetchImpl = async () => {
         swNetworkHits++;
@@ -1054,12 +1056,12 @@ async function runAllTests() {
       let respondedPromise = null;
       for (const fn of swListeners.get('fetch') || []) {
         fn({
-          request: { method: 'GET', url: 'https://pulse.local/js/state.js?v=6.48', mode: 'no-cors' },
+          request: { method: 'GET', url: 'https://pulse.local/js/state.js?v=6.49', mode: 'no-cors' },
           respondWith: (p) => { respondedPromise = p; }
         });
       }
       await respondedPromise;
-      assert.strictEqual(swNetworkHits, 0, 'Cached /js/state.js?v=6.48 must be served Cache-First without network hit');
+      assert.strictEqual(swNetworkHits, 0, 'Cached /js/state.js?v=6.49 must be served Cache-First without network hit');
 
       // /api/preferences/state must NOT be cached, while /api/analytics/summary MUST be cached
       swFetchImpl = async () => makeMockResponse({ ok: true }, { status: 200 });
@@ -1094,7 +1096,7 @@ async function runAllTests() {
       }
       await Promise.all(msgPromises);
       assert.strictEqual(cacheMap.has('https://pulse.local/api/analytics/summary'), false, 'PULSE_PURGE_API_CACHE must delete /api/analytics/summary');
-      assert.strictEqual(cacheMap.has('https://pulse.local/js/state.js?v=6.48'), true, 'PULSE_PURGE_API_CACHE must preserve /js/state.js?v=6.48');
+      assert.strictEqual(cacheMap.has('https://pulse.local/js/state.js?v=6.49'), true, 'PULSE_PURGE_API_CACHE must preserve /js/state.js?v=6.49');
 
       // Back in app context: verify logoutPulseSession()
       app.localStorage.setItem('pulse_cached_live_state', '{"a":1}');

@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 import analytics_service
 import autonomic_service
+import coach_chat
 import coach_review
 import diagnostics_ai
 import exercise_biomechanics
@@ -3758,5 +3759,150 @@ def update_program_config_endpoint(program_id: str, payload: Dict[str, Any]):
     return JSONResponse(
         status_code=200,
         content=updated,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+# ==================== IN-APP PERFORMANCE COACH CHAT (PHASE 1 + 2) ====================
+
+_COACH_CHAT_RATE_LOCK = threading.Lock()
+_COACH_CHAT_RATE_WINDOW_SEC = 900
+_COACH_CHAT_RATE_MAX_REQS = 30
+_COACH_CHAT_BUCKETS: Dict[str, deque] = defaultdict(deque)
+
+
+@app.get("/api/coach/chat/history")
+def get_coach_chat_history(limit: int = Query(default=40)):
+    capped = max(1, min(200, int(limit or 40)))
+    messages = db.get_coach_chat_messages(limit=capped)
+    return JSONResponse(
+        status_code=200,
+        content={
+            "success": True,
+            "ai_configured": coach_chat.is_ai_configured(),
+            "model_id": coach_chat.get_model_id() if coach_chat.is_ai_configured() else None,
+            "messages": messages,
+            "count": len(messages),
+        },
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/coach/chat/send")
+def send_coach_chat_message(payload: coach_chat.CoachChatSendPayload, request: Request):
+    key = _diagnostics_rate_key(request)
+    now_ts = time.time()
+    with _COACH_CHAT_RATE_LOCK:
+        bucket = _COACH_CHAT_BUCKETS[key]
+        while bucket and (now_ts - bucket[0]) > _COACH_CHAT_RATE_WINDOW_SEC:
+            bucket.popleft()
+        if len(bucket) >= _COACH_CHAT_RATE_MAX_REQS:
+            retry_after = max(1, int(_COACH_CHAT_RATE_WINDOW_SEC - (now_ts - bucket[0])))
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Coach chat rate limit exceeded. Please wait a bit before sending another message."},
+                headers={"Retry-After": str(retry_after), "Cache-Control": "no-store, private"},
+            )
+        bucket.append(now_ts)
+
+    try:
+        norm_img_b64, norm_img_mime = coach_chat.validate_optional_image(
+            payload.image_base64, payload.image_mime
+        )
+    except coach_chat.CoachChatError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.message},
+            headers={"Cache-Control": "no-store, private"},
+        )
+
+    history = db.get_coach_chat_messages(limit=12)
+    now_uk = uk_now()
+    user_msg = db.save_coach_chat_message({
+        "id": f"cmsg_u_{uuid.uuid4().hex[:12]}",
+        "created_at": now_uk.isoformat(),
+        "date_str": now_uk.date().isoformat(),
+        "role": "user",
+        "content": payload.message,
+        "has_image": bool(norm_img_b64),
+        "image_mime": norm_img_mime,
+        "engine": None,
+        "model_id": None,
+        "proposed_actions": [],
+        "applied_actions": {},
+    })
+
+    state = load_live_state()
+    gen = coach_chat.generate_coach_reply(
+        user_message=payload.message,
+        state=state,
+        history_messages=history,
+        image_base64=norm_img_b64,
+        image_mime=norm_img_mime,
+        db_module=db,
+    )
+
+    reply_now = uk_now()
+    assistant_msg = db.save_coach_chat_message({
+        "id": f"cmsg_a_{uuid.uuid4().hex[:12]}",
+        "created_at": reply_now.isoformat(),
+        "date_str": reply_now.date().isoformat(),
+        "role": "assistant",
+        "content": gen["reply"],
+        "has_image": False,
+        "image_mime": None,
+        "engine": gen.get("engine"),
+        "model_id": gen.get("model_id"),
+        "proposed_actions": gen.get("proposed_actions") or [],
+        "applied_actions": {},
+    })
+
+    return JSONResponse(
+        status_code=200,
+        content={
+            "success": True,
+            "ai_configured": coach_chat.is_ai_configured(),
+            "model_id": gen.get("model_id"),
+            "engine": gen.get("engine"),
+            "fallback_reason": gen.get("fallback_reason"),
+            "user_message": user_msg,
+            "assistant_message": assistant_msg,
+        },
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/coach/chat/apply-action")
+def apply_coach_chat_action(payload: coach_chat.CoachChatApplyActionPayload):
+    try:
+        res = coach_chat.apply_coach_action(
+            message_id=payload.message_id,
+            action_id=payload.action_id,
+            live_state_path=LIVE_STATE_PATH,
+            mnd_service=mnd_service,
+            benefits_engine=benefits_engine,
+        )
+        return JSONResponse(
+            status_code=200,
+            content=res,
+            headers={"Cache-Control": "no-store, private"},
+        )
+    except coach_chat.CoachChatError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.message},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    except Exception as exc:
+        logger.error(f"[CoachChat] apply-action error: {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/coach/chat/clear")
+def clear_coach_chat():
+    deleted = db.clear_coach_chat_messages()
+    return JSONResponse(
+        status_code=200,
+        content={"success": True, "deleted": deleted},
         headers={"Cache-Control": "no-store, private"},
     )
