@@ -1798,11 +1798,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.47`), `index.html missing ./${s}?v=6.47`);
+        assert(indexHtml.includes(`./${s}?v=6.48`), `index.html missing ./${s}?v=6.48`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.47'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.47'), 'index.html boot splash must display v6.47');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.47'), 'index.html Settings modal must display v6.47');
+      assert(indexHtml.includes('./css/styles.css?v=6.48'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.48'), 'index.html boot splash must display v6.48');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.48'), 'index.html Settings modal must display v6.48');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1968,7 +1968,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.47-20261229');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.48-20261231');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1997,7 +1997,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.47-20261229');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.48-20261231');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -2828,6 +2828,8 @@ async function runAllTests() {
       assert.strictEqual(fn({ name: 'Indoor_cardio', sub_title: 'Did this with skipping at the start and finish', avg_hr: 131 }), false);
       assert.strictEqual(fn({ name: 'HIIT', activity_type_key: 'hiit', avg_hr: 144 }), false);
       assert.strictEqual(fn({ name: 'Walking', sub_title: 'Hill Ruck', activity_type_key: 'walking', avg_hr: 122 }), false);
+      assert.strictEqual(fn({ name: 'Indoor_cardio', sub_title: 'Cardio', activity_type_key: 'indoor_cardio', duration_min: 8.8, calories: 85, avg_hr: 106, aerobic_te: 0.5, anaerobic_te: 0.0 }), true);
+      assert.strictEqual(fn({ name: 'Indoor_cardio', sub_title: 'Cardio', activity_type_key: 'indoor_cardio', duration_min: 14.2, calories: 203, avg_hr: 133, aerobic_te: 2.3, anaerobic_te: 0.9 }), false);
 
       const mkDaysAgoIso = (daysAgo, hhmmss = '09:00:00') => {
         const d = new Date(Date.now() - daysAgo * 86400000);

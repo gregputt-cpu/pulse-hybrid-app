@@ -1177,6 +1177,17 @@ ${list.map((t, idx) => `
         return true;
       }
 
+      const durMin = Number(act.durationMin ?? act.duration_min ?? 0);
+      const cals = Number(act.calories ?? act.workout_calories ?? 0);
+      if (
+        /\b(indoor_cardio|cardio)\b/.test(text) &&
+        avgHr > 0 && avgHr < 115 &&
+        aerobicTe < 1.5 && anaerobicTe < 0.5 &&
+        ((durMin > 0 && durMin <= 15) || (cals > 0 && cals < 150))
+      ) {
+        return true;
+      }
+
       return false;
     }
     if (typeof window !== 'undefined') {
