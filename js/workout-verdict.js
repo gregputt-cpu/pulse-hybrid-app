@@ -496,18 +496,23 @@
       window._formatActiveGearStatus = _formatActiveGearStatus;
     }
 
-    function loadDailyArchetype(key) {
+    function loadDailyArchetype(key, options = null) {
       if (typeof inlineTimerState !== 'undefined' && inlineTimerState && inlineTimerState.overtimeActive) {
         if (typeof showToast === 'function') showToast('⏱ Finish or discard overtime first');
         return;
       }
       if (typeof clearInlineOvertimeState === 'function') clearInlineOvertimeState();
       if (typeof stopInlineTimer === 'function') stopInlineTimer();
+      const opts = (options && typeof options === 'object') ? options : {};
       currentArchetypeKey = key || 'option_a';
-      const kbSubMode = getKbSubMode();
+      let kbSubMode = getKbSubMode();
+      if (opts.kbSubModeOverride && ['flow_2h', 'flow_1h', 'grinds'].includes(opts.kbSubModeOverride)) {
+        kbSubMode = opts.kbSubModeOverride;
+        try { localStorage.setItem('pulse_kb_submode', opts.kbSubModeOverride); } catch (e) {}
+      }
       const verdict = (typeof computeTodayWorkoutVerdict === 'function') ? computeTodayWorkoutVerdict() : null;
       const todayTimeMode = (typeof getTodayTimeMode === 'function') ? getTodayTimeMode() : '45m';
-      const targetCount = todayTimeMode === '20m' ? 3 : (todayTimeMode === '35m' ? 4 : 5);
+      let targetCount = todayTimeMode === '20m' ? 3 : (todayTimeMode === '35m' ? 4 : 5);
       if (typeof window !== 'undefined') {
         window._activePlanIsFallbackSequence = false;
         window._activePlanRestrictionBanner = null;
@@ -524,11 +529,11 @@
           option_b: ['speed_rope_intervals', 'zone2_flush', 'tabata_rope_core', 'emom_hybrid_10', 'amrap_hybrid_10'],
           option_c: ['zone2_flush', 'glute_bridge_hold', 'thoracic_openers', 'couch_stretch_flow', 'deadbug_hold'],
           option_a: ['barbell_bench_press', 'landmine_row', 'deadbug_hold'],
-          option_kb: ['kb_swings', 'kb_suitcase_carry', 'zone2_flush']
+          option_kb: ['kb_swings', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_suitcase_carry']
         },
         liss_cardio: {
           option_a: ['barbell_bench_press', 'barbell_pendlay_row', 'deadbug_hold'],
-          option_kb: ['kb_swings', 'kb_suitcase_carry', 'zone2_flush', 'deadbug_hold'],
+          option_kb: ['kb_goblet_floor_press', 'kb_gorilla_row', 'kb_suitcase_carry', 'deadbug_hold'],
           option_b: ['speed_rope_intervals', 'emom_hybrid_10', 'amrap_hybrid_10', 'zone2_flush'],
           option_c: ['zone2_flush', 'knee_tke', 'glute_bridge_hold', 'thoracic_openers', 'deadbug_hold']
         },
@@ -564,12 +569,20 @@
         }
       };
 
-      const focusMode = (verdict && verdict.mode && exerciseMatrix[verdict.mode]) ? verdict.mode : 'full_body_strength';
+      const hasExerciseOverride = Array.isArray(opts.exerciseIdsOverride) && opts.exerciseIdsOverride.length > 0;
+      const focusMode = (opts.modeOverride && exerciseMatrix[opts.modeOverride])
+        ? opts.modeOverride
+        : ((verdict && verdict.mode && exerciseMatrix[verdict.mode]) ? verdict.mode : 'full_body_strength');
       const matrixForMode = exerciseMatrix[focusMode] || exerciseMatrix.full_body_strength;
-      let rawExIds = matrixForMode[currentArchetypeKey] || matrixForMode.option_a || ['zone2_flush', 'knee_tke', 'deadbug_hold'];
+      let rawExIds = hasExerciseOverride
+        ? opts.exerciseIdsOverride.slice()
+        : (matrixForMode[currentArchetypeKey] || matrixForMode.option_a || ['zone2_flush', 'knee_tke', 'deadbug_hold']);
+      if (hasExerciseOverride) {
+        targetCount = Math.min(5, Math.max(targetCount, rawExIds.length));
+      }
       let isKbFlowRequest = false;
 
-      if (currentArchetypeKey === 'option_kb') {
+      if (!hasExerciseOverride && currentArchetypeKey === 'option_kb') {
         if (kbSubMode === 'flow_2h') {
           rawExIds = [
             'kb_flow_2h_out_about',
@@ -617,7 +630,9 @@
         };
       };
 
-      const preferredIds = rawExIds.map((origExId, idx) => resolvePreferredExerciseId(origExId, null, `${currentArchetypeKey}_${idx}`));
+      const preferredIds = hasExerciseOverride
+        ? rawExIds.slice()
+        : rawExIds.map((origExId, idx) => resolvePreferredExerciseId(origExId, null, `${currentArchetypeKey}_${idx}`));
       const gCfg = typeof gearConfig !== 'undefined' ? gearConfig : null;
       const swapOpts = currentArchetypeKey === 'option_kb'
         ? { preferredGear: 'kb' }
@@ -3272,6 +3287,9 @@ function generateWorkoutFromGearAndGoal() {
         if (eq.hasKb && (!eq.hasBarbell || tomorrowGear === 'kb_heavy')) {
           return {
             presetKey: 'option_kb',
+            previewMode: 'upper_push_pull',
+            previewKbSubMode: 'grinds',
+            previewExerciseIds: ['kb_clean_and_strict_press', 'kb_goblet_floor_press', 'kb_gorilla_row', 'pushups_renegade', 'kb_suitcase_carry'],
             title: 'Option KB: 28-Min Controlled Upper-Biased Kettlebell Grinds',
             subtitle: 'Strict Press, Floor Press, Gorilla Rows & Suitcase Carry (No Ballistic Hinging)',
             durationMin: 28,
@@ -3317,6 +3335,7 @@ function generateWorkoutFromGearAndGoal() {
         if (eq.hasBarbell) {
           return {
             presetKey: 'option_a',
+            previewMode: 'upper_push_pull',
             title: 'Option A: 30-Min Controlled Upper-Biased Barbell Strength (Moderate Sleep)',
             subtitle: `${eq.hasBench ? 'Flat Bench' : 'Floor Press'}, Pendlay Rows, Overhead Z-Press & Core (2–3 RIR)`,
             durationMin: 30,
@@ -3533,6 +3552,9 @@ function generateWorkoutFromGearAndGoal() {
         if (upperFatigued && !lowerFatigued) {
           return {
             presetKey: 'option_kb',
+            previewMode: 'lower_hinge',
+            previewKbSubMode: 'grinds',
+            previewExerciseIds: ['kb_front_rack_squat', 'kb_heavy_rdl', 'kb_bulgarian_split_squat', 'glute_bridge_hold', 'kb_suitcase_carry'],
             title: 'Option KB: Heavy Kettlebell Lower-Body & Core (Upper Push/Pull Spared)',
             subtitle: 'Front-Rack Squats, Heavy RDLs, Reverse Lunges & Anti-Rotation Core',
             durationMin: 36,
@@ -3579,6 +3601,9 @@ function generateWorkoutFromGearAndGoal() {
         const kbSetCount = highDailyLoad ? 3 : 4;
         return {
           presetKey: 'option_kb',
+          previewMode: 'upper_push_pull',
+          previewKbSubMode: 'grinds',
+          previewExerciseIds: ['kb_clean_and_strict_press', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_heavy_rdl', 'kb_suitcase_carry'],
           title: 'Option KB: Heavy Kettlebell Strength (Upper Push/Pull Priority)',
           subtitle: lowerFatigued ? 'Upper-Biased Press, Floor Press, Row & Carry (Hinge Volume Reduced)' : 'Press, Hinge, Row & Carry — Full-Body Tension',
           durationMin: 40,
@@ -3672,6 +3697,7 @@ function generateWorkoutFromGearAndGoal() {
       if (upperFatigued && !lowerFatigued) {
         return {
           presetKey: 'option_a',
+          previewMode: 'lower_hinge',
           title: 'Option A: Lower-Body Barbell Strength & Core (Upper Push/Pull Spared)',
           subtitle: 'Heavy Back Squat, Controlled RDL & Core Bracing (No Bench / Rows / Overhead Press)',
           durationMin: 38,
@@ -3718,6 +3744,7 @@ function generateWorkoutFromGearAndGoal() {
       if (didSkipAndSwings) {
         return {
           presetKey: 'option_a',
+          previewMode: 'upper_push_pull',
           title: 'Option A: Upper Push/Pull Priority + Compound Strength',
           subtitle: 'Heavy Bench Press, Pendlay Rows & Overhead Z-Press (Posterior Hinge Spared)',
           durationMin: 42,
@@ -3772,6 +3799,7 @@ function generateWorkoutFromGearAndGoal() {
           const upperSetCount = highDailyLoad ? 3 : 4;
           return {
             presetKey: 'option_a',
+            previewMode: 'upper_push_pull',
             title: 'Option A: Upper-Body Barbell Strength & Core (Lower Spared)',
             subtitle: `${eq.hasBench ? 'Flat Bench' : 'Floor Press'}, Pendlay Rows, Overhead Z-Press & Core`,
             durationMin: 36,
@@ -4033,6 +4061,7 @@ function generateWorkoutFromGearAndGoal() {
 
     function renderTomorrowPreviewCard(completedToday, recOpt = null) {
       const rec = recOpt || generateTomorrowRecommendation(completedToday);
+      if (typeof window !== 'undefined') window._lastTomorrowRecommendation = rec;
       const scen = window.tomorrowSleepScenario || 'good';
       const isTentative = !completedToday;
       const pillStyle = (active, colorHex, bgRgba, borderRgba) => active
@@ -4156,7 +4185,7 @@ ${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px soli
 <button class="btn-action-primary" onclick="setTomorrowTargetPlan('${rec.presetKey}')" style="flex:2; min-width:170px; height:40px; font-size:11.5px; font-weight:800; background:var(--primary, #30d158); color:#000; border-radius:8px; border:none; display:flex; align-items:center; justify-content:center; gap:6px; letter-spacing:0.03em; cursor:pointer;">
                 LOCK & PRE-LOAD FOR TOMORROW ➔
 </button>
-<button class="btn-action-primary" onclick="loadDailyArchetype('${rec.presetKey}'); switchTab('train');" style="flex:1; min-width:140px; height:40px; font-size:11px; font-weight:700; background:rgba(0,229,255,0.1); border:1px solid rgba(0,229,255,0.3); color:#00e5ff; border-radius:8px; display:flex; align-items:center; justify-content:center; gap:5px; cursor:pointer;">
+<button class="btn-action-primary" onclick="previewTomorrowRecommendation();" style="flex:1; min-width:140px; height:40px; font-size:11px; font-weight:700; background:rgba(0,229,255,0.1); border:1px solid rgba(0,229,255,0.3); color:#00e5ff; border-radius:8px; display:flex; align-items:center; justify-content:center; gap:5px; cursor:pointer;">
                 Preview in Workout Tab ➔
 </button>
 </div>
@@ -4168,6 +4197,44 @@ ${isTentative ? `<span style="background:rgba(148,163,184,0.14); border:1px soli
 </div>
       `;
     }
+
+    function previewTomorrowRecommendation(recOverride = null) {
+      const rec = recOverride
+        || (typeof window !== 'undefined' && window._lastTomorrowRecommendation)
+        || (typeof generateTomorrowRecommendation === 'function'
+            ? generateTomorrowRecommendation(typeof getTodayCompletedWorkout === 'function' ? getTodayCompletedWorkout() : null)
+            : null);
+      const presetKey = (rec && rec.presetKey) ? rec.presetKey : 'option_a';
+      let modeOverride = (rec && rec.previewMode) ? rec.previewMode : null;
+      if (!modeOverride && rec) {
+        const titleTxt = `${rec.title || ''} ${rec.subtitle || ''}`;
+        if (presetKey === 'option_c') modeOverride = 'liss_cardio';
+        else if (/upper push\/pull|upper-body|upper-biased/i.test(titleTxt)) modeOverride = 'upper_push_pull';
+        else if (/lower-body|lower priority|lower kb/i.test(titleTxt)) modeOverride = 'lower_hinge';
+        else modeOverride = 'full_body_strength';
+      }
+      const kbSubModeOverride = (rec && rec.previewKbSubMode)
+        ? rec.previewKbSubMode
+        : (presetKey === 'option_kb' ? 'grinds' : null);
+      const exerciseIdsOverride = (rec && Array.isArray(rec.previewExerciseIds) && rec.previewExerciseIds.length > 0)
+        ? rec.previewExerciseIds
+        : null;
+      if (typeof window !== 'undefined') {
+        window._userManualArchetype = true;
+        if (kbSubModeOverride) window._userManualKbSubMode = true;
+      }
+      loadDailyArchetype(presetKey, {
+        modeOverride,
+        kbSubModeOverride,
+        exerciseIdsOverride,
+        previewTitle: rec ? rec.title : ''
+      });
+      if (typeof switchTab === 'function') switchTab('train');
+      if (typeof showToast === 'function' && rec && rec.title) {
+        showToast(`Previewing Tomorrow: ${rec.title}`);
+      }
+    }
+    if (typeof window !== 'undefined') window.previewTomorrowRecommendation = previewTomorrowRecommendation;
 
     function setTomorrowTargetPlan(presetKey) {
       try {

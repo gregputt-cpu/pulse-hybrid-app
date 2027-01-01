@@ -1800,11 +1800,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.51`), `index.html missing ./${s}?v=6.51`);
+        assert(indexHtml.includes(`./${s}?v=6.52`), `index.html missing ./${s}?v=6.52`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.51'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.51'), 'index.html boot splash must display v6.51');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.51'), 'index.html Settings modal must display v6.51');
+      assert(indexHtml.includes('./css/styles.css?v=6.52'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.52'), 'index.html boot splash must display v6.52');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.52'), 'index.html Settings modal must display v6.52');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1970,7 +1970,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.51-20270101');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.52-20270101');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1999,7 +1999,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.51-20270101');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.52-20270101');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -6236,6 +6236,55 @@ async function runAllTests() {
         app50.cleanupTimers();
       }
       console.log('PASS [62] v6.50 Evening Resilience Push Reminder & In-App Banner');
+    }
+
+    // [63] v6.52 Tomorrow Forecast Preview Parity & KB Heavy Grinds Upper Push/Pull
+    {
+      const app52 = createAppHarness();
+      try {
+        app52.localStorage.clear();
+        app52.localStorage.setItem('pulse_tomorrow_gear', 'kb_heavy');
+        app52.localStorage.setItem('pulse_kb_submode', 'flow_2h');
+        app52.localStorage.setItem('pulse_today_time', '35m');
+        app52.eval(`
+          athleteInjuries = {};
+          gearConfig.kb.active = true;
+          gearConfig.kb.weight_kg = 20;
+          window.BAKED_LIVE_STATE.garmin.training_readiness = 52;
+          window.BAKED_LIVE_STATE.garmin.body_battery = 48;
+          window.BAKED_LIVE_STATE.garmin.hrv_status = 'LOW';
+          window.BAKED_LIVE_STATE.garmin.sleep_score = 62;
+          window.BAKED_LIVE_STATE.session_history = [];
+          recentActivitiesData = [];
+          window.tomorrowSleepScenario = 'good';
+          window._todayVerdictOrig = computeTodayWorkoutVerdict;
+          computeTodayWorkoutVerdict = () => ({ mode: 'liss_cardio', archetypeKey: 'option_c' });
+        `);
+
+        const rec52 = app52.ctx.generateTomorrowRecommendation(null);
+        assert.strictEqual(rec52.presetKey, 'option_kb');
+        assert(rec52.title.includes('Upper Push/Pull Priority'), `Expected Upper Push/Pull Priority, got ${rec52.title}`);
+
+        app52.ctx.previewTomorrowRecommendation(rec52);
+        assert.strictEqual(app52.ctx.getKbSubMode(), 'grinds', 'Preview must switch KB sub-mode to grinds');
+        const previewIds = app52.eval('activeWorkoutPlan.map((e) => e.id)');
+        assert.deepStrictEqual(
+          Array.from(previewIds),
+          ['kb_clean_and_strict_press', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_heavy_rdl', 'kb_suitcase_carry'],
+          `Preview must load exact 5 Tomorrow Blueprint drills, got ${JSON.stringify(previewIds)}`
+        );
+
+        // Direct Heavy Grinds load during liss_cardio must still include upper push/pull & exclude zone2_flush
+        app52.ctx.setKbSubMode('grinds');
+        app52.ctx.loadDailyArchetype('option_kb');
+        const directIds = app52.eval('activeWorkoutPlan.map((e) => e.id)');
+        assert(directIds.includes('kb_goblet_floor_press') && directIds.includes('kb_gorilla_row'), `Direct KB grinds during liss_cardio must include upper push/pull, got ${JSON.stringify(directIds)}`);
+        assert(!directIds.includes('zone2_flush'), `Direct KB grinds must not include zone2_flush, got ${JSON.stringify(directIds)}`);
+      } finally {
+        app52.localStorage.clear();
+        app52.cleanupTimers();
+      }
+      console.log('PASS [63] v6.52 Tomorrow Forecast Preview Parity & KB Heavy Grinds Upper Push/Pull');
     }
   } finally {
     app.cleanupTimers();
