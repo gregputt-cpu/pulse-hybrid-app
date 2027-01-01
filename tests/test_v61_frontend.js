@@ -24,7 +24,8 @@ const SCRIPT_ORDER = [
   'js/autonomic-tracker.js',
   'js/resilience-constants.js',
   'js/resilience.js',
-  'js/coach-chat.js'
+  'js/coach-chat.js',
+  'js/push-reminders.js'
 ];
 
 const indexHtml = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
@@ -1799,11 +1800,11 @@ async function runAllTests() {
       assert(/id="pulseAuthError"[^>]*var\(--crimson-text\)/.test(indexHtml));
 
       for (const s of SCRIPT_ORDER) {
-        assert(indexHtml.includes(`./${s}?v=6.49`), `index.html missing ./${s}?v=6.49`);
+        assert(indexHtml.includes(`./${s}?v=6.50`), `index.html missing ./${s}?v=6.50`);
       }
-      assert(indexHtml.includes('./css/styles.css?v=6.49'));
-      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.49'), 'index.html boot splash must display v6.49');
-      assert(indexHtml.includes('Hybrid Athlete OS • v6.49'), 'index.html Settings modal must display v6.49');
+      assert(indexHtml.includes('./css/styles.css?v=6.50'));
+      assert(indexHtml.includes('HYBRID ATHLETE OS • v6.50'), 'index.html boot splash must display v6.50');
+      assert(indexHtml.includes('Hybrid Athlete OS • v6.50'), 'index.html Settings modal must display v6.50');
       assert.strictEqual(/Hybrid Athlete OS • v6\.1\b/.test(indexHtml), false, 'index.html must not contain stale v6.1 label');
 
       const piiRegex = /190\.5|6'3"|45yo|97\.70|97\.75|80\.99|81\.03|81\.0|98\.4|99\.85|@[^\s"']+\.com|GARMIN_TOKENS(?!_JSON)|renpho_creds(?!\.json)/;
@@ -1969,7 +1970,7 @@ async function runAllTests() {
       vm.createContext(swContext);
       vm.runInContext(swJsCode, swContext, { filename: 'sw.js' });
 
-      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.49-20261231');
+      assert.strictEqual(vm.runInContext('CACHE_NAME', swContext), 'pulse-hybrid-v6.50-20270101');
       assert(swJsCode.includes('Promise.resolve(self.clients.claim()).catch(() => {})'));
       assert(swJsCode.includes('.catch(() => {})'), 'cache.put() must have .catch()');
 
@@ -1998,7 +1999,7 @@ async function runAllTests() {
       }
       await navRespPromise;
       await flushMicrotasks();
-      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.49-20261231');
+      const cacheBucket = swCaches._stores.get('pulse-hybrid-v6.50-20270101');
       assert.strictEqual(cacheBucket.has('https://pulse.local/index.html'), true, '/?tab=fuel must cache under /index.html');
 
       // Top-level dismissBootSplash & forcePulseAppReload
@@ -6121,6 +6122,120 @@ async function runAllTests() {
         app49.cleanupTimers();
       }
       console.log('PASS [61] v6.49 In-App Performance Coach Chat (Phase 1 + Phase 2)');
+    }
+
+    // [62] v6.50 Evening Resilience Push Reminder & In-App Banner
+    {
+      const app50 = createAppHarness();
+      try {
+        // 1. Zero hardcoded hex in new CSS section
+        const hexRx = /#[0-9a-fA-F]{3,8}\b/;
+        const remBanner = '/* ==================== EVENING RESILIENCE REMINDER (ZERO HARDCODED HEX) ==================== */';
+        const remIdx = stylesCss.indexOf(remBanner);
+        assert(remIdx > 0, 'Expected Evening Resilience Reminder CSS section in css/styles.css');
+        assert.strictEqual(hexRx.test(stylesCss.slice(remIdx)), false, 'Evening Resilience Reminder CSS must contain 0 hardcoded hex colors');
+
+        // 2. Service Worker push & notificationclick listeners
+        const swListeners = {};
+        let shownNotif = null;
+        let postedMsg = null;
+        let focused = false;
+        const swCtx = vm.createContext({
+          URL,
+          Promise,
+          caches: { open: async () => ({ put: async () => {}, addAll: async () => {} }), keys: async () => [], match: async () => null },
+          self: {
+            location: { origin: 'https://pulse.local' },
+            skipWaiting: () => {},
+            addEventListener: (name, fn) => { (swListeners[name] = swListeners[name] || []).push(fn); },
+            registration: { showNotification: async (title, opts) => { shownNotif = { title, opts }; } },
+            clients: {
+              claim: async () => {},
+              matchAll: async () => [{
+                url: 'https://pulse.local/?tab=fuel',
+                postMessage: (m) => { postedMsg = m; },
+                focus: async () => { focused = true; }
+              }],
+              openWindow: async () => {}
+            }
+          }
+        });
+        vm.runInContext(swJsCode, swCtx);
+        assert(swListeners.push && swListeners.push.length === 1, 'SW must register push listener');
+        assert(swListeners.notificationclick && swListeners.notificationclick.length === 1, 'SW must register notificationclick listener');
+
+        let waitP = null;
+        swListeners.push[0]({
+          data: {
+            json: () => ({
+              title: 'PULSE • Evening Resilience Check-In',
+              body: 'Log 6 metrics',
+              url: '/?tab=today&view=action&open=resilience',
+              tag: 'pulse-resilience-daily'
+            })
+          },
+          waitUntil: (p) => { waitP = p; }
+        });
+        await waitP;
+        assert.strictEqual(shownNotif.title, 'PULSE • Evening Resilience Check-In');
+        assert.strictEqual(shownNotif.opts.data.url, '/?tab=today&view=action&open=resilience');
+
+        let clickP = null;
+        swListeners.notificationclick[0]({
+          notification: { close: () => {}, data: { url: '/?tab=today&view=action&open=resilience' } },
+          waitUntil: (p) => { clickP = p; }
+        });
+        await clickP;
+        assert.strictEqual(focused, true, 'notificationclick must focus existing PULSE window');
+        assert.strictEqual(postedMsg.type, 'PULSE_OPEN_RESILIENCE_CHECKIN');
+
+        // 3. Evening banner timing, logged suppression & dismiss logic
+        app50.localStorage.clear();
+        app50.ctx._setPushReminderTestState({
+          reminderConfig: { enabled: true, time_uk: '20:30', skip_if_logged: true },
+          isSubscribed: false,
+          subscriptionCount: 0,
+          serverTodayLogged: false
+        });
+        app50.ctx.isTodayResilienceLogged = () => false;
+
+        // Before 20:30 UK (GMT)
+        assert.strictEqual(app50.ctx.shouldShowEveningResilienceBanner(new Date('2027-01-01T19:59:00Z')), false);
+        app50.ctx.renderResilienceReminderBanner(new Date('2027-01-01T19:59:00Z'));
+        assert.strictEqual(app50.document.getElementById('resilienceEveningReminderBanner').style.display, 'none');
+
+        // At 20:35 UK (GMT) unlogged -> show banner
+        assert.strictEqual(app50.ctx.shouldShowEveningResilienceBanner(new Date('2027-01-01T20:35:00Z')), true);
+        app50.ctx.renderResilienceReminderBanner(new Date('2027-01-01T20:35:00Z'));
+        const bannerEl = app50.document.getElementById('resilienceEveningReminderBanner');
+        assert.strictEqual(bannerEl.style.display, 'block');
+        assert(bannerEl.innerHTML.includes('Evening Check-In Due (20:30 UK)'));
+        assert(bannerEl.innerHTML.includes('Log Now →'));
+
+        // Logged -> hide immediately
+        app50.ctx.isTodayResilienceLogged = () => true;
+        assert.strictEqual(app50.ctx.shouldShowEveningResilienceBanner(new Date('2027-01-01T20:35:00Z')), false);
+        app50.ctx.isTodayResilienceLogged = () => false;
+
+        // Dismiss for tonight -> hide for rest of date
+        app50.ctx.dismissResilienceReminderBanner(new Date('2027-01-01T20:35:00Z'));
+        assert.strictEqual(app50.ctx.shouldShowEveningResilienceBanner(new Date('2027-01-01T21:10:00Z')), false);
+
+        // 4. Settings card renders cleanly
+        app50.ctx.renderSettingsReminderCard();
+        const settingsSlot = app50.document.getElementById('settingsResilienceReminderSlot');
+        assert(settingsSlot.innerHTML.includes('Evening Check-In Push (20:30 UK)'));
+
+        // 5. focusResilienceCheckinCard highlights the card
+        app50.ctx.focusResilienceCheckinCard();
+        const slotEl = app50.document.getElementById('resilienceCheckinSlot');
+        const cardEl = (typeof slotEl.querySelector === 'function' && slotEl.querySelector('.resilience-card')) || slotEl;
+        assert(cardEl.classList.contains('resilience-card-highlight') || slotEl.classList.contains('resilience-card-highlight'), 'focusResilienceCheckinCard must highlight resilience card');
+      } finally {
+        app50.localStorage.clear();
+        app50.cleanupTimers();
+      }
+      console.log('PASS [62] v6.50 Evening Resilience Push Reminder & In-App Banner');
     }
   } finally {
     app.cleanupTimers();

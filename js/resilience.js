@@ -405,6 +405,9 @@
           _resetDraftFromRecord(_cachedCheckinsByDate[_selectedDate]);
         }
         renderResilienceCheckinCard();
+        if (typeof window !== 'undefined' && typeof window.renderResilienceReminderBanner === 'function') {
+          window.renderResilienceReminderBanner();
+        }
       }
     } catch (e) {}
   }
@@ -589,6 +592,9 @@
         _lastSaveStatus = 'Saved';
         renderResilienceCheckinCard();
         refreshWorkoutDeloadBanner();
+        if (typeof window !== 'undefined' && typeof window.renderResilienceReminderBanner === 'function') {
+          window.renderResilienceReminderBanner();
+        }
         if (shouldOfferQuickLog) {
           openQuickEpisodeSheet(targetDate);
         } else if (typeof showToast === 'function') {
@@ -605,6 +611,9 @@
         }
         _lastSaveStatus = 'Updated from server';
         renderResilienceCheckinCard();
+        if (typeof window !== 'undefined' && typeof window.renderResilienceReminderBanner === 'function') {
+          window.renderResilienceReminderBanner();
+        }
         if (typeof showToast === 'function') showToast('Newer record found on server — hydrated latest values');
         return conflictBody;
       }
@@ -621,12 +630,18 @@
       _lastSaveStatus = 'Queued offline';
       _scheduleRetry(BASE_RETRY_BACKOFF_MS);
       renderResilienceCheckinCard();
+      if (typeof window !== 'undefined' && typeof window.renderResilienceReminderBanner === 'function') {
+        window.renderResilienceReminderBanner();
+      }
       return { queued: true };
     } catch (err) {
       await enqueueResilienceCheckin(targetDate, payload);
       _lastSaveStatus = 'Queued offline';
       _scheduleRetry(BASE_RETRY_BACKOFF_MS);
       renderResilienceCheckinCard();
+      if (typeof window !== 'undefined' && typeof window.renderResilienceReminderBanner === 'function') {
+        window.renderResilienceReminderBanner();
+      }
       return { queued: true };
     } finally {
       _saveInFlight = false;
@@ -1225,6 +1240,38 @@
     }
   }
 
+  function isTodayResilienceLogged() {
+    _ensureSelectedDateInitialized();
+    return Boolean(_cachedCheckinsByDate[_smartDateInfo.defaultDate]);
+  }
+
+  let _highlightTimer = null;
+  function focusResilienceCheckinCard() {
+    _ensureSelectedDateInitialized();
+    if (typeof switchTab === 'function') {
+      try { switchTab('today'); } catch (e) {}
+    }
+    if (typeof switchTodayView === 'function') {
+      try { switchTodayView('action'); } catch (e) {}
+    }
+    selectResilienceCheckinDate(_smartDateInfo.defaultDate);
+    if (typeof document === 'undefined') return;
+    const slot = document.getElementById('resilienceCheckinSlot');
+    if (!slot) return;
+    if (typeof slot.scrollIntoView === 'function') {
+      try { slot.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+    }
+    const card = (typeof slot.querySelector === 'function' ? slot.querySelector('.resilience-card') : null) || slot;
+    if (card && card.classList) {
+      card.classList.add('resilience-card-highlight');
+      if (_highlightTimer) clearTimeout(_highlightTimer);
+      _highlightTimer = setTimeout(() => {
+        if (card && card.classList) card.classList.remove('resilience-card-highlight');
+        _highlightTimer = null;
+      }, 2600);
+    }
+  }
+
   function _initResilienceModule() {
     _ensureSelectedDateInitialized();
     renderResilienceCheckinCard();
@@ -1263,6 +1310,8 @@
     window.downloadClinicalExport = downloadClinicalExport;
     window.buildClinicalSummaryChartSvg = buildClinicalSummaryChartSvg;
     window.renderClinicalSummaryView = renderClinicalSummaryView;
+    window.isTodayResilienceLogged = isTodayResilienceLogged;
+    window.focusResilienceCheckinCard = focusResilienceCheckinCard;
     window._getResilienceDebugState = () => ({
       selectedDate: _selectedDate,
       draftMetrics: { ..._draftMetrics },

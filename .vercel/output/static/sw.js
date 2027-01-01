@@ -1,24 +1,25 @@
 // PULSE • Hybrid Athlete OS Service Worker
-const CACHE_NAME = 'pulse-hybrid-v6.49-20261231';
+const CACHE_NAME = 'pulse-hybrid-v6.50-20270101';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/css/theme/resilienceTokens.css?v=6.49',
-  '/css/styles.css?v=6.49',
-  '/js/state.js?v=6.49',
-  '/js/workout-catalog.js?v=6.49',
-  '/js/workout-verdict.js?v=6.49',
-  '/js/workout-player.js?v=6.49',
-  '/js/workout-timers.js?v=6.49',
-  '/js/workout-programs.js?v=6.49',
-  '/js/charts.js?v=6.49',
-  '/js/fuel-engine.js?v=6.49',
-  '/js/telemetry.js?v=6.49',
-  '/js/diagnostics.js?v=6.49',
-  '/js/autonomic-tracker.js?v=6.49',
-  '/js/resilience-constants.js?v=6.49',
-  '/js/resilience.js?v=6.49',
-  '/js/coach-chat.js?v=6.49',
+  '/css/theme/resilienceTokens.css?v=6.50',
+  '/css/styles.css?v=6.50',
+  '/js/state.js?v=6.50',
+  '/js/workout-catalog.js?v=6.50',
+  '/js/workout-verdict.js?v=6.50',
+  '/js/workout-player.js?v=6.50',
+  '/js/workout-timers.js?v=6.50',
+  '/js/workout-programs.js?v=6.50',
+  '/js/charts.js?v=6.50',
+  '/js/fuel-engine.js?v=6.50',
+  '/js/telemetry.js?v=6.50',
+  '/js/diagnostics.js?v=6.50',
+  '/js/autonomic-tracker.js?v=6.50',
+  '/js/resilience-constants.js?v=6.50',
+  '/js/resilience.js?v=6.50',
+  '/js/coach-chat.js?v=6.50',
+  '/js/push-reminders.js?v=6.50',
   '/manifest.json',
   '/icon.svg',
   '/icon-192.png',
@@ -169,5 +170,50 @@ self.addEventListener('fetch', (event) => {
           .then((r) => r || caches.match(event.request, { ignoreSearch: true }))
           .then((r) => r || new Response('', { status: 503, statusText: 'Offline' }))
       )
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (e) {
+    payload = { body: event.data ? event.data.text() : '' };
+  }
+  const title = payload.title || 'PULSE • Evening Resilience Check-In';
+  const body = payload.body || "Take 20 seconds to log today's 6 resilience metrics before bed.";
+  const url = payload.url || '/?tab=today&view=action&open=resilience';
+  const tag = payload.tag || 'pulse-resilience-daily';
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon-192.png?v=6.50',
+      badge: '/icon-192.png?v=6.50',
+      tag,
+      renotify: true,
+      data: { url }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification && event.notification.data && event.notification.data.url)
+    ? event.notification.data.url
+    : '/?tab=today&view=action&open=resilience';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        try {
+          if (new URL(client.url).origin === self.location.origin) {
+            if (typeof client.postMessage === 'function') {
+              client.postMessage({ type: 'PULSE_OPEN_RESILIENCE_CHECKIN', url: targetUrl });
+            }
+            if (typeof client.focus === 'function') return client.focus();
+          }
+        } catch (e) {}
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+    })
   );
 });

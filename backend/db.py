@@ -323,6 +323,18 @@ def _init_db_unlocked() -> None:
             )
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_coach_chat_created ON coach_chat_messages(created_at)")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS push_subscriptions (
+                endpoint TEXT PRIMARY KEY,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                user_agent TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_success_at TEXT,
+                last_error TEXT
+            )
+        """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_renpho_timestamp ON renpho_history(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_strength_timestamp ON strength_logs(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_strength_exercise ON strength_logs(exercise_id)")
@@ -2520,3 +2532,108 @@ def clear_coach_chat_messages(conn: Optional[sqlite3.Connection] = None) -> int:
     with _managed_conn(conn) as active_conn:
         cur = active_conn.execute("DELETE FROM coach_chat_messages")
         return int(cur.rowcount or 0)
+
+
+# ==================== WEB PUSH SUBSCRIPTIONS ====================
+
+
+def _row_to_push_subscription(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "endpoint": str(row["endpoint"]),
+        "p256dh": str(row["p256dh"]),
+        "auth": str(row["auth"]),
+        "user_agent": row["user_agent"] or "",
+        "created_at": str(row["created_at"]),
+        "updated_at": str(row["updated_at"]),
+        "last_success_at": row["last_success_at"],
+        "last_error": row["last_error"],
+    }
+
+
+def upsert_push_subscription(
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+    user_agent: str = "",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    _ensure_initialized()
+    now_iso = _utc_now_iso()
+    ep = str(endpoint or "").strip()
+    ua = str(user_agent or "").strip()[:300]
+    with _managed_conn(conn) as active_conn:
+        active_conn.execute(
+            """
+            INSERT INTO push_subscriptions (
+                endpoint, p256dh, auth, user_agent, created_at, updated_at, last_success_at, last_error
+            ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)
+            ON CONFLICT(endpoint) DO UPDATE SET
+                p256dh = excluded.p256dh,
+                auth = excluded.auth,
+                user_agent = excluded.user_agent,
+                updated_at = excluded.updated_at,
+                last_error = NULL
+            """,
+            (ep, str(p256dh or "").strip(), str(auth or "").strip(), ua, now_iso, now_iso),
+        )
+        row = active_conn.execute(
+            "SELECT * FROM push_subscriptions WHERE endpoint = ?",
+            (ep,),
+        ).fetchone()
+    return _row_to_push_subscription(row)
+
+
+def delete_push_subscription(
+    endpoint: str,
+    conn: Optional[sqlite3.Connection] = None,
+) -> bool:
+    _ensure_initialized()
+    ep = str(endpoint or "").strip()
+    if not ep:
+        return False
+    with _managed_conn(conn) as active_conn:
+        cur = active_conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (ep,))
+        return int(cur.rowcount or 0) > 0
+
+
+def list_push_subscriptions(
+    conn: Optional[sqlite3.Connection] = None,
+) -> List[Dict[str, Any]]:
+    _ensure_initialized()
+    with _managed_conn(conn) as active_conn:
+        rows = active_conn.execute(
+            "SELECT * FROM push_subscriptions ORDER BY updated_at DESC"
+        ).fetchall()
+    return [_row_to_push_subscription(r) for r in rows]
+
+
+def mark_push_subscription_result(
+    endpoint: str,
+    success: bool,
+    error: Optional[str] = None,
+    conn: Optional[sqlite3.Connection] = None,
+) -> None:
+    _ensure_initialized()
+    ep = str(endpoint or "").strip()
+    if not ep:
+        return
+    now_iso = _utc_now_iso()
+    with _managed_conn(conn) as active_conn:
+        if success:
+            active_conn.execute(
+                """
+                UPDATE push_subscriptions
+                SET last_success_at = ?, last_error = NULL, updated_at = ?
+                WHERE endpoint = ?
+                """,
+                (now_iso, now_iso, ep),
+            )
+        else:
+            active_conn.execute(
+                """
+                UPDATE push_subscriptions
+                SET last_error = ?, updated_at = ?
+                WHERE endpoint = ?
+                """,
+                (str(error or "")[:200], now_iso, ep),
+            )

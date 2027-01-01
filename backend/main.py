@@ -43,6 +43,7 @@ from garmin_sync_service import GarminSyncService
 from mnd_sync_service import MyNetDiarySyncService
 from renpho_sync_service import RenphoSyncService
 import db
+import push_service
 import resilience_pdf
 import resilience_service
 import set_matcher
@@ -3904,5 +3905,104 @@ def clear_coach_chat():
     return JSONResponse(
         status_code=200,
         content={"success": True, "deleted": deleted},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+# ==================== WEB PUSH & EVENING RESILIENCE REMINDER ====================
+
+
+@app.get("/api/push/config")
+def get_push_config():
+    today_uk = uk_today_str()
+    subs = db.list_push_subscriptions()
+    return JSONResponse(
+        status_code=200,
+        content={
+            "supported": True,
+            "public_key": push_service.get_public_vapid_key(),
+            "settings": push_service.get_reminder_settings(),
+            "subscription_count": len(subs),
+            "today_logged": db.get_resilience_checkin(today_uk) is not None,
+            "today_uk": today_uk,
+        },
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/push/subscribe")
+def subscribe_push(payload: push_service.PushSubscribePayload):
+    endpoint = str(payload.endpoint or "").strip()
+    keys = payload.keys if isinstance(payload.keys, dict) else {}
+    p256dh = str(keys.get("p256dh") or "").strip()
+    auth = str(keys.get("auth") or "").strip()
+    if not endpoint.startswith("https://") or not p256dh or not auth:
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Valid https endpoint and keys (p256dh, auth) are required."},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    db.upsert_push_subscription(
+        endpoint=endpoint,
+        p256dh=p256dh,
+        auth=auth,
+        user_agent=str(payload.user_agent or ""),
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "success": True,
+            "subscription_count": len(db.list_push_subscriptions()),
+        },
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/push/unsubscribe")
+def unsubscribe_push(payload: push_service.PushUnsubscribePayload):
+    db.delete_push_subscription(payload.endpoint)
+    return JSONResponse(
+        status_code=200,
+        content={
+            "success": True,
+            "subscription_count": len(db.list_push_subscriptions()),
+        },
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.put("/api/reminders/resilience")
+def update_resilience_reminder(payload: push_service.ResilienceReminderSettingsPayload):
+    try:
+        updated = push_service.update_reminder_settings(payload)
+    except ValueError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={"detail": str(exc)},
+            headers={"Cache-Control": "no-store, private"},
+        )
+    return JSONResponse(
+        status_code=200,
+        content={"success": True, "settings": updated},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/reminders/resilience/test")
+def test_resilience_reminder():
+    result = push_service.dispatch_resilience_reminder(force=True, is_test=True)
+    return JSONResponse(
+        status_code=200,
+        content=result,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/reminders/resilience/dispatch")
+def dispatch_resilience_reminder():
+    result = push_service.dispatch_resilience_reminder(force=False, is_test=False)
+    return JSONResponse(
+        status_code=200,
+        content=result,
         headers={"Cache-Control": "no-store, private"},
     )

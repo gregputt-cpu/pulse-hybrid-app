@@ -5136,6 +5136,7 @@ ${sugarNudgeHtml}
         const tabParam = urlParams.get('tab');
         const kbParam = urlParams.get('kb');
         const viewParam = urlParams.get('view');
+        const openParam = urlParams.get('open');
         if (tabParam && ['today', 'train', 'timer', 'health', 'fuel', 'body'].includes(tabParam)) {
           switchTab(tabParam);
           if (tabParam === 'train' && kbParam && ['flow_2h', 'flow_1h', 'grinds'].includes(kbParam) && typeof setKbSubMode === 'function') {
@@ -5154,6 +5155,13 @@ ${sugarNudgeHtml}
           }
         } else if (viewParam && ['action', 'coach', 'vitals'].includes(viewParam)) {
           switchTodayView(viewParam);
+        }
+        if (openParam === 'resilience') {
+          switchTab('today');
+          switchTodayView('action');
+          setTimeout(() => {
+            if (typeof focusResilienceCheckinCard === 'function') focusResilienceCheckinCard();
+          }, 180);
         }
       } catch(e) {}
 
@@ -5419,6 +5427,8 @@ ${sugarNudgeHtml}
     function openQuickSettingsModal() {
       updateGarminPlateOnlyToggleUi();
       if (typeof renderBackupReminderUi === 'function') renderBackupReminderUi();
+      if (typeof renderSettingsReminderCard === 'function') renderSettingsReminderCard();
+      if (typeof refreshPushReminderState === 'function') refreshPushReminderState();
       const modal = document.getElementById('quickSettingsModal');
       if (modal) modal.classList.add('open');
       beep(720, 0.05);
