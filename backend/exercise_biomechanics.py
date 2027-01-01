@@ -165,12 +165,12 @@ KB_FLOW_CONTRAINDICATIONS: Dict[str, Set[str]] = {
 }
 
 JOINT_SAFE_SWAPS: Dict[str, List[str]] = {
-    "lumbar": ["glute_bridge_hold", "hip_thrust_weighted", "landmine_press", "pull_ups", "inverted_row", "db_press", "kb_goblet_floor_press", "half_kneeling_kb_press", "band_pull_aparts", "zone2_flush", "deadbug_hold", "thoracic_openers"],
-    "shoulders": ["landmine_press", "landmine_row", "barbell_floor_press", "db_close_grip_press", "kb_heavy_rdl", "goblet_squat", "kb_swings", "kb_gorilla_row", "kb_suitcase_carry", "band_pull_aparts", "glute_bridge_hold", "deadbug_hold", "zone2_flush"],
-    "knees": ["landmine_press", "landmine_row", "pull_ups", "kb_heavy_rdl", "kb_swings", "kb_goblet_floor_press", "kb_gorilla_row", "kb_suitcase_carry", "knee_tke", "glute_bridge_hold", "hip_thrust_weighted", "zone2_flush", "deadbug_hold"],
+    "lumbar": ["glute_bridge_hold", "hip_thrust_weighted", "landmine_press", "pull_ups", "inverted_row", "db_press", "half_kneeling_kb_press", "band_pull_aparts", "zone2_flush", "deadbug_hold", "thoracic_openers"],
+    "shoulders": ["landmine_press", "landmine_row", "db_close_grip_press", "kb_heavy_rdl", "goblet_squat", "kb_swings", "kb_gorilla_row", "kb_suitcase_carry", "band_pull_aparts", "glute_bridge_hold", "deadbug_hold", "zone2_flush"],
+    "knees": ["landmine_press", "landmine_row", "pull_ups", "kb_heavy_rdl", "kb_swings", "half_kneeling_kb_press", "kb_gorilla_row", "kb_suitcase_carry", "knee_tke", "glute_bridge_hold", "hip_thrust_weighted", "zone2_flush", "deadbug_hold"],
     "elbows": ["landmine_press", "landmine_row", "hip_thrust_weighted", "barbell_pendlay_row", "db_close_grip_press", "band_pull_aparts", "kb_swings", "goblet_squat", "kb_heavy_rdl", "kb_front_rack_squat", "kb_gorilla_row", "kb_suitcase_carry", "single_leg_rdl", "glute_bridge_hold", "zone2_flush", "deadbug_hold", "thoracic_openers"],
-    "wrists": ["landmine_row", "kb_heavy_rdl", "kb_swings", "kb_gorilla_row", "kb_suitcase_carry", "barbell_floor_press", "glute_bridge_hold", "hip_thrust_weighted", "deadbug_hold", "zone2_flush"],
-    "ankles": ["landmine_press", "landmine_row", "pull_ups", "kb_goblet_floor_press", "kb_gorilla_row", "kb_heavy_rdl", "db_press", "zone2_flush", "glute_bridge_hold", "hip_thrust_weighted", "deadbug_hold", "thoracic_openers"],
+    "wrists": ["landmine_row", "kb_heavy_rdl", "kb_swings", "kb_gorilla_row", "kb_suitcase_carry", "glute_bridge_hold", "hip_thrust_weighted", "deadbug_hold", "zone2_flush"],
+    "ankles": ["landmine_press", "landmine_row", "pull_ups", "half_kneeling_kb_press", "kb_gorilla_row", "kb_heavy_rdl", "db_press", "zone2_flush", "glute_bridge_hold", "hip_thrust_weighted", "deadbug_hold", "thoracic_openers"],
 }
 
 JOINT_MOBILITY_FALLBACKS: Tuple[str, ...] = (

@@ -66,12 +66,12 @@
     }
 
     const JOINT_SAFE_SWAPS = {
-      lumbar: ['glute_bridge_hold', 'hip_thrust_weighted', 'landmine_press', 'pull_ups', 'inverted_row', 'db_press', 'kb_goblet_floor_press', 'half_kneeling_kb_press', 'band_pull_aparts', 'zone2_flush', 'deadbug_hold', 'thoracic_openers'],
-      shoulders: ['landmine_press', 'landmine_row', 'barbell_floor_press', 'db_close_grip_press', 'kb_heavy_rdl', 'goblet_squat', 'kb_swings', 'kb_gorilla_row', 'kb_suitcase_carry', 'band_pull_aparts', 'glute_bridge_hold', 'deadbug_hold', 'zone2_flush'],
-      knees: ['landmine_press', 'landmine_row', 'pull_ups', 'kb_heavy_rdl', 'kb_swings', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_suitcase_carry', 'knee_tke', 'glute_bridge_hold', 'hip_thrust_weighted', 'zone2_flush', 'deadbug_hold'],
+      lumbar: ['glute_bridge_hold', 'hip_thrust_weighted', 'landmine_press', 'pull_ups', 'inverted_row', 'db_press', 'half_kneeling_kb_press', 'band_pull_aparts', 'zone2_flush', 'deadbug_hold', 'thoracic_openers'],
+      shoulders: ['landmine_press', 'landmine_row', 'db_close_grip_press', 'kb_heavy_rdl', 'goblet_squat', 'kb_swings', 'kb_gorilla_row', 'kb_suitcase_carry', 'band_pull_aparts', 'glute_bridge_hold', 'deadbug_hold', 'zone2_flush'],
+      knees: ['landmine_press', 'landmine_row', 'pull_ups', 'kb_heavy_rdl', 'kb_swings', 'half_kneeling_kb_press', 'kb_gorilla_row', 'kb_suitcase_carry', 'knee_tke', 'glute_bridge_hold', 'hip_thrust_weighted', 'zone2_flush', 'deadbug_hold'],
       elbows: ['landmine_press', 'landmine_row', 'hip_thrust_weighted', 'barbell_pendlay_row', 'db_close_grip_press', 'band_pull_aparts', 'kb_swings', 'goblet_squat', 'kb_heavy_rdl', 'kb_front_rack_squat', 'kb_gorilla_row', 'kb_suitcase_carry', 'single_leg_rdl', 'glute_bridge_hold', 'zone2_flush', 'deadbug_hold', 'thoracic_openers'],
-      wrists: ['landmine_row', 'kb_heavy_rdl', 'kb_swings', 'kb_gorilla_row', 'kb_suitcase_carry', 'barbell_floor_press', 'glute_bridge_hold', 'hip_thrust_weighted', 'deadbug_hold', 'zone2_flush'],
-      ankles: ['landmine_press', 'landmine_row', 'pull_ups', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_heavy_rdl', 'db_press', 'zone2_flush', 'glute_bridge_hold', 'hip_thrust_weighted', 'deadbug_hold', 'thoracic_openers']
+      wrists: ['landmine_row', 'kb_heavy_rdl', 'kb_swings', 'kb_gorilla_row', 'kb_suitcase_carry', 'glute_bridge_hold', 'hip_thrust_weighted', 'deadbug_hold', 'zone2_flush'],
+      ankles: ['landmine_press', 'landmine_row', 'pull_ups', 'half_kneeling_kb_press', 'kb_gorilla_row', 'kb_heavy_rdl', 'db_press', 'zone2_flush', 'glute_bridge_hold', 'hip_thrust_weighted', 'deadbug_hold', 'thoracic_openers']
     };
 
     const JOINT_MOBILITY_FALLBACKS = ['deadbug_hold', 'glute_bridge_hold', 'zone2_flush', 'thoracic_openers'];
@@ -115,6 +115,8 @@
       return true;
     }
 
+    const EXCLUDED_WORKOUT_FLOOR_PRESS_IDS = new Set(['barbell_floor_press', 'kb_goblet_floor_press']);
+
     function _filterAndSwapForEquipment(candidateObjs, gCfg, allExercises, injuries, swapOpts, archetypeKey = '') {
       if (!Array.isArray(candidateObjs) || !gCfg || typeof gCfg !== 'object') {
         return Array.isArray(candidateObjs) ? candidateObjs : [];
@@ -133,6 +135,7 @@
         const origFam = origEx && origEx.family ? origEx.family : '';
         const isEligible = (cand) => {
           if (!cand || !cand.id || usedIds.has(cand.id)) return false;
+          if (EXCLUDED_WORKOUT_FLOOR_PRESS_IDS.has(cand.id)) return false;
           if (cand.format === 'kb_flow') return false;
           if (!_isExerciseGearCompatible(cand, gCfg, archetypeKey)) return false;
           if (isExerciseContraindicated(cand, inj)) return false;
@@ -529,11 +532,11 @@
           option_b: ['speed_rope_intervals', 'zone2_flush', 'tabata_rope_core', 'emom_hybrid_10', 'amrap_hybrid_10'],
           option_c: ['zone2_flush', 'glute_bridge_hold', 'thoracic_openers', 'couch_stretch_flow', 'deadbug_hold'],
           option_a: ['barbell_bench_press', 'landmine_row', 'deadbug_hold'],
-          option_kb: ['kb_swings', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_suitcase_carry']
+          option_kb: ['kb_swings', 'kb_clean_and_strict_press', 'kb_gorilla_row', 'kb_suitcase_carry']
         },
         liss_cardio: {
           option_a: ['barbell_bench_press', 'barbell_pendlay_row', 'deadbug_hold'],
-          option_kb: ['kb_goblet_floor_press', 'kb_gorilla_row', 'kb_suitcase_carry', 'deadbug_hold'],
+          option_kb: ['half_kneeling_kb_press', 'kb_gorilla_row', 'kb_suitcase_carry', 'deadbug_hold'],
           option_b: ['speed_rope_intervals', 'emom_hybrid_10', 'amrap_hybrid_10', 'zone2_flush'],
           option_c: ['zone2_flush', 'knee_tke', 'glute_bridge_hold', 'thoracic_openers', 'deadbug_hold']
         },
@@ -545,7 +548,7 @@
         },
         upper_push_pull: {
           option_a: ['barbell_bench_press', 'pull_ups', 'landmine_press', 'barbell_pendlay_row', 'barbell_z_press'],
-          option_kb: ['kb_clean_and_strict_press', 'kb_goblet_floor_press', 'kb_gorilla_row', 'pushups_renegade', 'kb_suitcase_carry'],
+          option_kb: ['kb_clean_and_strict_press', 'pushups_renegade', 'kb_gorilla_row', 'narrow_pushups', 'kb_suitcase_carry'],
           option_b: ['pushups_renegade', 'narrow_pushups', 'tabata_rope_core', 'amrap_hybrid_10', 'deadbug_hold'],
           option_c: ['zone2_flush', 'thoracic_openers', 'deadbug_hold', 'knee_tke']
         },
@@ -2945,10 +2948,12 @@ function generateWorkoutFromGearAndGoal() {
       const kbW = escapeHtml((typeof gearConfig !== 'undefined' && gearConfig && gearConfig.kb && gearConfig.kb.weight) || '24kg');
       const dbW = escapeHtml((typeof gearConfig !== 'undefined' && gearConfig && gearConfig.db && gearConfig.db.weight) || '2×22.5kg');
       const sbW = escapeHtml((typeof gearConfig !== 'undefined' && gearConfig && gearConfig.slamball && gearConfig.slamball.weight) || '10kg');
-      const pressName = eq.hasBench ? 'Barbell Flat Bench Press' : 'Barbell Floor Press';
+      const pressName = eq.hasBench ? 'Barbell Flat Bench Press' : (eq.hasLandmine ? 'Half-Kneeling Bar Landmine Press' : 'Barbell Overhead / Z-Press');
       const pressCue = eq.hasBench
         ? 'Shoulder blades retracted on bench, leg drive, touch lower sternum.'
-        : 'Pause triceps softly on floor to eliminate bounce; explosive concentric press.';
+        : (eq.hasLandmine
+          ? 'Half-kneeling with rear glute squeezed, press bar end along natural arc without lumbar arch.'
+          : 'Seated strict overhead press with braced core; zero lower-back arch.');
 
       const rxSquat = (typeof getPrescribedLoad === 'function') ? getPrescribedLoad('barbell_squat', getAllExercises().find(e => e.id === 'barbell_squat')) : { weight: 100, reps: 8 };
       const rxBench = (typeof getPrescribedLoad === 'function') ? getPrescribedLoad('barbell_bench_press', getAllExercises().find(e => e.id === 'barbell_bench_press')) : { weight: 65, reps: 8 };
@@ -3289,9 +3294,9 @@ function generateWorkoutFromGearAndGoal() {
             presetKey: 'option_kb',
             previewMode: 'upper_push_pull',
             previewKbSubMode: 'grinds',
-            previewExerciseIds: ['kb_clean_and_strict_press', 'kb_goblet_floor_press', 'kb_gorilla_row', 'pushups_renegade', 'kb_suitcase_carry'],
+            previewExerciseIds: ['kb_clean_and_strict_press', 'pushups_renegade', 'kb_gorilla_row', 'narrow_pushups', 'kb_suitcase_carry'],
             title: 'Option KB: 28-Min Controlled Upper-Biased Kettlebell Grinds',
-            subtitle: 'Strict Press, Floor Press, Gorilla Rows & Suitcase Carry (No Ballistic Hinging)',
+            subtitle: 'Strict Press, Tempo Push-Ups, Gorilla Rows & Suitcase Carry (No Ballistic Hinging)',
             durationMin: 28,
             calories: 280,
             estMorningBattery: estModBattery,
@@ -3299,7 +3304,7 @@ function generateWorkoutFromGearAndGoal() {
             fatigueImpact: 'Moderate CNS',
             equipment: `Single Heavy Kettlebell (${kbW})`,
             badge: 'MODERATE SLEEP FORECAST (65–79)',
-            summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}), skip heavy spinal barbell loading and ballistic swings. Focus on controlled ${kbW} Kettlebell Upper Push/Pull grinds (Strict Press, Floor Press, Rows) alongside your recovery after ${todaySessionDesc}.`,
+            summary: `Assuming moderate sleep (Score 65–79, Morning Battery ${estModBattery}, Readiness ${estModReadiness}), skip heavy spinal barbell loading and ballistic swings. Focus on controlled ${kbW} Kettlebell Upper Push/Pull grinds (Strict Press, Tempo Push-Ups, Rows) alongside your recovery after ${todaySessionDesc}.`,
             reasoning: [
               {
                 title: 'Kinetic Chain Rotation (Upper Push/Pull Focus)',
@@ -3320,9 +3325,9 @@ function generateWorkoutFromGearAndGoal() {
             ],
             blueprint: [
               { name: 'KB Single-Arm Strict Overhead Press', prescription: `4 × 6/side @ ${kbW} (75s rest)`, cue: 'Brace core and glutes tight; press vertically with zero leg drive.' },
-              { name: 'KB Single-Arm Floor Press', prescription: `4 × 10/side @ ${kbW} (75s rest)`, cue: 'Pause triceps on floor for 1s to eliminate elastic bounce; drive hard.' },
+              { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '4 × 15 @ Bodyweight (60s rest)', cue: '3-second eccentric lowering, full chest stretch, explosive concentric lockout.' },
               { name: 'KB Gorilla / Single-Arm Row', prescription: `4 × 10/side @ ${kbW} (75s rest)`, cue: 'Hinge lightly, pull bell to hip pocket, 1s lat squeeze at top.' },
-              { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: '3 × 15 @ Bodyweight (60s rest)', cue: '3-second eccentric lowering; full scapular protraction at lockout.' },
+              { name: 'Narrow / Close-Grip Push-Ups', prescription: '3 × 12 @ Bodyweight (60s rest)', cue: 'Elbows tucked tight to ribs, rigid plank line, tricep & inner-chest drive.' },
               { name: 'KB Suitcase Anti-Rotation Carry', prescription: `3 × 45s/side @ ${kbW} (60s rest)`, cue: 'Walk tall, ribs stacked over pelvis, resist lateral tilt.' }
             ],
             alternative: {
@@ -3337,7 +3342,7 @@ function generateWorkoutFromGearAndGoal() {
             presetKey: 'option_a',
             previewMode: 'upper_push_pull',
             title: 'Option A: 30-Min Controlled Upper-Biased Barbell Strength (Moderate Sleep)',
-            subtitle: `${eq.hasBench ? 'Flat Bench' : 'Floor Press'}, Pendlay Rows, Overhead Z-Press & Core (2–3 RIR)`,
+            subtitle: `${eq.hasBench ? 'Flat Bench' : (eq.hasLandmine ? 'Landmine Press' : 'Overhead Press')}, Pendlay Rows, Overhead Z-Press & Core (2–3 RIR)`,
             durationMin: 30,
             calories: 270,
             estMorningBattery: estModBattery,
@@ -3603,9 +3608,9 @@ function generateWorkoutFromGearAndGoal() {
           presetKey: 'option_kb',
           previewMode: 'upper_push_pull',
           previewKbSubMode: 'grinds',
-          previewExerciseIds: ['kb_clean_and_strict_press', 'kb_goblet_floor_press', 'kb_gorilla_row', 'kb_heavy_rdl', 'kb_suitcase_carry'],
+          previewExerciseIds: ['kb_clean_and_strict_press', 'pushups_renegade', 'kb_gorilla_row', 'kb_heavy_rdl', 'kb_suitcase_carry'],
           title: 'Option KB: Heavy Kettlebell Strength (Upper Push/Pull Priority)',
-          subtitle: lowerFatigued ? 'Upper-Biased Press, Floor Press, Row & Carry (Hinge Volume Reduced)' : 'Press, Hinge, Row & Carry — Full-Body Tension',
+          subtitle: lowerFatigued ? 'Upper-Biased Press, Tempo Push-Ups, Row & Carry (Hinge Volume Reduced)' : 'Press, Push-Ups, Hinge, Row & Carry — Full-Body Tension',
           durationMin: 40,
           calories: 340,
           estMorningBattery: estGoodBattery,
@@ -3613,12 +3618,12 @@ function generateWorkoutFromGearAndGoal() {
           fatigueImpact: lowerFatigued ? 'Low Posterior Load' : 'Moderate CNS',
           equipment: `Single Heavy Kettlebell (${kbW})`,
           badge: highDailyLoad ? 'ASSUMING GOOD SLEEP (80+) • CAPPED KB VOLUME' : 'ASSUMING GOOD SLEEP (80+) • HEAVY KB',
-          summary: `Assuming a restorative night's sleep (Sleep ~82+, Morning Battery ${estGoodBattery}), your CNS will be fresh tomorrow. ${lowerFatigued ? `Because ${todaySessionDesc} loaded your lower/posterior kinetic chain while keeping Upper Push & Pull fresh,` : `With recovery clear after ${todaySessionDesc},`} tomorrow prioritizes heavy unilateral ${kbW} KB Pressing, Floor Pressing, and Rows${highDailyLoad ? ' (capped at 3 working sets after today\'s high output)' : ''}.`,
+          summary: `Assuming a restorative night's sleep (Sleep ~82+, Morning Battery ${estGoodBattery}), your CNS will be fresh tomorrow. ${lowerFatigued ? `Because ${todaySessionDesc} loaded your lower/posterior kinetic chain while keeping Upper Push & Pull fresh,` : `With recovery clear after ${todaySessionDesc},`} tomorrow prioritizes heavy unilateral ${kbW} KB Pressing, Tempo Push-Ups, and Rows${highDailyLoad ? ' (capped at 3 working sets after today\'s high output)' : ''}.`,
           reasoning: [
             {
               title: 'Musculoskeletal Load Management',
               desc: lowerFatigued
-                ? `Accounting for ${todaySessionDesc}, posterior chain fatigue is managed by biasing tomorrow toward strict press, floor press, and gorilla rows while reducing RDL volume.`
+                ? `Accounting for ${todaySessionDesc}, posterior chain fatigue is managed by biasing tomorrow toward strict press, tempo push-ups, and gorilla rows while reducing RDL volume.`
                 : `Posterior chain is recovered. Heavy KB RDLs (${kbSetCount} × 10) plus unilateral press and row cover every major movement pattern without barbell spinal compression.`
             },
             {
@@ -3636,7 +3641,7 @@ function generateWorkoutFromGearAndGoal() {
           ],
           blueprint: [
             { name: 'KB Single-Arm Clean & Strict Press', prescription: `${kbSetCount} × 6/side @ ${kbW} (75s)`, cue: 'Clean to rack, strict press, no leg drive; brace and squeeze glutes.' },
-            { name: 'KB Single-Arm Floor Press', prescription: `${kbSetCount} × 10/side @ ${kbW} (75s)`, cue: 'Pause with elbow on floor, press straight up, wrist stacked.' },
+            { name: 'Floor Push-ups (Tempo 3-0-1)', prescription: `${kbSetCount} × 15 @ Bodyweight (60s)`, cue: '3-second eccentric lowering, screw hands into floor, explosive chest & tricep drive.' },
             { name: 'KB Gorilla / Single-Arm Row', prescription: `${kbSetCount} × 10/side @ ${kbW} (75s)`, cue: 'Flat back, elbow to hip, 1s squeeze at top.' },
             { name: 'KB Romanian Deadlift (Controlled)', prescription: `${lowerFatigued ? 2 : kbSetCount} × 10 @ ${kbW} (75s)`, cue: 'Hips back, bell close to legs, 3s lowering, spare lower back.' },
             { name: 'KB Suitcase Carry / March', prescription: `3 × 45s/side @ ${kbW} (60s)`, cue: 'Tall posture, shoulders level, resist the lean.' }
@@ -3801,7 +3806,7 @@ function generateWorkoutFromGearAndGoal() {
             presetKey: 'option_a',
             previewMode: 'upper_push_pull',
             title: 'Option A: Upper-Body Barbell Strength & Core (Lower Spared)',
-            subtitle: `${eq.hasBench ? 'Flat Bench' : 'Floor Press'}, Pendlay Rows, Overhead Z-Press & Core`,
+            subtitle: `${eq.hasBench ? 'Flat Bench' : (eq.hasLandmine ? 'Landmine Press' : 'Overhead Press')}, Pendlay Rows, Overhead Z-Press & Core`,
             durationMin: 36,
             calories: 325,
             estMorningBattery: estGoodBattery,
@@ -4016,7 +4021,7 @@ function generateWorkoutFromGearAndGoal() {
       }
       return {
         presetKey: 'option_a',
-        title: `Option A: Heavy Barbell Squat, ${eq.hasBench ? 'Bench' : 'Floor Press'} & Hinge`,
+        title: `Option A: Heavy Barbell Squat, ${eq.hasBench ? 'Bench' : (eq.hasLandmine ? 'Landmine' : 'Overhead Press')} & Hinge`,
         subtitle: `Full-Body Compound Mechanical Tension (${bbEquipLabel})`,
         durationMin: 45,
         calories: 340,
@@ -4025,7 +4030,7 @@ function generateWorkoutFromGearAndGoal() {
         fatigueImpact: 'High Mechanical Tension',
         equipment: bbEquipLabel,
         badge: highDailyLoad ? 'ASSUMING GOOD SLEEP (80+) • VOLUME CAPPED' : 'ASSUMING GOOD SLEEP (80+) • TARGET',
-        summary: `Assuming good sleep tonight (Sleep ~82+, Morning Battery ${estGoodBattery}), tomorrow delivers heavy compound mechanical tension across Squat, ${eq.hasBench ? 'Bench Press' : 'Floor Press'}, RDL, and Row${highDailyLoad ? ` (capped at 3 sets to respect today's ${todayCalories} kcal load)` : ''}, anchoring ${leanMassStr}.`,
+        summary: `Assuming good sleep tonight (Sleep ~82+, Morning Battery ${estGoodBattery}), tomorrow delivers heavy compound mechanical tension across Squat, ${eq.hasBench ? 'Bench Press' : (eq.hasLandmine ? 'Landmine Press' : 'Overhead Press')}, RDL, and Row${highDailyLoad ? ` (capped at 3 sets to respect today's ${todayCalories} kcal load)` : ''}, anchoring ${leanMassStr}.`,
         reasoning: [
           {
             title: 'High Mechanical Tension Required',

@@ -99,15 +99,15 @@
             rationale: "Heavy posterior chain neural tension. Signals maximum myofibrillar retention in a deficit without knee shear."
           },
           {
-            id: "barbell_floor_press",
-            name: "Barbell Flat / Floor Press",
+            id: "barbell_bench_press",
+            name: "Barbell Flat Bench Press",
             family: "horizontal_push",
             targetWeight: 65,
-            targetReps: 6,
+            targetReps: 8,
             setsCount: 4,
             rest: "90s",
-            cue: "Controlled eccentric, 45° elbow tuck, explosive concentric press.",
-            rationale: "Dead-stop removes elastic stretch reflex to build raw concentric push power; transfers directly to push-up strength."
+            cue: "Shoulder blades retracted on bench, leg drive, touch lower sternum, explosive press.",
+            rationale: "Primary horizontal compound push driving chest, front deltoid, and tricep mechanical tension; transfers directly to push-up strength."
           },
           {
             id: "landmine_press",
@@ -173,15 +173,15 @@
             rationale: `Peak posterior chain tension without barbell axial spine loading. Direct transfer to hamstring remodeling and protecting ${(window.athleteProfile && Number.isFinite(Number(window.athleteProfile.leanMassKg)) && Number(window.athleteProfile.leanMassKg) > 0) ? (Number(window.athleteProfile.leanMassKg).toFixed(1) + ' kg ') : ''}lean mass.`
           },
           {
-            id: "kb_goblet_floor_press",
-            name: "Heavy Kettlebell Floor Press (Single-Arm / Goblet)",
+            id: "pushups_renegade",
+            name: "Floor Push-ups (Tempo 3-0-1)",
             family: "horizontal_push",
-            targetWeight: "24-32kg",
-            targetReps: 10,
+            targetWeight: "Body",
+            targetReps: 15,
             setsCount: 4,
-            rest: "75s",
-            cue: "Elbow touches floor at 45°, deliberate pause to eliminate momentum, explosive chest and tricep drive.",
-            rationale: "Concentric upper-body pushing power. Develops pectorals and triceps directly transferable to push-up unbroken capacity."
+            rest: "60s",
+            cue: "3-second eccentric lowering, screw hands into floor, explosive chest & tricep lockout.",
+            rationale: "Full-range horizontal pushing strength and scapular stability transferable directly to unbroken push-up capacity."
           },
           {
             id: "kb_gorilla_row",
@@ -1120,13 +1120,13 @@
         kbRepsPerRound: 28,
         flowSteps: [
           "5 Bent-Over Rows",
-          "5 Crush Floor Press",
+          "5 Crush-Grip Strict Press",
           "5 OH Tricep Ext",
           "5 Crush Bicep Curls",
           "8 Alt Reverse Goblet Lunges",
           "10 Bell-Tap Push-Ups"
         ],
-        cue: "Squeeze the bell horns hard on floor press and curls; finish each round with 10 crisp push-ups before your intermission.",
+        cue: "Squeeze the bell horns hard on crush-grip presses and curls; finish each round with 10 crisp push-ups before your intermission.",
         rationale: "Targets chest, triceps, lats, and push-up endurance without needing a bench or high ceiling.",
         setsCount: 1,
         goals: ["pushups", "kb_strength", "recomp"]

@@ -14,7 +14,7 @@ class PhysiologicalBenefitsEngine:
         (re.compile(r"out\s*(?:&|and)\s*about|9-?move\s*flow|kb_flow_2h_out_about", re.I),
          "Bent-Over Rows, Cleans, Swings, Goblet Squats, Bicep Curls, Overhead Tricep Extensions, Standing Pullovers, Hip-to-Halos, Push-Ups"),
         (re.compile(r"tactical\s*upper|kb_flow_2h_tactical_upper", re.I),
-         "Bent-Over Rows, Crush Floor Press, Overhead Tricep Extensions, Crush Bicep Curls, Reverse Goblet Lunges, Bell-Tap Push-Ups"),
+         "Bent-Over Rows, Crush-Grip Strict Press, Overhead Tricep Extensions, Crush Bicep Curls, Reverse Goblet Lunges, Bell-Tap Push-Ups"),
         (re.compile(r"gladiator|kb_flow_2h_gladiator_post", re.I),
          "Two-Hand Swings, Slow KB RDLs, Goblet Kang Squats, Hip-to-Halos, Plank KB Pull-Throughs"),
         (re.compile(r"pyramid|1-?to-?5|kb_flow_2h_pyramid_1_5", re.I),
