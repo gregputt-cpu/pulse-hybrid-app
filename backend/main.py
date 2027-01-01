@@ -3573,6 +3573,18 @@ def put_resilience_checkin(
         return _resilience_error_response(exc)
 
 
+@app.delete("/api/v1/resilience/checkins/{checkin_date}")
+def delete_resilience_checkin(checkin_date: str):
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(checkin_date or "")):
+        raise HTTPException(status_code=422, detail="Invalid checkin_date format (expected YYYY-MM-DD)")
+    deleted = db.delete_resilience_checkin(checkin_date)
+    return JSONResponse(
+        status_code=200,
+        content={"success": True, "deleted": deleted, "checkin_date": checkin_date},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
 @app.post("/api/v1/resilience/checkins/{checkin_date}/quick-log-episode")
 def quick_log_resilience_episode(
     checkin_date: str,

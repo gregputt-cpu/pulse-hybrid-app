@@ -276,7 +276,24 @@ async function runTests() {
 
     const daytime = app.ctx.getSmartDefaultCheckinDate(new Date('2026-12-18T19:30:00Z'), 'Europe/London');
     assert.strictEqual(daytime.isLateNight, false);
+    assert.strictEqual(daytime.isMorningCatchup, false);
     assert.strictEqual(daytime.defaultDate, '2026-12-18');
+
+    const morningMissing = app.ctx.getSmartDefaultCheckinDate(new Date('2027-01-01T07:30:00Z'), 'Europe/London', {});
+    assert.strictEqual(morningMissing.isMorningCatchup, true);
+    assert.strictEqual(morningMissing.defaultDate, '2026-12-31');
+
+    const morningLogged = app.ctx.getSmartDefaultCheckinDate(
+      new Date('2027-01-01T07:30:00Z'),
+      'Europe/London',
+      { '2026-12-31': { checkin_date: '2026-12-31', pressure_score: 6 } }
+    );
+    assert.strictEqual(morningLogged.isMorningCatchup, false);
+    assert.strictEqual(morningLogged.defaultDate, '2027-01-01');
+
+    const afternoonMissing = app.ctx.getSmartDefaultCheckinDate(new Date('2027-01-01T14:00:00Z'), 'Europe/London', {});
+    assert.strictEqual(afternoonMissing.isMorningCatchup, false);
+    assert.strictEqual(afternoonMissing.defaultDate, '2027-01-01');
 
     const cardHtml = app.elements.get('resilienceCheckinSlot').innerHTML;
     assert(cardHtml.includes('6 / 30') && cardHtml.includes('Steady'));

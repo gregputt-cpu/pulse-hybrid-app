@@ -1986,6 +1986,23 @@ def get_resilience_checkin(
     return _row_to_resilience_checkin(row) if row else None
 
 
+def delete_resilience_checkin(
+    checkin_date: str,
+    user_id: str = "default",
+    conn: Optional[sqlite3.Connection] = None,
+) -> bool:
+    _ensure_initialized()
+    d_key = str(checkin_date or "")[:10]
+    if not d_key:
+        return False
+    with _managed_conn(conn) as active_conn:
+        cur = active_conn.execute(
+            "DELETE FROM daily_resilience_checkins WHERE user_id = ? AND checkin_date = ?",
+            (str(user_id or "default"), d_key),
+        )
+        return int(cur.rowcount or 0) > 0
+
+
 def upsert_resilience_checkin(
     checkin_date: str,
     metrics: Dict[str, int],

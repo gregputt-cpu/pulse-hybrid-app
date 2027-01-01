@@ -478,9 +478,37 @@ def test_4_clinical_summary_72h_math_and_exports() -> None:
     print("PASS [4] Clinical Summary 72h Pre-Episode Math, Deduplication, CSV & Pure-Python PDF")
 
 
+def test_5_checkin_delete_endpoint() -> None:
+    reset_env()
+    target_date = "2026-12-31"
+    st_put, _, _ = api_req(
+        "PUT",
+        f"/api/v1/resilience/checkins/{target_date}",
+        _sample_checkin(client_updated_at="2027-01-01T06:12:00Z"),
+    )
+    assert st_put == 201
+
+    st_bad, _, _ = api_req("DELETE", "/api/v1/resilience/checkins/not-a-date")
+    assert st_bad == 422
+
+    st_del, _, raw_del = api_req("DELETE", f"/api/v1/resilience/checkins/{target_date}")
+    assert st_del == 200
+    assert json.loads(raw_del.decode("utf-8"))["deleted"] is True
+
+    st_get, _, raw_get = api_req("GET", f"/api/v1/resilience/checkins?from={target_date}&to={target_date}")
+    assert st_get == 200
+    assert json.loads(raw_get.decode("utf-8"))["checkins"] == []
+
+    st_del2, _, raw_del2 = api_req("DELETE", f"/api/v1/resilience/checkins/{target_date}")
+    assert st_del2 == 200
+    assert json.loads(raw_del2.decode("utf-8"))["deleted"] is False
+    print("PASS [5] Resilience Check-In DELETE Endpoint & Validation")
+
+
 if __name__ == "__main__":
     test_1_schema_constraints_and_triggers()
     test_2_checkin_put_validation_concurrency_and_quick_log()
     test_3_checkins_join_tz_bucketing_and_deload_hook()
     test_4_clinical_summary_72h_math_and_exports()
-    print("ALL 4 RESILIENCE BACKEND SUITES PASSED")
+    test_5_checkin_delete_endpoint()
+    print("ALL 5 RESILIENCE BACKEND SUITES PASSED")

@@ -11,6 +11,7 @@
   const BASE_RETRY_BACKOFF_MS = 2000;
 
   let _selectedDate = '';
+  let _userSelectedDateManually = false;
   let _smartDateInfo = null;
   let _draftMetrics = {};
   let _draftNote = '';
@@ -112,13 +113,16 @@
     }
   }
 
-  function getSmartDefaultCheckinDate(nowDate = new Date(), tz = getBrowserTimeZone()) {
+  function getSmartDefaultCheckinDate(nowDate = new Date(), tz = getBrowserTimeZone(), cachedByDate = null) {
     const { dateStr: todayDate, hour } = getLocalClockParts(nowDate, tz);
     const yesterdayDate = _shiftIsoDate(todayDate, -1);
     const isLateNight = hour >= 0 && hour <= 3;
+    const yesterdayMissing = cachedByDate ? !cachedByDate[yesterdayDate] : true;
+    const isMorningCatchup = hour >= 4 && hour < 12 && yesterdayMissing;
     return {
-      defaultDate: isLateNight ? yesterdayDate : todayDate,
+      defaultDate: (isLateNight || isMorningCatchup) ? yesterdayDate : todayDate,
       isLateNight,
+      isMorningCatchup,
       todayDate,
       yesterdayDate
     };
@@ -282,11 +286,13 @@
   }
 
   function _ensureSelectedDateInitialized() {
-    _smartDateInfo = getSmartDefaultCheckinDate(new Date(), getBrowserTimeZone());
     if (!_selectedDate) {
-      _selectedDate = _smartDateInfo.defaultDate;
       _cachedCheckinsByDate = _readCachedCheckinsMap();
+      _smartDateInfo = getSmartDefaultCheckinDate(new Date(), getBrowserTimeZone(), _cachedCheckinsByDate);
+      _selectedDate = _smartDateInfo.defaultDate;
       _resetDraftFromRecord(_cachedCheckinsByDate[_selectedDate] || null);
+    } else {
+      _smartDateInfo = getSmartDefaultCheckinDate(new Date(), getBrowserTimeZone(), _cachedCheckinsByDate);
     }
   }
 
@@ -400,10 +406,28 @@
       if (res && res.ok) {
         const data = await res.json();
         const rows = Array.isArray(data.checkins) ? data.checkins : [];
-        rows.forEach((r) => _writeCachedCheckin(r));
-        if (_cachedCheckinsByDate[_selectedDate]) {
-          _resetDraftFromRecord(_cachedCheckinsByDate[_selectedDate]);
+        const serverDates = new Set();
+        rows.forEach((r) => {
+          if (r && r.checkin_date) {
+            serverDates.add(r.checkin_date);
+            _cachedCheckinsByDate[r.checkin_date] = r;
+          }
+        });
+        const queued = await getQueuedResilienceCheckins().catch(() => []);
+        const queuedDates = new Set((queued || []).map((q) => q && q.checkin_date).filter(Boolean));
+        Object.keys(_cachedCheckinsByDate).forEach((d) => {
+          if (d >= fromDate && d <= toDate && !serverDates.has(d) && !queuedDates.has(d)) {
+            delete _cachedCheckinsByDate[d];
+          }
+        });
+        try {
+          localStorage.setItem(LS_CHECKINS_CACHE_KEY, JSON.stringify(_cachedCheckinsByDate));
+        } catch (e) {}
+        _smartDateInfo = getSmartDefaultCheckinDate(new Date(), tz, _cachedCheckinsByDate);
+        if (!_userSelectedDateManually) {
+          _selectedDate = _smartDateInfo.defaultDate;
         }
+        _resetDraftFromRecord(_cachedCheckinsByDate[_selectedDate] || null);
         renderResilienceCheckinCard();
         if (typeof window !== 'undefined' && typeof window.renderResilienceReminderBanner === 'function') {
           window.renderResilienceReminderBanner();
@@ -412,10 +436,11 @@
     } catch (e) {}
   }
 
-  function selectResilienceCheckinDate(dateStr) {
+  function selectResilienceCheckinDate(dateStr, isManual = true) {
     _ensureSelectedDateInitialized();
     const clean = String(dateStr || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
+    if (isManual) _userSelectedDateManually = true;
     _selectedDate = clean;
     _lastSaveStatus = '';
     _resetDraftFromRecord(_cachedCheckinsByDate[_selectedDate] || null);
@@ -664,7 +689,9 @@
     const toggleLabel = isViewingYesterday ? 'Switch to Today' : 'Log Yesterday';
     const dateBadgeText = _selectedDate === _smartDateInfo.todayDate
       ? `Today · ${_selectedDate}`
-      : (_selectedDate === _smartDateInfo.yesterdayDate ? `Yesterday · ${_selectedDate}` : _selectedDate);
+      : (_selectedDate === _smartDateInfo.yesterdayDate
+        ? (_smartDateInfo.isMorningCatchup ? `Yesterday · ${_selectedDate} · Morning catch-up` : `Yesterday · ${_selectedDate}`)
+        : _selectedDate);
 
     const metricRowsHtml = metrics.map((m) => {
       const currentVal = Number(_draftMetrics[m.key] || 1);
@@ -1242,7 +1269,8 @@
 
   function isTodayResilienceLogged() {
     _ensureSelectedDateInitialized();
-    return Boolean(_cachedCheckinsByDate[_smartDateInfo.defaultDate]);
+    const targetDate = _smartDateInfo.isLateNight ? _smartDateInfo.yesterdayDate : _smartDateInfo.todayDate;
+    return Boolean(_cachedCheckinsByDate[targetDate]);
   }
 
   let _highlightTimer = null;
@@ -1254,7 +1282,8 @@
     if (typeof switchTodayView === 'function') {
       try { switchTodayView('action'); } catch (e) {}
     }
-    selectResilienceCheckinDate(_smartDateInfo.defaultDate);
+    const targetDate = _smartDateInfo.isLateNight ? _smartDateInfo.yesterdayDate : _smartDateInfo.todayDate;
+    selectResilienceCheckinDate(targetDate, false);
     if (typeof document === 'undefined') return;
     const slot = document.getElementById('resilienceCheckinSlot');
     if (!slot) return;
