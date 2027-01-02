@@ -439,7 +439,8 @@
       const resp = await _apiFetch('/api/coach/chat/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        timeoutMs: 45000
       });
       const data = resp ? await resp.json().catch(() => ({})) : {};
       if (!resp || !resp.ok) {

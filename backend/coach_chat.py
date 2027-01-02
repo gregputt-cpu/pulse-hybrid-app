@@ -34,7 +34,17 @@ from time_utils import uk_now, uk_today_str
 logger = logging.getLogger("pulse-coach-chat")
 
 _GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-_DEFAULT_MODEL_ID = "gemini-3.8-flash"
+_DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
+_FALLBACK_MODEL_CHAIN = (
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
+)
+_RETRYABLE_HTTP_STATUSES = frozenset({404, 408, 429, 500, 502, 503, 504})
+_NON_RETRYABLE_HTTP_STATUSES = frozenset({400, 401, 403})
+_PER_MODEL_READ_TIMEOUT_SEC = 14.0
+_TOTAL_FAILOVER_BUDGET_SEC = 40.0
 _MAX_IMAGE_BYTES = 4 * 1024 * 1024  # 4 MB decoded
 ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp"})
 ALLOWED_ACTION_TYPES = (
@@ -108,6 +118,31 @@ class CoachChatApplyActionPayload(BaseModel):
 
 def get_model_id() -> str:
     return os.environ.get("GEMINI_COACH_MODEL", _DEFAULT_MODEL_ID).strip() or _DEFAULT_MODEL_ID
+
+
+def get_model_chain() -> List[str]:
+    primary = get_model_id()
+    env_fallbacks = os.environ.get("GEMINI_COACH_FALLBACK_MODELS", "").strip()
+    if env_fallbacks:
+        candidates = [m.strip() for m in env_fallbacks.split(",") if m.strip()]
+    else:
+        candidates = list(_FALLBACK_MODEL_CHAIN)
+    chain: List[str] = []
+    for m in [primary] + candidates:
+        if m and m not in chain:
+            chain.append(m)
+    return chain
+
+
+def _build_generation_config(model_id: str) -> Dict[str, Any]:
+    cfg: Dict[str, Any] = {
+        "temperature": 0.35,
+        "responseMimeType": "application/json",
+        "responseSchema": COACH_CHAT_RESPONSE_SCHEMA,
+    }
+    if str(model_id or "").startswith("gemini-3"):
+        cfg["thinkingConfig"] = {"thinkingLevel": "LOW"}
+    return cfg
 
 
 def is_ai_configured() -> bool:
@@ -777,57 +812,76 @@ def generate_coach_reply(
         user_parts.append({"inline_data": {"mime_type": image_mime, "data": image_base64}})
     contents.append({"role": "user", "parts": user_parts})
 
-    endpoint = f"{_GEMINI_API_BASE}/{model_id}:generateContent"
-    body = {
-        "system_instruction": {"parts": [{"text": system_prompt}]},
-        "contents": contents,
-        "generationConfig": {
-            "temperature": 0.35,
-            "responseMimeType": "application/json",
-            "responseSchema": COACH_CHAT_RESPONSE_SCHEMA,
-        },
-    }
+    model_chain = get_model_chain()
+    deadline = time.monotonic() + _TOTAL_FAILOVER_BUDGET_SEC
+    last_reason = "unknown_error"
 
-    try:
-        resp = requests.post(
-            endpoint,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
-            json=body,
-            timeout=(5.0, 35.0),
-        )
-        if resp.status_code != 200:
-            logger.warning(f"[CoachChat] Gemini HTTP {resp.status_code}")
-            return _build_deterministic_fallback_reply(context, f"gemini_http_{resp.status_code}")
-
-        raw_json = resp.json()
-        candidates = raw_json.get("candidates") or []
-        parts = (((candidates[0] if candidates else {}).get("content") or {}).get("parts") or [])
-        text_out = str((parts[0] if parts else {}).get("text") or "").strip()
-        if not text_out:
-            raise ValueError("Empty Gemini candidate text")
-
-        parsed = json.loads(text_out)
-        if not isinstance(parsed, dict):
-            raise ValueError("Gemini output root is not JSON object")
-
-        reply_text = strip_markup(str(parsed.get("reply") or "")).strip()
-        if not reply_text:
-            raise ValueError("Gemini output missing reply text")
-
-        proposed = _sanitize_proposed_actions(parsed.get("proposed_actions"))
-        return {
-            "reply": reply_text[:5000],
-            "proposed_actions": proposed,
-            "engine": "ai",
-            "model_id": model_id,
-            "fallback_reason": None,
+    for candidate_model in model_chain:
+        remaining = deadline - time.monotonic()
+        if remaining <= 2.0:
+            last_reason = "ReadTimeout"
+            break
+        read_timeout = min(_PER_MODEL_READ_TIMEOUT_SEC, remaining)
+        endpoint = f"{_GEMINI_API_BASE}/{candidate_model}:generateContent"
+        body = {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": contents,
+            "generationConfig": _build_generation_config(candidate_model),
         }
-    except Exception as exc:
-        logger.warning(f"[CoachChat] Fallback triggered ({type(exc).__name__}): {exc}")
-        return _build_deterministic_fallback_reply(context, type(exc).__name__)
+
+        try:
+            resp = requests.post(
+                endpoint,
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
+                json=body,
+                timeout=(5.0, read_timeout),
+            )
+            if resp.status_code != 200:
+                last_reason = f"gemini_http_{resp.status_code}"
+                logger.warning(f"[CoachChat] Model {candidate_model} failed ({last_reason}); trying next model")
+                if resp.status_code in _NON_RETRYABLE_HTTP_STATUSES:
+                    break
+                if resp.status_code in _RETRYABLE_HTTP_STATUSES:
+                    continue
+                break
+
+            raw_json = resp.json()
+            candidates = raw_json.get("candidates") or []
+            parts = (((candidates[0] if candidates else {}).get("content") or {}).get("parts") or [])
+            text_out = str((parts[0] if parts else {}).get("text") or "").strip()
+            if not text_out:
+                raise ValueError("Empty Gemini candidate text")
+
+            parsed = json.loads(text_out)
+            if not isinstance(parsed, dict):
+                raise ValueError("Gemini output root is not JSON object")
+
+            reply_text = strip_markup(str(parsed.get("reply") or "")).strip()
+            if not reply_text:
+                raise ValueError("Gemini output missing reply text")
+
+            proposed = _sanitize_proposed_actions(parsed.get("proposed_actions"))
+            return {
+                "reply": reply_text[:5000],
+                "proposed_actions": proposed,
+                "engine": "ai",
+                "model_id": candidate_model,
+                "fallback_reason": None,
+            }
+        except requests.exceptions.RequestException as exc:
+            last_reason = type(exc).__name__
+            logger.warning(f"[CoachChat] Model {candidate_model} failed ({last_reason}); trying next model")
+            continue
+        except Exception as exc:
+            last_reason = type(exc).__name__
+            logger.warning(f"[CoachChat] Model {candidate_model} parse/error ({last_reason}): {exc}; trying next model")
+            continue
+
+    logger.warning(f"[CoachChat] All models exhausted, fallback triggered ({last_reason})")
+    return _build_deterministic_fallback_reply(context, last_reason)
 
 
 # ==================== PHASE 2 ACTION EXECUTOR ====================

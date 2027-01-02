@@ -332,7 +332,36 @@ def run_tests() -> None:
         hist_st, hist = asyncio.run(_asgi_request("GET", "/api/coach/chat/history", headers=AUTH_HEADERS))
         assert hist_st == 200 and hist["count"] == 0
         print("PASS [5] History Retrieval & Clear")
-        print("ALL 5 COACH CHAT BACKEND SUITES PASSED")
+
+        # [6] Automatic model failover on 503 & ReadTimeout + LOW thinkingConfig
+        import requests as _requests
+        fail_503 = MagicMock()
+        fail_503.status_code = 503
+        ok_failover = MagicMock()
+        ok_failover.status_code = 200
+        ok_failover.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": json.dumps({"reply": "Recovered via failover.", "proposed_actions": []})}]}}]
+        }
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key-for-test"}, clear=False):
+            os.environ.pop("GEMINI_COACH_MODEL", None)
+            os.environ.pop("GEMINI_COACH_FALLBACK_MODELS", None)
+            expected_chain = coach_chat.get_model_chain()
+            assert len(expected_chain) >= 3, f"Expected >=3 models in chain, got {expected_chain}"
+            with patch(
+                "coach_chat.requests.post",
+                side_effect=[fail_503, _requests.exceptions.ReadTimeout("timed out"), ok_failover],
+            ) as mock_fo:
+                st_fo, fo = asyncio.run(
+                    _asgi_request("POST", "/api/coach/chat/send", body={"message": "Check failover"}, headers=AUTH_HEADERS)
+                )
+                assert st_fo == 200, f"Expected 200, got {st_fo} {fo}"
+                assert fo["engine"] == "ai", f"Expected AI engine after failover, got {fo}"
+                assert fo["model_id"] == expected_chain[2], f"Expected 3rd model {expected_chain[2]}, got {fo['model_id']}"
+                assert mock_fo.call_count == 3, f"Expected 3 attempts, got {mock_fo.call_count}"
+                sent_gcfg = mock_fo.call_args_list[0].kwargs["json"]["generationConfig"]
+                assert sent_gcfg.get("thinkingConfig", {}).get("thinkingLevel") == "LOW", f"Expected LOW thinkingLevel, got {sent_gcfg}"
+        print("PASS [6] Automatic Model Failover on 503 / ReadTimeout & LOW thinkingConfig")
+        print("ALL 6 COACH CHAT BACKEND SUITES PASSED")
     finally:
         shutil.rmtree(TMP_DIR, ignore_errors=True)
 
